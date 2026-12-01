@@ -47,6 +47,7 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `allowances.test.ts` | PGAS claim → Revive contract call paid in PGAS |
 | `statement.test.ts` | Statement Store write + read against People chain after IB attestation |
 | `storage.test.ts` | LTS allowance claim on People → XCM to Bulletin → upload + IPFS retrieve |
+| `bulletin-allowance-reads.test.ts` | product-sdk reads a fresh and an existing account's Bulletin allowance (read-only, no attestation) |
 | `dotns.test.ts` | DotNS resolution on Asset Hub |
 | `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
