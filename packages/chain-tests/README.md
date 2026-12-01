@@ -47,10 +47,12 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `allowances.test.ts` | PGAS claim → Revive contract call paid in PGAS |
 | `statement.test.ts` | Statement Store write + read against People chain after IB attestation |
 | `storage.test.ts` | LTS allowance claim on People → XCM to Bulletin → upload + IPFS retrieve |
+| `bulletin-allowance-reads.test.ts` | product-sdk reads a fresh and an existing account's Bulletin allowance (read-only, no attestation) |
 | `dotns.test.ts` | DotNS resolution on Asset Hub |
 | `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
 | `personhood-reads.test.ts` | product-sdk reads a fresh account's personhood state and registration standing, watches its Score participant, and reads an enrolled participant's personhood state on People |
+| `usernames-reads.test.ts` | product-sdk reads a fresh account's usernames, an unowned username's personhood state, and one registered username back to its owner on People |
 | `account-mapping-reads.test.ts` | product-sdk reads Revive account mapping: a fresh account is not mapped, a mapped account is |
 | `probes/ib-health.test.ts` | truapi-host attests a fresh account and the backend's search lists it (gates everything else) |
 | `probes/ring-health.test.ts` | People-chain ring-builder produced rebuilds in last 200 blocks |
