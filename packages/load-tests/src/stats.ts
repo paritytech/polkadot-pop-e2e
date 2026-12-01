@@ -133,6 +133,13 @@ export class SignallingStats {
   linksUp = 0;
   /** What the links' recovery did, as the app's supervisor would: rebuilds, ICE restarts, yields. */
   recoveries: Record<string, number> = {};
+  /** Updates and failures of the app's per-block chain watches, by watch, read through the bots' hosts. */
+  chainEvents: Record<string, number> = {};
+  /** Co-players' communication identifiers read from the chain, by outcome. */
+  identifierReads: Record<string, number> = {};
+  /** The app's health probes, transaction builds through the host, by outcome; and how long each took, up to its bound. */
+  healthProbes: Record<string, number> = {};
+  healthProbeMs = new Histogram();
   /** Statements the node accepted whose stamp time falls in the measurement window. */
   acceptedInWindow = 0;
   /** Deliveries those statements owe: for each, the ghosts that listen on its topics. */

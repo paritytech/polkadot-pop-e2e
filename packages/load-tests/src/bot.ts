@@ -37,6 +37,8 @@ export interface BotOptions {
   secret?: Uint8Array;
   /** A game on the app's own topics, which real players use too. */
   game?: AppGame;
+  /** A co-player's communication identifier as registered on chain; without it, a bot's, derived from its account. */
+  identifier?: (peer: string) => Promise<Uint8Array | null>;
   /** Share of co-player pairs whose stand-in links never connect. */
   linkFailureShare: number;
 }
@@ -44,8 +46,6 @@ export interface BotOptions {
 export interface AppGame {
   /** The app's room key, `g<game index>`. */
   room: string;
-  /** Co-players' communication identifiers as registered on chain; a bot's derives from its account. */
-  identifiers: ReadonlyMap<string, Uint8Array>;
   /** The run's bots: deliveries count between them alone. */
   bots: ReadonlySet<string>;
 }
@@ -101,7 +101,7 @@ export class SignallingBot {
       deflateBundles: true,
       keys: {
         secret: async () => this.options.secret ?? communicationSecret(accountId.enc(self)),
-        peerIdentifier: async (peer) => this.options.game?.identifiers.get(peer) ?? communicationIdentifier(accountId.enc(peer)),
+        peerIdentifier: async (peer) => (this.options.identifier ? this.options.identifier(peer) : communicationIdentifier(accountId.enc(peer))),
       },
       onSubmit: (event) => bump(stats.submitEvents, event.kind),
       log: (message) => {

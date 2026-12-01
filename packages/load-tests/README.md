@@ -154,6 +154,18 @@ its 5 s timeout, side by side, before it subscribes and says hello. A phone whos
 credentials still have 10 minutes left skips the fetch, so this is the widest spread the app's
 waits allow. `sync` opens every room at the same instant, `random` each up to 8 s later.
 
+In the host layer each bot also reads the chain through its own truapi-host as the app does,
+unless `--no-chain-reads`: from when it joins, the app's People engine
+(`@jollity/game-chain`) over the host's chain provider, found through the host's chain discovery
+with the network's genesis as fallback (`@parity/product-sdk-host`), follows the blocks with the
+app's per-block watches: `Game.Game` twice (the clock's and the status's), `Timestamp.Now`, the
+player's `Game.Players` row and its `System.Account`. In a `--follow-game` game it reads each
+co-player's communication identifier from the chain when its transport first needs it, in place
+of the identifiers the runner read. And it runs the app's health probes, each a transaction built
+and signed through the host but not submitted, counted as timed out after 5 s while the build
+carries on: every 20 s until the room opens, one when it opens, and in each round 10 s in, then
+every 10 s, every 30 s after two healthy ones in a row, and at once after a timeout.
+
 The app no longer has a room that every phone of a game posts to and listens on, so the bots no
 longer have one either.
 
@@ -320,7 +332,9 @@ The messages table has one row per run:
 - **Findings** list what failed: rejected or dropped connections, subscriptions the node ended (a
   subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when
   the game ended, truapi-host processes that exited with an error.
-- Below the table, each step notes what the link recovery did: rebuilds, ICE restarts, yields.
+- Below the table, each step notes what the link recovery did (rebuilds, ICE restarts, yields), the
+  chain watches' updates and failures through the hosts, the co-players' identifiers read, and the
+  health probes by outcome with their p50 and p95.
 
 `summary.json` and the per-machine files contain the full counts and histograms.
 

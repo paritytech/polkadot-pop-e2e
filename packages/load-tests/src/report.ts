@@ -37,7 +37,7 @@ export interface StepSummary {
   findings: string[];
   /** What the counts show without failing the step. */
   notes: string[];
-  stats: Omit<SignallingStats, "latency" | "submitRtt" | "subscriptionLifetimeMs" | "acceptedExpiries" | "deliveredUpTo" | "add">;
+  stats: Omit<SignallingStats, "latency" | "submitRtt" | "subscriptionLifetimeMs" | "healthProbeMs" | "acceptedExpiries" | "deliveredUpTo" | "add">;
   expectedDeliveries: number;
   /** Deliveries of statements accepted in the window, a statement replaced before it arrived counted with the one that replaced it. */
   deliveries: number;
@@ -45,6 +45,7 @@ export interface StepSummary {
   latencyMs: QuantileSummary;
   submitRttMs: QuantileSummary;
   subscriptionLifetimeMs: QuantileSummary;
+  healthProbeMs: QuantileSummary;
   clientLagP99Ms: number;
   /** Per People node over the window: statement-store submit time, CPU cores used, RSS. */
   nodes: Record<string, NodeSummary>;
@@ -133,8 +134,16 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
   }
   // The counter's view of a submit that timed out and was accepted late, not a loss.
   const notes = stats.deliveredInWindow > expectedDeliveries ? ["delivery: more arrived than were counted as sent, so some submits that timed out were accepted late"] : [];
-  if (total(stats.recoveries) > 0) {
-    notes.push(`link recovery: ${Object.entries(stats.recoveries).map(([action, count]) => `${action} ${count}`).join(", ")}`);
+  const countsText = (counts: Record<string, number>) =>
+    Object.entries(counts)
+      .map(([key, count]) => `${key} ${count}`)
+      .join(", ");
+  if (total(stats.recoveries) > 0) notes.push(`link recovery: ${countsText(stats.recoveries)}`);
+  if (total(stats.chainEvents) > 0) notes.push(`chain watches through the hosts: ${countsText(stats.chainEvents)}`);
+  if (total(stats.identifierReads) > 0) notes.push(`co-players' identifiers read: ${countsText(stats.identifierReads)}`);
+  if (total(stats.healthProbes) > 0) {
+    const probeMs = stats.healthProbeMs.summary();
+    notes.push(`health probes: ${countsText(stats.healthProbes)}, p50 / p95 ${probeMs.p50 ?? "–"} / ${probeMs.p95 ?? "–"} ms`);
   }
   if (hosts && total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
   if (hosts?.unseated && total(hosts.unseated) > 0) findings.push(`seats: ${total(hosts.unseated)} of ${hosts.ghosts} bots without seats from the chain ${JSON.stringify(hosts.unseated)}`);
@@ -156,7 +165,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
   if (lateShards > 0) findings.push(`client: ${lateShards} of ${shardCount} machines started over 1 s late`);
   const inconclusive = clientBound || missingShards > 0 || lateShards > 0;
 
-  const { latency: _latency, submitRtt, subscriptionLifetimeMs, acceptedExpiries: _accepted, deliveredUpTo: _deliveredUpTo, ...counts } = stats;
+  const { latency: _latency, submitRtt, subscriptionLifetimeMs, healthProbeMs, acceptedExpiries: _accepted, deliveredUpTo: _deliveredUpTo, ...counts } = stats;
   return {
     layer,
     players,
@@ -171,6 +180,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     latencyMs: latency,
     submitRttMs: submitRtt.summary(),
     subscriptionLifetimeMs: subscriptionLifetimeMs.summary(),
+    healthProbeMs: healthProbeMs.summary(),
     clientLagP99Ms,
     nodes,
     hosts,

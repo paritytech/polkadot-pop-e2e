@@ -94,6 +94,11 @@ Host (truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
   --lite                The players are lite bots --lite-from.., one host each, as \`chain --lite\` signs
                         them up; with --video each (or each of --turn-bots) fetches TURN credentials when
                         the app does: once its game is known, then 10 and 3 minutes before it
+  --no-chain-reads      Don't read the chain through each bot's host as the app does: a block follow
+                        with the app's per-block watches (Game.Game twice, Timestamp.Now, the player's
+                        Game.Players row, System.Account), co-players' identifiers when they are first
+                        heard (in a --follow-game game), and the app's health probes, transaction builds
+                        through the host on its cadence
 
 Live networks (no root key): players join a scheduled game as regular players
   --game-at <s|iso>     Play time of the game to join (default: the closest scheduled one).
@@ -138,6 +143,7 @@ const { positionals, values } = parseArgs({
     profile: { type: "string", default: "jollity" },
     phase: { type: "string", default: "phone" },
     "link-failures": { type: "string", default: "0" },
+    "no-chain-reads": { type: "boolean", default: false },
     "run-id": { type: "string", default: `local-${Date.now()}` },
     out: { type: "string" },
     registration: { type: "string" },
@@ -394,7 +400,7 @@ switch (values.help ? undefined : command) {
       timing,
       profile,
       phase: values.phase as Phase,
-      phone: { linkFailureShare },
+      phone: { linkFailureShare, chainReads: command === "host" && !values["no-chain-reads"] },
       target,
       outDir,
       video,

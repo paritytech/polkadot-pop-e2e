@@ -11,19 +11,24 @@ import {
   type TruApi,
 } from "@parity/product-sdk-host";
 import type { WireStatement } from "@jollity/statement-core";
-import { SignallingBot, type AppGame } from "./bot.js";
+import { AccountId } from "@polkadot-api/substrate-bindings";
+import { SignallingBot } from "./bot.js";
 import type { ChainSeats } from "./chain-seats.js";
 import type { HostGhostPlan, HostGhostResult } from "./host.js";
+import { communicationIdentifier } from "./keys.js";
 import type { MeasurableStore } from "./measured-store.js";
+import { HealthProbes, openPhoneChain, watchLikeApp, type PhoneChain } from "./phone-chain.js";
 import { roomOpensAt } from "./profile.js";
 import { tablesOf, timeRounds } from "./seating.js";
-import { SignallingStats } from "./stats.js";
+import { SignallingStats, bump } from "./stats.js";
 import { sleep, sleepUntil } from "./time.js";
 import { botVideo } from "./video/run.js";
 import { VideoGroups } from "./video/stats.js";
 
 declare const truapi: Pick<TruApi, "statementStore">;
 declare const host: { productAccount(index: number): ProductAccountId };
+
+const accountId = AccountId();
 
 /** `wire` as the host takes a statement: its fields are hex the transport already wrote. */
 const hostStatement = (wire: WireStatement): Statement => ({
@@ -112,44 +117,90 @@ async function waitForSeats(path: string, until: number): Promise<ChainSeats | u
 }
 
 const chainSeats = plan.game && waitForSeats(plan.game.seatsPath, plan.stopAt);
-const appGame: Promise<AppGame | undefined> | undefined = chainSeats?.then((seats) => {
-  const room = plan.game?.room;
-  if (!seats || room === undefined) return undefined;
-  const identifiers = new Map(Object.entries(seats.identifiers).map(([peer, hex]) => [peer, Uint8Array.from(Buffer.from(hex.slice(2), "hex"))]));
-  return { room, identifiers, bots };
-});
+/** Co-players' identifiers as the runner read them from the chain. */
+const seatIdentifiers = chainSeats?.then(
+  (seats) => new Map(Object.entries(seats?.identifiers ?? {}).map(([peer, hex]) => [peer, Uint8Array.from(Buffer.from(hex.slice(2), "hex"))])),
+);
+
+/** The app's chain traffic of one player, or none if its host gives no chain or account. */
+async function openChain(account: ProductAccountId): Promise<PhoneChain | undefined> {
+  try {
+    return await openPhoneChain(account);
+  } catch (error) {
+    bump(stats.chainEvents, `not opened: ${(error as Error).message.slice(0, 120)}`);
+    return undefined;
+  }
+}
+
+/** A co-player's identifier as the app's transport reads it from the chain, counted. */
+const chainIdentifier = (chain: PhoneChain) => async (peer: string) => {
+  try {
+    const identifier = await chain.engine.communicationIdentifier(peer);
+    bump(stats.identifierReads, identifier ? "found" : "missing");
+    return identifier;
+  } catch (error) {
+    bump(stats.identifierReads, "failed");
+    throw error;
+  }
+};
+
+/** The app's health probes of a player over the game: on the home screen until the room opens, one at the handover, then through each round. */
+function startProbes(chain: PhoneChain): HealthProbes {
+  const probes = new HealthProbes(chain.probe, (outcome, ms) => {
+    bump(stats.healthProbes, outcome);
+    stats.healthProbeMs.add(ms);
+  });
+  probes.preGame(plan.gameStart);
+  probes.handover(plan.gameStart);
+  for (let round = 0; round < profile.rounds; round++) {
+    const start = plan.gameStart + profile.preconnectMs + round * (profile.roundMs + profile.breakMs);
+    probes.round(start, start + profile.roundMs);
+  }
+  return probes;
+}
 
 async function play(ghost: number): Promise<void> {
   const index = plan.firstPlayer + ghost;
   const self = accounts[index];
   const seats = chainSeats && (await chainSeats);
   if (chainSeats && !seats) return;
-  const game = await appGame;
+  const room = plan.game?.room;
+  const identifiers = await seatIdentifiers;
   // In a game, the chain's groups; else the run's own tables. Off the app's topics, only bots answer.
   const seated = seats ? seats.rounds[self] : tablesOf(index, accounts.length, profile).map((group) => group.map((other) => accounts[other]));
   if (!seated) return;
-  const groups = seats && !game ? seated.map((group) => group.filter((peer) => bots.has(peer))) : seated;
+  const groups = seats && !room ? seated.map((group) => group.filter((peer) => bots.has(peer))) : seated;
   const roster = [...new Set(groups.flat())];
-  const store = hostStatementStore(host.productAccount(plan.firstAccount + ghost));
+  const account = host.productAccount(plan.firstAccount + ghost);
+  await sleepUntil(plan.joinAt[ghost]);
+  const chain = plan.phone.chainReads ? await openChain(account) : undefined;
+  const stopWatches = chain && watchLikeApp(chain.engine, self, stats);
+  const probes = chain && startProbes(chain);
+  // An identifier the runner didn't read is a bot's, which derives from its account.
+  const seatIdentifier = async (peer: string) => identifiers?.get(peer) ?? communicationIdentifier(accountId.enc(peer));
+  const identifier = seats && chain ? chainIdentifier(chain) : room !== undefined ? seatIdentifier : undefined;
   const bot = new SignallingBot({
     self,
     roster,
     namespace: plan.namespace,
     profile,
-    store,
+    store: hostStatementStore(account),
     stats,
     window: plan.window,
     linkFailureShare: plan.phone.linkFailureShare,
-    game,
+    game: room === undefined ? undefined : { room, bots },
+    identifier,
     video: video && botVideo(video.ice, video.bots[ghost], video.stats, timeRounds(groups, profile, plan.gameStart)),
   });
-  await sleepUntil(plan.joinAt[ghost]);
   void bot.calibrate();
   await sleepUntil(roomOpensAt(plan.phase, plan.gameStart));
   bot.open();
   await sleepUntil(plan.stopAt);
+  probes?.stop();
   await bot.close();
   await sleepUntil(plan.leaveAt);
+  stopWatches?.();
+  chain?.engine.destroy();
   bot.leave();
 }
 

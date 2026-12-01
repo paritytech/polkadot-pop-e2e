@@ -71,4 +71,6 @@ export function roomOpensAt(phase: Phase, openAt: number): number {
 export interface PhoneModel {
   /** Share of co-player pairs whose stand-in links never connect. */
   linkFailureShare: number;
+  /** Host bots read the chain through their hosts as the app does: watches, identifiers and health probes. */
+  chainReads: boolean;
 }

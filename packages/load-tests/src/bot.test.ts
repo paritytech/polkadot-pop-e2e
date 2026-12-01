@@ -7,7 +7,7 @@ import { videoMarkdown } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
 import { coPlayersOf, roundsOf } from "./seating.js";
 import type { SignallingProfile } from "./profile.js";
-import { derivePlayer, type Player } from "./keys.js";
+import { communicationIdentifier, derivePlayer, type Player } from "./keys.js";
 import type { DeliveredStatement, MeasurableStore } from "./measured-store.js";
 import { PROFILES } from "./profile.js";
 import { DEFAULT_THRESHOLDS, summarizeStep } from "./report.js";
@@ -128,12 +128,13 @@ describe("SignallingBot", () => {
       stats,
       window: { start: 0, end: Number.MAX_SAFE_INTEGER },
       linkFailureShare: 0,
-      game: { room: "g7", identifiers, bots },
+      game: { room: "g7", bots },
+      identifier: async (peer: string) => identifiers.get(peer) ?? null,
     });
     const players = [
       new SignallingBot(optionsOf(bot, person, new Map([[person.address, p256.getPublicKey(secret, false)]]), new Set([bot.address]))),
       // The phone's side, counting nothing, so the counts are the bot's alone.
-      new SignallingBot({ ...optionsOf(person, bot, new Map(), new Set()), secret }),
+      new SignallingBot({ ...optionsOf(person, bot, new Map([[bot.address, communicationIdentifier(bot.publicKey)]]), new Set()), secret }),
     ];
     for (const player of players) player.open();
     await sleep(4_000);

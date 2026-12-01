@@ -8,6 +8,7 @@ import type { ChainSeats } from "./chain-seats.js";
 import { hostGhostPlayer, hostMnemonic } from "./keys.js";
 import type { Phase, PhoneModel, SignallingProfile } from "./profile.js";
 import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
+import { APP_NETWORKS } from "./target.js";
 import { sleepUntil } from "./time.js";
 import { bump, type SignallingStats } from "./stats.js";
 import { botIceOf, type BotIce, type RunIce } from "./video/run.js";
@@ -180,6 +181,8 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
             TRUAPI_HOST_NO_UPDATE: "1",
             TRUAPI_HOST_BASE_PATH: join(tmpdir(), "pop-e2e-load", run.runId, `n${count}`, name),
             HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, firstHost + host),
+            // The app's network, from which its chain reads take the genesis fallback and TLD.
+            NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[run.target.network],
             GHOST_PLAN: planPath,
           },
           stdio: ["ignore", "pipe", "pipe"],
