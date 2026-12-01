@@ -12,7 +12,7 @@ Doors 2 and 3 share one field list, [`gate-form.mjs`](./gate-form.mjs), which as
 { "chains": { "bulletin": { "runtime": "paritytech/polkadot-bulletin-chain@v0.0.23-paseo" } } }
 ```
 
-Pins are `owner/repo@tag`. **`@latest`** is accepted everywhere and resolves through the repo's GitHub *latest release*, with the run log naming the concrete tag — safe on `polkadot-sdk`, `release-automation`, `web3-storage`, `individuality-community` and `device-uniqueness-backend-community`, but a trap on two sources (verified 2026-09-03):
+Pins are `owner/repo@tag`. **`@latest`** is accepted everywhere and resolves through the repo's GitHub *latest release*, with the run log naming the concrete tag — safe on `polkadot-sdk`, `release-automation`, `web3-storage` (runtimes only: its provider releases are never marked latest), `individuality-community` and `device-uniqueness-backend-community`, but a trap on two sources (verified 2026-09-03):
 
 | Source | `@latest` resolves to | Why it bites |
 |---|---|---|
@@ -50,7 +50,7 @@ The engine's own pins are its business (per-network `networks/<name>.json`; `con
 ## Entry points
 
 - **PR touching `environments/**`** — the normal path; review the pin bump, CI gates it.
-- **Actions → Release Gate → Run workflow** — ad-hoc runs; one field per pin, two client fields for product-sdk and truapi builds, plus an advanced overlay whose `ppn_ref` key picks the engine ref (defaults to previewnet-engine `v0.18.1`). A future UI needs nothing more than these two: render the manifest, write the PR or fire the dispatch.
+- **Actions → Release Gate → Run workflow** — ad-hoc runs; one field per pin, two client fields for product-sdk and truapi builds, plus an advanced overlay whose `ppn_ref` key picks the engine ref (defaults to the previewnet-engine release in [`engine-ref`](./engine-ref)). A future UI needs nothing more than these two: render the manifest, write the PR or fire the dispatch.
 - **Locally** — resolve, then drive the engine by hand:
 
   ```bash
@@ -111,9 +111,9 @@ Binaries are pinned **once per engine binary slot**; runtimes **per chain**:
 
 A slot may come from **any repo in its allow-list**: polkadot-sdk and release-automation both publish `polkadot` (+ its ABI-coupled PVF workers, which always travel with it), `polkadot-omni-node`, `polkadot-parachain` and `eth-rpc` under the same asset-name convention, so `"polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2606-1"` is a legal manifest change. Whether that source can actually *drive* the network (host functions, features) is what the gate run answers — that's the point. (release-automation caveat: some of its releases are partial re-publishes — pin a complete tag, never `latest`.)
 
-A workflow call may also pin a slot to a build from its own run, `artifact:<name>[/<path>]`. The gate downloads the artifact, takes the file called after the slot (or the path given) and hands it to the engine as `PPN_BINARIES=<slot>=file:<absolute path>`. The engine makes it executable and, for `polkadot`, copies `polkadot-execute-worker` and `polkadot-prepare-worker` from the same directory, failing before the bite when either is missing.
+A workflow call may also pin a slot to a build from its own run, `artifact:<name>[/<path>]`. The gate downloads the artifact, takes the file called after the slot (or the path given) and hands it to the engine as `PPN_BINARIES=<slot>=file:<absolute path>`. The engine makes it executable and, for `polkadot`, copies `polkadot-execute-worker` and `polkadot-prepare-worker` from the same directory, failing before the bite when either is missing. The `storage-provider-node` service takes the same two forms; its `artifact:` pin takes the file called `storage-provider-node`.
 
-**Delivery is declared, not smuggled**: slot and eth-rpc pins become `PPN_BINARIES` overrides (`resolve.mjs overrides`), applied inside the engine's loader so `fetch`, `start` and `ppn show --json` cannot disagree; the gate asserts the resolved `show --json` against the manifest (`assert-engine.mjs`) before spawning — every pin must come back marked `overridden`, and the chain→binary wiring we mirror in the map for ask-time validation is checked against the engine's own answer on every run.
+**Delivery is declared, not smuggled**: slot, eth-rpc and storage-provider-node pins become `PPN_BINARIES` overrides (`resolve.mjs overrides`), applied inside the engine's loader so `fetch`, `start` and `ppn show --json` cannot disagree; the gate asserts the resolved `show --json` against the manifest (`assert-engine.mjs`) before spawning — every pin must come back marked `overridden`, and the chain→binary wiring we mirror in the map for ask-time validation is checked against the engine's own answer on every run.
 
 Runtimes are allow-listed the same way, with the asset name looked up **per repo** (naming conventions differ): previewnet's people and asset-hub runtimes may pin `paritytech/individuality-community` (the public nightlies) or `paritytech/individuality` (the upstream source of the next-* runtimes, `.compact.compressed.wasm`). Every chain now pins the repo that builds its runtime. Westend's runtimes carry their spec version in the asset name (`westend_runtime-v1025004.compact.compressed.wasm`), so the map names them with one `*` (`westend_runtime-v*.compact.compressed.wasm`); a pattern has to match exactly one asset of the pinned release, and two matches fail the resolution. They come from release-automation's weekly releases or from polkadot-sdk's stable and rc releases; polkadot-sdk's patch releases carry no runtimes.
 
@@ -133,7 +133,7 @@ The scan goes red only when a human is needed: **unattributed** (production runs
 
 ## Current limitations
 
-- Only `base: fork` and only previewnet. The `kubo` and `storage-provider-node` pins are recorded but not yet deliverable (per-platform tarballs the engine self-extracts); the engine uses its own defaults for them.
+- Only `base: fork` and only previewnet. The `kubo` pin is recorded but not yet deliverable (a per-platform tarball the engine self-extracts); the engine uses its own default for it.
 - Non-chain components beyond the pinned services (dotli, the host apps) are not gateable yet; the map's shape is where they will go.
 
 ## How the gate drives the engine
@@ -142,6 +142,6 @@ The engine builds nothing itself — binaries come from `paritytech/release-auto
 
 - Canonical pins point at the real sources: binaries + eth-rpc from release-automation, relay runtime from `paseo-network/runtimes`, asset-hub/people from `individuality-community`, bulletin/web3-storage from their repos; identity-backend from `device-uniqueness-backend-community`, at the engine's default tag unless the manifest pins one. Westend pins its binaries, eth-rpc and relay runtime to the polkadot-sdk releases live Westend runs, and its Asset Hub and People runtimes to release-automation weeklies.
 - Binary delivery = `PPN_BINARIES` overrides + the `assert-engine.mjs` pre-spawn check (see "Delivery is declared" above). No files are pre-seeded except the identity quadruple, which has no override channel yet.
-- `PPN_REF_DEFAULT` is a released engine tag, so an engine merge cannot change what a rerun does; a dispatch can pin `ppn_ref` via the advanced overlay to run against a branch.
+- [`engine-ref`](./engine-ref) names a released engine tag, so an engine merge cannot change what a rerun does. The daily Engine Bump workflow opens a PR moving it to the engine's latest release. It is a file outside `.github/workflows/` because the workflow token cannot push changes to workflow files. A dispatch can pin `ppn_ref` via the advanced overlay to run against a branch.
 - Still deliberately ours: the **downgrade guard** (`ppn upgrade` reports and applies downgrades without refusing) and per-chain runtime asset names (`ppn upgrade` does not check a blob belongs to the chain it's fed to).
 - Later: `@parity/ppn-network-config` is on npm now, so the map's mirrored wiring can read from it instead of restating it (the runtime drift assert keeps the mirror honest until it does); publish pnv2 fork bundles so its gate stops biting live; a full raw Paseo Asset Hub spec to unblock devnet.

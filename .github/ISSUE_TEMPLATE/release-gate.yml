@@ -71,8 +71,8 @@ body:
         The fork's relay runtime is UPGRADED from whatever production runs (X) to
         this release (Y) via sudo authorize+apply — byte-identical pins become a
         no-op assertion, a pin OLDER than production fails the gate as stale. From
-        paseo-network/runtimes. The right build variant (previewnet = fast
-        epochs) is chosen automatically. westend: from
+        paseo-network/runtimes. The right build variant is chosen automatically.
+        westend: from
         paritytech/release-automation (weekly releases) or paritytech/polkadot-sdk
         (its patch releases carry no runtimes, so no `@latest`).
         Do NOT use paseo-network/runtimes@latest — it resolves behind production.
@@ -136,6 +136,15 @@ body:
         manifest's pin, else the engine's default tag; naming one here exports
         DUB_TAG to gate that release. previewnet and paseo-next-v2. `@latest` is safe.
       placeholder: paritytech/device-uniqueness-backend-community@v0.8.2
+  - type: input
+    id: service-storage-provider-node
+    attributes:
+      label: "Service: storage-provider-node"
+      description: >
+        The Web3 Storage provider binary the fork runs, from a paritytech/web3-storage
+        v<version>-provider release. previewnet only. Not `@latest`: it resolves to a
+        runtime release, which has no provider.
+      placeholder: paritytech/web3-storage@v0.5.2-provider
   - type: input
     id: product-sdk
     attributes:
