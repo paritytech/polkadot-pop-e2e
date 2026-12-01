@@ -19,7 +19,7 @@
       "runtime": "paritytech/polkadot-bulletin-chain@v0.0.29-paseo"
     },
     "web3-storage": {
-      "runtime": "paritytech/web3-storage@v0.4.1-paseo"
+      "runtime": "paritytech/web3-storage@v0.5.3-paseo"
     }
   },
   "services": {
