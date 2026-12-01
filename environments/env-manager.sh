@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Spawn, wait for and delete an instance on the deployed env-manager
+# (paritytech/testenv-manager), through NetBird's API key.
+#
+#   environments/env-manager.sh spawn <environment>   prints the instance id
+#   environments/env-manager.sh wait <instance id>    prints its stack descriptor URL once it runs
+#   environments/env-manager.sh logs <instance id> <dir>  saves its detail and its pods' logs
+#   environments/env-manager.sh delete <instance id>
+#
+# ENV_MANAGER_API_KEY is the key. The instance is owned by this workflow run.
+set -euo pipefail
+
+api="${ENV_MANAGER_URL:-https://env-manager.netbird.parity.io}/api/v1"
+owner="github:${GITHUB_REPOSITORY:-local}/${GITHUB_WORKFLOW:-}#${GITHUB_RUN_ID:-0}"
+em() {
+  curl -sS --fail-with-body --max-time 60 --retry 3 --retry-all-errors \
+    -H "X-API-Key: $ENV_MANAGER_API_KEY" -H "X-EM-Owner: $owner" \
+    -H 'Content-Type: application/json' "$@"
+}
+
+case "${1:-}" in
+  spawn)
+    # A fresh bite: a published one can predate a runtime upgrade on the live network.
+    em -X POST "$api/instance/$2" \
+      -d "$(jq -n --arg d "$owner" '{description: $d, bite: "fresh"}')" | jq -er .instance_id
+    ;;
+  wait)
+    status=""
+    while :; do
+      detail=$(em "$api/instance/$2")
+      previous=$status
+      status=$(jq -r .status <<<"$detail")
+      [ "$status" = "$previous" ] || echo "$2: $status" >&2
+      case "$status" in
+        running) break ;;
+        failed)
+          echo "::error::$2 failed: $(jq -r '.failure.reason // "no reason given"' <<<"$detail")" >&2
+          exit 1 ;;
+      esac
+      sleep 30
+    done
+    url=$(jq -er .stack_url <<<"$detail") || { echo "::error::$2 runs but publishes no stack descriptor" >&2; exit 1; }
+    curl -sS --fail --max-time 10 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+    echo "$url"
+    ;;
+  logs)
+    mkdir -p "$3"
+    em "$api/instance/$2" > "$3/instance.json"
+    # Nodes and satellites run in pods; runtimes and genesis patches have no log.
+    jq -r '.components[].component | select(test("/nodes/|^satellites/"))' "$3/instance.json" |
+      while read -r component; do
+        em "$api/instance/$2/logs/$component?tail=5000" > "$3/${component//\//_}.log" ||
+          echo "no log for $component" >&2
+      done
+    ;;
+  delete)
+    em -X DELETE "$api/instance/$2" -d '{"retention_mode": "delete"}' | jq -c .
+    ;;
+  *)
+    echo "usage: $0 spawn <environment> | wait <instance id> | logs <instance id> <dir> | delete <instance id>" >&2
+    exit 2 ;;
+esac
