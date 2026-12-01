@@ -139,6 +139,7 @@ async function play(ghost: number): Promise<void> {
     store,
     stats,
     window: plan.window,
+    linkFailureShare: plan.phone.linkFailureShare,
     game,
     video: video && botVideo(video.ice, video.bots[ghost], video.stats, timeRounds(groups, profile, plan.gameStart)),
   });

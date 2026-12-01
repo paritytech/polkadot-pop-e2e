@@ -69,6 +69,7 @@ describe("SignallingBot", () => {
         store: memory.storeOf(player),
         stats,
         window: { start: 0, end: Number.MAX_SAFE_INTEGER },
+        linkFailureShare: 0,
       });
     });
     const [late, ...early] = bots;
@@ -126,6 +127,7 @@ describe("SignallingBot", () => {
       store: memory.storeOf(player),
       stats,
       window: { start: 0, end: Number.MAX_SAFE_INTEGER },
+      linkFailureShare: 0,
       game: { room: "g7", identifiers, bots },
     });
     const players = [
@@ -164,6 +166,7 @@ describe("SignallingBot", () => {
         store: memory.storeOf(player),
         stats,
         window: { start: 0, end: Number.MAX_SAFE_INTEGER },
+        linkFailureShare: 0,
         video: {
           rounds: roundsOf(index, players.length, profile, roomOpenAt, addressOf),
           clip,

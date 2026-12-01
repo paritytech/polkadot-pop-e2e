@@ -133,6 +133,9 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
   }
   // The counter's view of a submit that timed out and was accepted late, not a loss.
   const notes = stats.deliveredInWindow > expectedDeliveries ? ["delivery: more arrived than were counted as sent, so some submits that timed out were accepted late"] : [];
+  if (total(stats.recoveries) > 0) {
+    notes.push(`link recovery: ${Object.entries(stats.recoveries).map(([action, count]) => `${action} ${count}`).join(", ")}`);
+  }
   if (hosts && total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
   if (hosts?.unseated && total(hosts.unseated) > 0) findings.push(`seats: ${total(hosts.unseated)} of ${hosts.ghosts} bots without seats from the chain ${JSON.stringify(hosts.unseated)}`);
   if (stats.linksUp < stats.links) findings.push(`signalling: ${stats.links - stats.linksUp} of ${stats.links} links not up when the game ended`);

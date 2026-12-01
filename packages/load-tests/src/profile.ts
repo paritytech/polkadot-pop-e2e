@@ -66,3 +66,9 @@ export function roomOpensAt(phase: Phase, openAt: number): number {
   if (phase === "random") return openAt + Math.random() * HEARTBEAT_MS;
   return openAt + Math.max(Math.random() * CAMERA_START_MS, Math.random() * TURN_FETCH_TIMEOUT_MS);
 }
+
+/** How the bots behave like phones beyond the app's statement transport. */
+export interface PhoneModel {
+  /** Share of co-player pairs whose stand-in links never connect. */
+  linkFailureShare: number;
+}

@@ -65,6 +65,8 @@ Signalling:
   --phase <name>        phone: each ghost opens the room once its phone would, after the app's camera
                         start (up to 1.5 s) and TURN credential fetch (up to its 5 s timeout) (default);
                         sync: every ghost at the same instant; random: each up to one heartbeat later
+  --link-failures <share>  Without --video: share of co-player pairs whose links never connect, which
+                        the app's recovery then re-offers about every 20 s (default 0)
   --run-id <id>         Separates topics and results of runs (default local-<time>)
   --out <dir>           Result directory (default results/<run-id>)
   --video               Real WebRTC peer connections (werift) in place of descriptions of Chrome's size:
@@ -135,6 +137,7 @@ const { positionals, values } = parseArgs({
     cooldown: { type: "string", default: "10" },
     profile: { type: "string", default: "jollity" },
     phase: { type: "string", default: "phone" },
+    "link-failures": { type: "string", default: "0" },
     "run-id": { type: "string", default: `local-${Date.now()}` },
     out: { type: "string" },
     registration: { type: "string" },
@@ -309,6 +312,8 @@ switch (values.help ? undefined : command) {
     const profile = PROFILES[values.profile];
     if (!profile) throw new Error(`unknown --profile ${values.profile}`);
     if (!PHASES.includes(values.phase as Phase)) throw new Error(`--phase must be one of ${PHASES.join(", ")}, not '${values.phase}'`);
+    const linkFailureShare = Number(values["link-failures"]);
+    if (!(linkFailureShare >= 0 && linkFailureShare <= 1)) throw new Error(`--link-failures must be a share from 0 to 1, not '${values["link-failures"]}'`);
     const [shardIndex, shardCount] = values.shard.split("/").map(Number);
     if (!(shardIndex >= 0 && shardIndex < shardCount)) throw new Error(`--shard must be i/n with 0 <= i < n, not '${values.shard}'`);
     const steps = list([values.steps]).map((step) => positiveInteger("steps", step));
@@ -389,6 +394,7 @@ switch (values.help ? undefined : command) {
       timing,
       profile,
       phase: values.phase as Phase,
+      phone: { linkFailureShare },
       target,
       outDir,
       video,

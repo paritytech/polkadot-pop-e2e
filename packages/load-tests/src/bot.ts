@@ -37,6 +37,8 @@ export interface BotOptions {
   secret?: Uint8Array;
   /** A game on the app's own topics, which real players use too. */
   game?: AppGame;
+  /** Share of co-player pairs whose stand-in links never connect. */
+  linkFailureShare: number;
 }
 
 export interface AppGame {
@@ -111,7 +113,9 @@ export class SignallingBot {
       signal: (peer, payload) => this.transport?.send(peer, payload),
       onLinked: (peer, linked) => this.transport?.setLinked?.(peer, linked),
     };
-    const links = video ? new VideoMesh({ ...video, ...wire, self, window: this.options.window }) : new StandInLinks(self, profile, wire);
+    const links = video
+      ? new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries })
+      : new StandInLinks({ self, profile, wire, failureShare: this.options.linkFailureShare, recoveries: stats.recoveries });
     this.links = links;
     this.transport = signalling({
       base: "",
@@ -120,9 +124,12 @@ export class SignallingBot {
       name: self,
       peers: roster,
       handlers: {
-        onPeerJoined: () => {},
+        onPeerJoined: (peer, _name, seen) => {
+          if (seen) links.heard(peer);
+        },
         onPeerLeft: () => {},
         onSignal: (from, data) => {
+          links.heard(from);
           if (isRtcPayload(data)) links.onSignal(from, data);
         },
       },

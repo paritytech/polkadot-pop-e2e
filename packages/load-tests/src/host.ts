@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ChainSeats } from "./chain-seats.js";
 import { hostGhostPlayer, hostMnemonic } from "./keys.js";
-import type { Phase, SignallingProfile } from "./profile.js";
+import type { Phase, PhoneModel, SignallingProfile } from "./profile.js";
 import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
 import { sleepUntil } from "./time.js";
 import { bump, type SignallingStats } from "./stats.js";
@@ -17,6 +17,7 @@ import type { VideoGroups } from "./video/stats.js";
 export interface HostGhostPlan {
   profile: SignallingProfile;
   phase: Phase;
+  phone: PhoneModel;
   namespace: string;
   /** Every player's account, by player index: its id on the wire, its co-players' included. */
   accounts: string[];
@@ -149,6 +150,7 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
         namespace: appRoom ? options.productId : room.namespace,
         accounts: accounts.slice(0, count),
         phase: room.phase,
+        phone: room.phone,
         gameStart: room.gameStart,
         window: room.window,
         firstPlayer,

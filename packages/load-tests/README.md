@@ -130,10 +130,23 @@ In place of WebRTC, a bot plays the app's mesh for that room. The room opens 64 
 round (the pre-connect), and a bot negotiates every co-player of every round then: the lower
 account offers and the other answers, each with a Chrome data-channel-only description (about 1 KB
 of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the step that starts it, the
-time the app gathers for. A link counts as up once a bot has sent its description and received the
-co-player's description and candidates, and the bot then tells the transport so, as the app does
-when a connection connects. What is re-sent and when is the transport's own: its heartbeat every
-8 s while a link negotiates, a hello every 16 s once every link is up.
+time the app gathers for. A link counts as up 0.7 s after a bot has sent its description and
+received the co-player's description and candidates, standing in for ICE checks and the DTLS
+handshake, and the bot then tells the transport so, as the app does when a connection connects.
+With `--link-failures <share>`, that share of co-player pairs never connects, the same pairs on
+both sides and on every attempt, as phones on networks that can't reach each other; a stand-in
+link that is up stays up. What is re-sent and when is the transport's own: its heartbeat every 8 s
+while a link negotiates, a hello every 16 s once every link is up.
+
+A link that doesn't come up is recovered as the app's supervisor recovers it
+(`lib/webrtc/supervisor-timing.ts` and `decideClock` in `lib/state-machines/peer-actor.ts`),
+checked every 3 s: the offering side replaces a connection not up 18 s after the co-player was
+first heard with a fresh one and a new offer, waiting up to 30 s for the answer to an unanswered
+offer; a connection that fails is replaced at once and one that disconnects after 2 s, the first
+disconnect of a link whose data channel is still open with an ICE restart instead. Attempts back
+off 3, 6, 12, then 20 s. A co-player's offer from a fresh connection replaces the bot's own. Every
+new offer is a new statement, so a game whose statements arrive late makes more of them, as the
+app does. The summary counts the recovery's actions.
 
 How the rooms open is `--phase`. `phone` (the CLI's default) opens each bot's room once its phone
 would: the app's room waits for the camera, up to 1.5 s here, and the TURN credential fetch, up to
@@ -172,6 +185,10 @@ runs in Node and in the bun script inside truapi-host. Each link is set up as th
 - Once the channel opens, the offerer adds video and sends a full-SDP offer down the channel's
   renegotiation lane (`encodeChannelMessage` and `PeerConnectionSignal` from statement-core); the
   answer comes back the same way.
+- A link counts as linked to the transport while its connection reads connected, as the app marks
+  it. A link that doesn't come up, fails or disconnects is recovered on the app's clock as above:
+  the fresh connection's offer comes from whichever side rebuilt it, and the one ICE restart of a
+  disconnect goes down the open lane.
 - The camera goes to the first round's group from the room's opening. Co-players of the second
   round are linked during the pre-connect too, on standby (`replaceTrack(null)`); when the first
   round ends, the camera goes to the second round's group and links with no round left close.
@@ -303,6 +320,7 @@ The messages table has one row per run:
 - **Findings** list what failed: rejected or dropped connections, subscriptions the node ended (a
   subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when
   the game ended, truapi-host processes that exited with an error.
+- Below the table, each step notes what the link recovery did: rebuilds, ICE restarts, yields.
 
 `summary.json` and the per-machine files contain the full counts and histograms.
 

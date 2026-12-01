@@ -131,6 +131,8 @@ export class SignallingStats {
   /** Links the ghosts' rooms negotiate, and those up when the game ended. */
   links = 0;
   linksUp = 0;
+  /** What the links' recovery did, as the app's supervisor would: rebuilds, ICE restarts, yields. */
+  recoveries: Record<string, number> = {};
   /** Statements the node accepted whose stamp time falls in the measurement window. */
   acceptedInWindow = 0;
   /** Deliveries those statements owe: for each, the ghosts that listen on its topics. */

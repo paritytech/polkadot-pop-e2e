@@ -14,7 +14,7 @@ import {
 import { SignallingBot } from "./bot.js";
 import type { Player } from "./keys.js";
 import type { DeliveredStatement, MeasurableStore } from "./measured-store.js";
-import { roomOpensAt, type Phase, type SignallingProfile } from "./profile.js";
+import { roomOpensAt, type Phase, type PhoneModel, type SignallingProfile } from "./profile.js";
 import { RpcConnection } from "./rpc.js";
 import type { SignallingStats } from "./stats.js";
 import type { BotVideo } from "./video/mesh.js";
@@ -23,6 +23,7 @@ import type { VideoGroups } from "./video/stats.js";
 export interface GhostRoom {
   profile: SignallingProfile;
   phase: Phase;
+  phone: PhoneModel;
   /** Prefix of every topic and channel of this step, so steps and runs never share one. */
   namespace: string;
   /** When the room opens, the pre-connect before the game. */
@@ -109,6 +110,7 @@ export class Ghost {
       profile: room.profile,
       store: rpcStatementStore(connection, player),
       stats: room.stats,
+      linkFailureShare: room.phone.linkFailureShare,
       window: room.window,
       video,
     });

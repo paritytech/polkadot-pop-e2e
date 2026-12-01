@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { Ghost, type GhostRoom } from "./ghost.js";
 import { derivePlayer, type Player } from "./keys.js";
-import { gameMs, type Phase, type SignallingProfile } from "./profile.js";
+import { gameMs, type Phase, type PhoneModel, type SignallingProfile } from "./profile.js";
 import { scrapeAll, type NodeMetrics } from "./prometheus.js";
 import { RpcConnection } from "./rpc.js";
 import { coPlayersOf, roundsOf } from "./seating.js";
@@ -34,8 +34,9 @@ export interface StepRun {
   startAt: number;
   timing: StepTiming;
   profile: SignallingProfile;
-  /** How the ghosts' rooms open: `sync` all at once as the app opens them, or `random`. */
+  /** How the ghosts' rooms open: `phone` each as its phone would, `sync` all at once, or `random`. */
   phase: Phase;
+  phone: PhoneModel;
   target: Target;
   outDir: string;
   /** Real peer connections with video in place of Chrome-sized descriptions. */
@@ -131,6 +132,7 @@ async function runStep(
   const room: GhostRoom = {
     profile,
     phase: run.phase,
+    phone: run.phone,
     namespace,
     gameStart: windowStart,
     window,

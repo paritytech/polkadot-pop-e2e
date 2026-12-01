@@ -9,6 +9,7 @@ import {
 } from "@jollity/statement-core";
 import { RTCPeerConnection, type RTCDataChannel, type RTCRtpTransceiver } from "werift";
 import type { LinkWire, PeerLinks } from "../sdp.js";
+import { LinkRecovery, type ConnectionState } from "../recovery.js";
 import { bump } from "../stats.js";
 import { sleep } from "../time.js";
 import { Camera } from "./camera.js";
@@ -39,13 +40,17 @@ export interface BotVideo {
 export interface VideoMeshOptions extends BotVideo, LinkWire {
   self: string;
   window: { start: number; end: number };
+  /** Where the link recovery counts its actions. */
+  recoveryCounts: Record<string, number>;
 }
 
 interface Link {
   peer: string;
   pc: RTCPeerConnection;
-  /** The lower id offers, on the statement transport and then on the lane, as the app's mesh decides. */
+  /** The lower id offers first, on the statement transport and then on the lane, and ignores an offer that crosses its own, as the app's mesh decides. */
   initiator: boolean;
+  /** This connection's statement offer and lane video offer are this side's: the initiator's, or either side's after a rebuild. */
+  offers: boolean;
   createTime: number;
   channel?: RTCDataChannel;
   transceiver?: RTCRtpTransceiver;
@@ -60,6 +65,7 @@ interface Link {
   remoteSsrc?: number;
   pendingCandidates: RTCIceCandidateInit[];
   up: boolean;
+  videoNegotiated: boolean;
   /** Candidates by type this side gathered and the co-player sent, in descriptions and trickled. */
   localCandidates: Record<string, number>;
   remoteCandidates: Record<string, number>;
@@ -67,6 +73,9 @@ interface Link {
 
 /** The `o=` line's session id: one per peer connection, kept through its renegotiations and ICE restarts. */
 const sessionOf = (sdp: string) => /^o=\S+ (\S+)/m.exec(sdp)?.[1];
+
+const connectionStateOf = (state: RTCPeerConnection["connectionState"]): ConnectionState =>
+  state === "connected" || state === "disconnected" || state === "failed" ? state : "connecting";
 
 /** Once `pc` has no negotiation under way, or after `ms`. */
 async function waitForStable(pc: RTCPeerConnection, ms: number): Promise<void> {
@@ -105,12 +114,39 @@ export function linkPath(pair: { local: { type: string | null }; remote: { type:
 export class VideoMesh implements PeerLinks {
   private readonly links = new Map<string, Link>();
   private readonly camera: Camera;
+  private readonly recovery: LinkRecovery;
   private readonly timers: NodeJS.Timeout[] = [];
   private linksUp = 0;
   private closed = false;
 
   constructor(private readonly options: VideoMeshOptions) {
     this.camera = new Camera(options.clip, options.stats);
+    this.recovery = new LinkRecovery(
+      {
+        snapshot: (peer) => {
+          const link = this.links.get(peer);
+          if (!link) return undefined;
+          const { pc, channel } = link;
+          return {
+            state: connectionStateOf(pc.connectionState),
+            haveLocalOffer: pc.signalingState === "have-local-offer",
+            localDescription: pc.localDescription !== undefined,
+            remoteDescription: pc.remoteDescription !== undefined,
+            hasChannel: channel !== undefined,
+            laneOpen: channel?.readyState === "open",
+          };
+        },
+        replace: (peer, offer) => {
+          const link = this.links.get(peer);
+          if (link) this.replaceLink(link, offer);
+        },
+        restartIce: (peer) => {
+          const link = this.links.get(peer);
+          if (link) void this.restartIce(link);
+        },
+      },
+      options.recoveryCounts,
+    );
   }
 
   /** Links to every co-player of every round, as the app does during the pre-game countdown. */
@@ -122,8 +158,13 @@ export class VideoMesh implements PeerLinks {
     this.camera.start();
     const now = Date.now();
     for (const peer of peers) this.createLink(peer, !rounds[0]?.group.includes(peer), self < peer, now);
+    this.recovery.open(peers.map((peer) => ({ peer, initiator: self < peer })));
     for (const round of rounds.slice(1)) this.timers.push(setTimeout(() => this.startRound(round), Math.max(0, round.activeFrom - Date.now())));
     this.timers.push(setInterval(() => this.links.forEach((link) => link.receive.check(Date.now())), PLI_CHECK_MS));
+  }
+
+  heard(peer: string): void {
+    this.recovery.heard(peer);
   }
 
   /** A description or candidate from `from` over the statement transport. */
@@ -134,7 +175,10 @@ export class VideoMesh implements PeerLinks {
     if (desc?.type === "offer" && desc.sdp) {
       // An offer from another connection of the co-player's (it rebuilt its link or reloaded):
       // this one is done, and a fresh one takes the offer, as the app's mesh rebuilds.
-      if (link.remoteSdp !== undefined && sessionOf(link.remoteSdp) !== sessionOf(desc.sdp)) link = this.replaceLink(link);
+      if (link.remoteSdp !== undefined && sessionOf(link.remoteSdp) !== sessionOf(desc.sdp)) {
+        link = this.replaceLink(link, false);
+        this.recovery.replacedByPeer(from);
+      }
       const answered = link;
       answered.answering = answered.answering.then(() => this.answer(answered, desc.sdp!, gen));
     } else if (desc?.type === "answer" && desc.sdp) void this.applyAnswer(link, desc.sdp);
@@ -147,6 +191,7 @@ export class VideoMesh implements PeerLinks {
   /** Closes every link and stops the camera; returns the links that were up until they closed. */
   async close(): Promise<number> {
     this.closed = true;
+    this.recovery.close();
     this.timers.forEach((timer) => clearTimeout(timer));
     this.camera.stop();
     await Promise.all([...this.links.values()].map((link) => this.closeLink(link, "end")));
@@ -162,6 +207,7 @@ export class VideoMesh implements PeerLinks {
       peer,
       pc,
       initiator,
+      offers,
       createTime: now,
       receive: new ReceiveStream(stats, window, () => this.sendPli(link)),
       standby,
@@ -169,6 +215,7 @@ export class VideoMesh implements PeerLinks {
       answering: Promise.resolve(),
       pendingCandidates: [],
       up: false,
+      videoNegotiated: false,
       localCandidates: {},
       remoteCandidates: {},
     };
@@ -184,6 +231,10 @@ export class VideoMesh implements PeerLinks {
     });
     pc.connectionStateChange.subscribe((state) => {
       if (state === "failed") bump(stats.failures, `connection failed: local ${describeCandidates(link.localCandidates)}, remote ${describeCandidates(link.remoteCandidates)}`);
+      if (this.links.get(peer) !== link || state === "closed") return;
+      // The app marks a peer linked exactly while its connection reads connected.
+      this.options.onLinked(peer, state === "connected");
+      this.recovery.observe(peer, connectionStateOf(state));
     });
     // 701: a STUN or TURN server that didn't answer; 401 or 403 from a TURN server that rejected the credentials.
     pc.onIceCandidateError.subscribe((event) => bump(stats.candidateErrors, `${event.errorCode} ${event.errorText ?? ""}`.trim()));
@@ -203,10 +254,22 @@ export class VideoMesh implements PeerLinks {
     return link;
   }
 
-  /** A fresh connection to `link`'s co-player in place of `link`'s, which closes; it waits for the co-player's offer. */
-  private replaceLink(link: Link): Link {
+  /** A fresh connection to `link`'s co-player in place of `link`'s, which closes; with `offer`, this side offers on it, else it waits for the co-player's offer. */
+  private replaceLink(link: Link, offer: boolean): Link {
+    if (link.pc.connectionState === "connected") this.options.onLinked(link.peer, false);
     void this.closeLink(link, "rebuild");
-    return this.createLink(link.peer, link.standby, link.initiator, Date.now(), false);
+    return this.createLink(link.peer, link.standby, link.initiator, Date.now(), offer);
+  }
+
+  /** An ICE restart offered down the open lane, as the app's supervisor restarts a disconnected link once. */
+  private async restartIce(link: Link): Promise<void> {
+    try {
+      link.pc.restartIce();
+      await link.pc.setLocalDescription(await link.pc.createOffer());
+      this.sendLane(link, { tag: "Offer", value: link.pc.localDescription!.sdp });
+    } catch (error) {
+      bump(this.options.stats.failures, `ICE restart: ${describe(error)}`);
+    }
   }
 
   private async offer(link: Link): Promise<void> {
@@ -215,6 +278,7 @@ export class VideoMesh implements PeerLinks {
       if (this.closed) return;
       this.options.signal(link.peer, { rtc: { desc: { type: "offer", sdp: link.pc.localDescription!.sdp } } });
       link.descriptionSent = true;
+      this.recovery.offerSent(link.peer);
       countSdpCandidates(link.localCandidates, link.pc.localDescription!.sdp);
     } catch (error) {
       bump(this.options.stats.failures, `offer: ${describe(error)}`);
@@ -241,6 +305,7 @@ export class VideoMesh implements PeerLinks {
     countSdpCandidates(link.remoteCandidates, sdp);
     try {
       await link.pc.setRemoteDescription({ type: "offer", sdp });
+      this.recovery.descriptionApplied(link.peer);
       await this.flushCandidates(link);
       await link.pc.setLocalDescription(await link.pc.createAnswer());
       if (this.closed) return;
@@ -253,11 +318,12 @@ export class VideoMesh implements PeerLinks {
   }
 
   private async applyAnswer(link: Link, sdp: string): Promise<void> {
-    if (!link.initiator || link.remoteSdp !== undefined || link.pc.signalingState !== "have-local-offer") return;
+    if (!link.offers || link.remoteSdp !== undefined || link.pc.signalingState !== "have-local-offer") return;
     link.remoteSdp = sdp;
     countSdpCandidates(link.remoteCandidates, sdp);
     try {
       await link.pc.setRemoteDescription({ type: "answer", sdp });
+      this.recovery.descriptionApplied(link.peer);
       await this.flushCandidates(link);
     } catch (error) {
       bump(this.options.stats.failures, `apply answer: ${describe(error)}`);
@@ -289,15 +355,14 @@ export class VideoMesh implements PeerLinks {
 
   private onChannelOpen(link: Link): void {
     if (link.up || this.closed) return;
-    const { stats, onLinked } = this.options;
+    const { stats } = this.options;
     link.up = true;
     stats.connectMs.add(Date.now() - link.createTime);
     const pair = link.pc.iceTransports[0]?.getSelectedCandidatePair();
     bump(stats.candidateTypes, pair?.local.type ?? "unknown");
     bump(stats.linkPaths, linkPath(pair));
-    onLinked(link.peer, true);
-    // Media starts once the channel is open, and only the initiator offers it down the lane.
-    if (link.initiator) void this.offerVideo(link);
+    // Media starts once the channel is open, and only the side that offered offers it down the lane.
+    if (link.offers) void this.offerVideo(link);
   }
 
   private async offerVideo(link: Link): Promise<void> {
@@ -348,7 +413,10 @@ export class VideoMesh implements PeerLinks {
     }
   }
 
+  /** The first video negotiation of a link; an ICE restart's renegotiation doesn't count again. */
   private recordVideoNegotiation(link: Link): void {
+    if (link.videoNegotiated) return;
+    link.videoNegotiated = true;
     this.options.stats.linksWithVideo++;
     link.receive.markNegotiated(Date.now());
   }
@@ -399,7 +467,7 @@ export class VideoMesh implements PeerLinks {
   /**
    * Closes `link`, at the end of play, at a round switch, or for a fresh connection to the same
    * co-player. A round switch closes the peer connection alone, as the app's `dropPeer` does, and
-   * leaves the transport's linked flag set; so does a rebuild, whose fresh link counts on its own.
+   * leaves the transport's linked flag set; a rebuild's fresh link counts on its own.
    */
   private async closeLink(link: Link, when: "end" | "round" | "rebuild"): Promise<void> {
     if (this.links.get(link.peer) !== link) return;

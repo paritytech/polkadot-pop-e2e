@@ -25,6 +25,7 @@ describe("VideoMesh", () => {
         clip,
         ice: { stunUrls: [], turn: [], relay: false, interfaceAddress: "127.0.0.1" },
         stats,
+        recoveryCounts: {},
         signal: (to: string, payload: RtcPayload) => setTimeout(() => meshes.get(to)?.onSignal(self, payload), 5),
         onLinked: (to: string, up: boolean) => up && linked.push(`${self}->${to}`),
       });
