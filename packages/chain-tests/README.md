@@ -48,6 +48,7 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `statement.test.ts` | Statement Store write + read against People chain after IB attestation |
 | `storage.test.ts` | LTS allowance claim on People → XCM to Bulletin → upload + IPFS retrieve |
 | `dotns.test.ts` | DotNS resolution on Asset Hub |
+| `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
 | `personhood-reads.test.ts` | product-sdk reads a fresh account's personhood state and registration standing, watches its Score participant, and reads an enrolled participant's personhood state on People |
 | `account-mapping-reads.test.ts` | product-sdk reads Revive account mapping: a fresh account is not mapped, a mapped account is |
