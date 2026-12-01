@@ -128,8 +128,8 @@ importers:
         version: 2.58.0(typescript@7.0.2)
     devDependencies:
       '@parity/truapi':
-        specifier: 0.31.0
-        version: 0.31.0
+        specifier: 0.33.0
+        version: 0.33.0
       solc:
         specifier: ^0.8.38
         version: 0.8.38
@@ -653,6 +653,9 @@ packages:
 
   '@parity/truapi@0.32.0':
     resolution: {integrity: sha512-OGdwkbezFqx3RGmOntEGsBjIs1xrArxCKt9h6Ebsbq8muPLEhGZr2UWTrrqcWk7lF3sfomYTpFT2QeveUecyzQ==}
+
+  '@parity/truapi@0.33.0':
+    resolution: {integrity: sha512-0bzvzbliRWSZC53pXePoX605c0ys0kK8iFiT1yO7UYX/nOV/LRwsauJ1djIK7XvlqBafSyzxy66CZRrQBt953A==}
 
   '@polkadot-api/cli@0.21.10':
     resolution: {integrity: sha512-i2Z1Xv6BJOAhdzRKfTGao4WMo+Zv2UsHiKz9CDcaYL290ueYM6T9k32l043opBDQT1EdcUQH7I7hDiwP125neA==}
@@ -3075,6 +3078,12 @@ snapshots:
       scale-ts: 1.6.1
 
   '@parity/truapi@0.32.0':
+    dependencies:
+      '@noble/hashes': 2.4.0
+      neverthrow: 8.2.0
+      scale-ts: 1.6.1
+
+  '@parity/truapi@0.33.0':
     dependencies:
       '@noble/hashes': 2.4.0
       neverthrow: 8.2.0
