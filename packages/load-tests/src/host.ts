@@ -183,8 +183,10 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
-      child.stdout!.pipe(log);
-      child.stderr!.pipe(log);
+      // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
+      child.stdout!.pipe(log, { end: false });
+      child.stderr!.pipe(log, { end: false });
+      child.once("close", () => log.end());
       processes.push({ child, ghosts });
       exits.push(
         new Promise((done) => {
