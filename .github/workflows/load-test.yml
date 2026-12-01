@@ -31,10 +31,10 @@ on:
         type: boolean
         default: false
       timing:
-        description: "sync: every bot opens its room at the same instant, as the app does. random: each up to one heartbeat later, to see what spreading the burst does"
+        description: "phone: each bot opens its room after a camera start and a TURN fetch, as phones do. sync: every bot at the same instant. random: each up to one heartbeat later"
         type: choice
-        default: sync
-        options: [sync, random]
+        default: phone
+        options: [phone, sync, random]
       claim:
         description: Claim the NFT credits on Asset Hub after the reports
         type: boolean
