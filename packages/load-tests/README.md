@@ -16,7 +16,7 @@ or Asset Hub.
 | `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the mode's default: 1000 bots, 400 lite bots, 400 video bots or 150 lite video bots, at most 350 with `chain_backend: light-client` and 150 with it and video (see [Video](#video)) |
 | `lite` | the bots are lite bots (see [Lite bots](#lite-bots-and-the-prize-draw)): both the sign-up and the messages run with `--lite` |
 | `video` | bots play H.264 video to their group over real WebRTC links (see [Video](#video)) |
-| `timing` | `sync`, every bot opening its room at the same instant as the app does (default), or `random`, each up to one heartbeat later |
+| `timing` | `sync`, every bot opening its room at the same instant (default), or `random`, each up to one heartbeat later; `--phase phone` in `args` opens each bot's room as its phone would (see [How a bot signals](#how-a-bot-signals)) |
 | `claim` | whether the bots claim their NFTs after the reports |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `replay_at` | a start time: the bots of an earlier game exchange the same messages then, without a game, sign-up, reports or claims |
@@ -126,15 +126,20 @@ listens to its co-players' topics alone, the 10 players it shares a table with o
 6, and calibrates its store clock with one statement before its room opens, as the waiting room
 does.
 
-In place of WebRTC, a bot plays the app's mesh for that room. Every bot opens its room at the same
-instant, 64 s before the first round (the pre-connect), and negotiates every co-player of every
-round then: the lower account offers and the other answers, each with a Chrome data-channel-only
-description (about 1 KB of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the
-step that starts it, the time the app gathers for. A link counts as up once a bot has sent its
-description and received the co-player's description and candidates, and the bot then tells the
-transport so, as the app does when a connection connects. What is re-sent and when is the
-transport's own: its heartbeat every 8 s while a link negotiates, a hello every 16 s once every
-link is up. `timing: random` opens each bot's room up to 8 s later instead.
+In place of WebRTC, a bot plays the app's mesh for that room. The room opens 64 s before the first
+round (the pre-connect), and a bot negotiates every co-player of every round then: the lower
+account offers and the other answers, each with a Chrome data-channel-only description (about 1 KB
+of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the step that starts it, the
+time the app gathers for. A link counts as up once a bot has sent its description and received the
+co-player's description and candidates, and the bot then tells the transport so, as the app does
+when a connection connects. What is re-sent and when is the transport's own: its heartbeat every
+8 s while a link negotiates, a hello every 16 s once every link is up.
+
+How the rooms open is `--phase`. `phone` (the CLI's default) opens each bot's room once its phone
+would: the app's room waits for the camera, up to 1.5 s here, and the TURN credential fetch, up to
+its 5 s timeout, side by side, before it subscribes and says hello. A phone whose cached
+credentials still have 10 minutes left skips the fetch, so this is the widest spread the app's
+waits allow. `sync` opens every room at the same instant, `random` each up to 8 s later.
 
 The app no longer has a room that every phone of a game posts to and listens on, so the bots no
 longer have one either.

@@ -23,7 +23,8 @@ describe("jollity profile", () => {
   });
 });
 
-// The app opens every player's room at the pre-connect, so their heartbeats beat together.
+// Phones open their rooms after the camera and the TURN credential fetch, which spreads the
+// opening burst; sync keeps the old perfectly synchronized start.
 describe("roomOpensAt", () => {
   const openAt = 1_000_000;
 
@@ -35,5 +36,12 @@ describe("roomOpensAt", () => {
     const opened = roomOpensAt("random", openAt);
     expect(opened).toBeGreaterThanOrEqual(openAt);
     expect(opened).toBeLessThan(openAt + 8_000);
+  });
+
+  it("spreads the rooms over the camera start and the 5 s TURN fetch timeout in phone", () => {
+    const opened = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt) - openAt);
+    expect(Math.min(...opened)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...opened)).toBeLessThan(5_000);
+    expect(Math.max(...opened)).toBeGreaterThan(4_000);
   });
 });

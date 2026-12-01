@@ -41,17 +41,28 @@ export function gameMs(profile: SignallingProfile): number {
 }
 
 /**
- * How a room's statements line up in time. `sync` is the app: every player opens the room at the
- * same instant, so the transport's heartbeats beat together. `random` opens each player's room
- * up to one heartbeat later, as phones whose rooms open at different moments would.
+ * How a room's statements line up in time. `phone` opens each player's room once its phone
+ * would: the app's room waits for the camera and the TURN credential fetch, side by side, before
+ * it subscribes and says hello. `sync` opens every room at the same instant, the pre-connect's
+ * start; `random` up to one heartbeat later.
  */
-export type Phase = "sync" | "random";
-export const PHASES: Phase[] = ["sync", "random"];
+export type Phase = "phone" | "sync" | "random";
+export const PHASES: Phase[] = ["phone", "sync", "random"];
 
 /** The statement transport's heartbeat period. */
 const HEARTBEAT_MS = 8_000;
 
+/** A phone's camera start, from one already live to a cold start. */
+const CAMERA_START_MS = 1_500;
+
+/** The app's TURN credential fetch timeout (jollity-app `lib/webrtc/ice.ts`). A phone whose
+ *  cached credentials still have 10 minutes left skips the fetch; every phone fetching gives the
+ *  widest spread the app's waits allow. */
+const TURN_FETCH_TIMEOUT_MS = 5_000;
+
 /** When a player opens the room that opens at `openAt` for everyone in `sync`. */
 export function roomOpensAt(phase: Phase, openAt: number): number {
-  return phase === "sync" ? openAt : openAt + Math.random() * HEARTBEAT_MS;
+  if (phase === "sync") return openAt;
+  if (phase === "random") return openAt + Math.random() * HEARTBEAT_MS;
+  return openAt + Math.max(Math.random() * CAMERA_START_MS, Math.random() * TURN_FETCH_TIMEOUT_MS);
 }

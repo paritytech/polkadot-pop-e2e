@@ -62,8 +62,9 @@ Signalling:
   --rpc-limit <n>       The People node's --rpc-max-connections: fail before a step that would exceed it
   --ramp <s> --warmup <s> --drain <s> --cooldown <s>  Step phases (default 30, 10, 10, 10)
   --profile <name>      ${Object.keys(PROFILES).join(" | ")} (default jollity)
-  --phase <name>        sync: every ghost opens the room at the same instant, as the app does
-                        (default); random: each up to one heartbeat later
+  --phase <name>        phone: each ghost opens the room once its phone would, after the app's camera
+                        start (up to 1.5 s) and TURN credential fetch (up to its 5 s timeout) (default);
+                        sync: every ghost at the same instant; random: each up to one heartbeat later
   --run-id <id>         Separates topics and results of runs (default local-<time>)
   --out <dir>           Result directory (default results/<run-id>)
   --video               Real WebRTC peer connections (werift) in place of descriptions of Chrome's size:
@@ -133,7 +134,7 @@ const { positionals, values } = parseArgs({
     drain: { type: "string", default: "10" },
     cooldown: { type: "string", default: "10" },
     profile: { type: "string", default: "jollity" },
-    phase: { type: "string", default: "sync" },
+    phase: { type: "string", default: "phone" },
     "run-id": { type: "string", default: `local-${Date.now()}` },
     out: { type: "string" },
     registration: { type: "string" },
