@@ -75,7 +75,7 @@ describe('the checked-in previewnet manifest', () => {
     const entries = ppnOverrides(previewnet).split(',');
     assert.deepEqual(
       entries.map((e) => e.split('=')[0]).sort(),
-      ['eth-rpc', 'polkadot', 'polkadot-omni-node']
+      ['eth-rpc', 'polkadot', 'polkadot-omni-node', 'storage-provider-node']
     );
     assert.ok(entries.every((e) => /^[\w-]+=[\w.-]+\/[\w.-]+@\S+$/.test(e)), entries.join(','));
     assert.equal(entries.find((e) => e.startsWith('polkadot=')).split('=')[1], previewnet.binaries.polkadot);
@@ -98,7 +98,7 @@ describe('the checked-in previewnet manifest', () => {
 
   it('reports the not-yet-deliverable service pins instead of dropping them silently', () => {
     const { recorded } = binaryPlan(previewnet, '');
-    assert.deepEqual(recorded.sort(), ['kubo', 'storage-provider-node']);
+    assert.deepEqual(recorded, ['kubo']);
   });
 });
 
@@ -135,6 +135,13 @@ describe('candidateMatrix', () => {
   it('a single-dimension PR collapses to one gating run', () => {
     assert.deepEqual(candidateMatrix(previewnet, bumpBinaries).map((c) => c.id), ['target']);
     assert.deepEqual(candidateMatrix(previewnet, bumpRuntimes).map((c) => c.id), ['target']);
+  });
+
+  it("a baseline bump moving both dimensions gates the target alone, with the record's transitions", () => {
+    const [target, ...rest] = candidateMatrix(previewnet, bumpBoth, { targetOnly: true });
+    assert.equal(target.id, 'target');
+    assert.deepEqual(rest, []);
+    assert.ok(target.transitions.length > 0);
   });
 
   it('no base (dispatch), no pin movement, and chain-set changes all mean a single run', () => {
@@ -321,11 +328,7 @@ describe('guard rails', () => {
     const byChain = Object.fromEntries(plan.map((p) => [p.chain, p]));
     assert.equal(byChain.people.asset, 'next_people_paseo_runtime.compact.compressed.wasm');
     assert.equal(byChain['asset-hub'].asset, 'next_asset_hub_paseo_runtime.compact.compressed.wasm');
-    assert.equal(
-      byChain.relay.asset,
-      'paseo_fast_runtime.compressed.wasm',
-      'other chains keep their own source untouched (relay pins the fast build — previewnet runs 1-minute epochs)'
-    );
+    assert.equal(byChain.relay.asset, 'paseo_runtime.compressed.wasm');
   });
 
   it('catches disallowed repos at validate time, not in the gate job', () => {
@@ -377,6 +380,17 @@ describe('guard rails', () => {
     );
   });
 
+  it('refuses a build for a service the engine cannot override, instead of fetching and then ignoring it', () => {
+    const withService = (name, pin) => ({ ...previewnet, services: { ...previewnet.services, [name]: pin } });
+    assert.throws(() => binaryPlan(withService('kubo', 'artifact:kubo-build'), ''), /kubo takes a release pin/);
+    assert.throws(
+      () => binaryPlan(withService('identity-backend', 'artifact:dub'), ''),
+      /identity-backend takes a release pin/
+    );
+    assert.doesNotThrow(() => binaryPlan(withService('storage-provider-node', 'artifact:provider'), ''));
+    assert.doesNotThrow(() => binaryPlan(withService('eth-rpc', 'file:/tmp/eth-rpc'), ''));
+  });
+
   it('knows the release-asset platform convention', () => {
     assert.equal(platformAssetSuffix('linux', 'x64'), '');
     assert.equal(platformAssetSuffix('darwin', 'arm64'), '-aarch64-apple-darwin');
@@ -394,7 +408,12 @@ describe('guard rails', () => {
         key,
         binary: { name: e.node, ...ref(previewnet.binaries[e.node]), overridden: true },
       })),
-      binaries: [{ name: 'eth-rpc', ...ref(previewnet.services['eth-rpc']) }],
+      services: Object.fromEntries(
+        ['eth-rpc', 'storage-provider-node'].map((name) => [
+          name,
+          { enabled: true, binary: { name, ...ref(previewnet.services[name]), overridden: true } },
+        ])
+      ),
     });
 
     assert.equal(assertEngineAgrees(previewnet, faithful()).errors.length, 0);
@@ -416,8 +435,27 @@ describe('guard rails', () => {
     assert.match(assertEngineAgrees(previewnet, extra).errors[0], /chain "coretime" the map does not know/);
 
     const svc = faithful();
-    svc.binaries = [];
-    assert.match(assertEngineAgrees(previewnet, svc).errors[0], /does not fetch a binary named "eth-rpc"/);
+    svc.services = {};
+    assert.match(assertEngineAgrees(previewnet, svc).errors[0], /engine runs no binary for service eth-rpc/);
+
+    const serviceUnapplied = faithful();
+    delete serviceUnapplied.services['storage-provider-node'].binary.overridden;
+    assert.match(
+      assertEngineAgrees(previewnet, serviceUnapplied).errors[0],
+      /storage-provider-node: engine runs .* but not via our override/
+    );
+
+    // A provider build from the calling run reaches the engine as a file: pin, which the
+    // engine reports as repo `file:<path>`, tag `local`.
+    const build = { ...previewnet, services: { ...previewnet.services, 'storage-provider-node': 'file:/tmp/storage-provider-node' } };
+    const local = faithful();
+    local.services['storage-provider-node'].binary = {
+      name: 'storage-provider-node',
+      repo: 'file:/tmp/storage-provider-node',
+      tag: 'local',
+      overridden: true,
+    };
+    assert.equal(assertEngineAgrees(build, local).errors.length, 0);
   });
 
   it('map integrity: every chain has a node slot and exact runtime assets per repo', () => {
@@ -612,14 +650,18 @@ describe('binary builds from the calling run', () => {
   it('are what the engine is checked against', async () => {
     const { assertEngineAgrees } = await import('./assert-engine.mjs');
     const manifest = buildWestendManifest('file:/work/incoming/node/polkadot');
-    const sdk = { repo: 'paritytech/polkadot-sdk', tag: 'polkadot-stable2609-1', overridden: true };
+    // Tags come from the manifest: the baseline sync bumps them, and a hardcoded
+    // tag here would drift and fail the agreement check.
+    const sdkAt = (pin) => ({ repo: 'paritytech/polkadot-sdk', tag: pin.split('@')[1], overridden: true });
+    const parachain = sdkAt(westend.binaries['polkadot-parachain']);
+    const ethRpc = sdkAt(westend.services['eth-rpc']);
     const show = {
       chains: [
         { key: 'relay', binary: { name: 'polkadot', repo: 'file:/work/incoming/node/polkadot', tag: 'local', overridden: true } },
-        { key: 'asset-hub', binary: { name: 'polkadot-parachain', ...sdk } },
-        { key: 'people', binary: { name: 'polkadot-parachain', ...sdk } },
+        { key: 'asset-hub', binary: { name: 'polkadot-parachain', ...parachain } },
+        { key: 'people', binary: { name: 'polkadot-parachain', ...parachain } },
       ],
-      binaries: [{ name: 'eth-rpc', ...sdk }],
+      services: { 'eth-rpc': { enabled: true, binary: { name: 'eth-rpc', ...ethRpc } } },
     };
     assert.deepEqual(assertEngineAgrees(manifest, show).errors, []);
   });
