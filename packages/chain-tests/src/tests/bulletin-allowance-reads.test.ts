@@ -4,8 +4,8 @@
  * pre-flight check does. Read-only: no signed extrinsic, no upload, no attested account.
  *
  * The existing-account test pins its reads to one finalized block. `getBulletinAllowanceStatus`
- * takes no block option, so the typed api is wrapped to pass `{ at }` to the two storage reads
- * it makes. The discovered entry is then compared with the SDK result from the same block.
+ * takes no block option, so the typed api is wrapped to pass `{ at }` to every storage
+ * `getValue` it calls. The discovered entry is then compared with the SDK result from the same block.
  */
 import { randomBytes } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -16,27 +16,31 @@ import { createBulletinClient, type BulletinApi } from "../lib/client.js";
 import { assertChainHealthy } from "../lib/chain-cascade.js";
 import { getNetworkConfig, networkKey } from "../config/networks.js";
 
-type AuthorizationKey = Parameters<BulletinApi["query"]["TransactionStorage"]["Authorizations"]["getValue"]>[0];
+type StorageEntry = { getValue: (...args: unknown[]) => Promise<unknown> };
 
 // twox128("TransactionStorage") ++ twox128("Authorizations"): every key of the map starts with this.
 const AUTHORIZATIONS_PREFIX =
   xxhashAsHex("TransactionStorage", 128) + xxhashAsHex("Authorizations", 128).slice(2);
 
-/** The two reads `getBulletinAllowanceStatus` makes, each forced to the block `at`. */
+/** `api` with every `query.<Pallet>.<Entry>.getValue` call read at block `at`. */
 function pinnedTo(api: BulletinApi, at: string): CloudStorageApi {
-  return {
-    query: {
-      System: {
-        Number: { getValue: () => api.query.System.Number.getValue({ at }) },
-      },
-      TransactionStorage: {
-        Authorizations: {
-          getValue: (key: AuthorizationKey) =>
-            api.query.TransactionStorage.Authorizations.getValue(key, { at }),
-        },
-      },
-    },
-  } as unknown as CloudStorageApi;
+  const pallets = api.query as unknown as Record<string, Record<string, StorageEntry>>;
+  const query = new Proxy(pallets, {
+    get: (palletTarget, pallet: string) =>
+      new Proxy(palletTarget[pallet], {
+        get: (entryTarget, entry: string) =>
+          new Proxy(entryTarget[entry], {
+            get: (target, property, receiver) =>
+              property === "getValue"
+                ? (...keys: unknown[]) => target.getValue(...keys, { at })
+                : Reflect.get(target, property, receiver),
+          }),
+      }),
+  });
+  return new Proxy(api, {
+    get: (target, property, receiver) =>
+      property === "query" ? query : Reflect.get(target, property, receiver),
+  }) as unknown as CloudStorageApi;
 }
 
 describe.skipIf(!getNetworkConfig().bulletin)("Bulletin allowance reads (product-sdk)", () => {
