@@ -51,6 +51,8 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `dotns.test.ts` | DotNS resolution on Asset Hub |
 | `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
+| `game-signup-flow.test.ts` | Fork only (`//Alice` sudo): schedules one game with one prize draw, signs a fresh funded account up through `registerForGame`, and reads the seat back as registered |
+| `map-account-flow.test.ts` | Fork only: a fresh funded account is mapped through `ensureContractAccountMapped` (AutoMap or `Revive.map_account`) and named in `Revive.OriginalAccount` |
 | `personhood-reads.test.ts` | product-sdk reads a fresh account's personhood state and registration standing, watches its Score participant, and reads an enrolled participant's personhood state on People |
 | `usernames-reads.test.ts` | product-sdk reads a fresh account's usernames, an unowned username's personhood state, and one registered username back to its owner on People |
 | `account-mapping-reads.test.ts` | product-sdk reads Revive account mapping: a fresh account is not mapped, a mapped account is |
