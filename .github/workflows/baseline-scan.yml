@@ -29,12 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Prefer a PAT: pushes made with the default token run no workflows, so
-          # the bump PR would open without the release-gate run that validates it.
+          # Prefer a PAT: on a PR the default token opens or updates, the release-gate
+          # run that validates it waits until someone with write access approves it.
           # GH_PAT_REFRESH needs Contents + Pull requests read/write on THIS repo
-          # only. Falling back keeps the scan running when it is unset — checkout
-          # treats an empty token as a hard error, which left this red and silent
-          # for every run between 2026-08-26 and 2026-09-03.
+          # only. The github.token fallback lets the scan run when it is unset:
+          # checkout treats an empty token as a hard error.
           token: ${{ secrets.GH_PAT_REFRESH || github.token }}
 
       - uses: pnpm/action-setup@v4
