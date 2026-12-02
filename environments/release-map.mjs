@@ -125,7 +125,7 @@ export const CHAINS = {
     },
     people: {
       node: 'polkadot-omni-node',
-      ws: 'wss://people-paseo.rotko.net',
+      ws: 'wss://people-devnet-rpc.api.polkadotcommunity.foundation',
       runtime: { 'paseo-network/runtimes': 'people-paseo_runtime.compressed.wasm' },
     },
     bulletin: {
