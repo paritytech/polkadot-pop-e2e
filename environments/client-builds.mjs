@@ -105,18 +105,23 @@ export function summaryLine(rows) {
   return `**product-sdk and truapi under test:** ${cells.join(' · ')}`;
 }
 
-/** Every package tarball under `dir`, as package name → `{ version, tarball }`. */
-function packedBuilds(dir) {
+/**
+ * Every package tarball under `dir`, as package name → `{ version, tarball }`. Fails when
+ * `dir` has no tarball, one package twice, or truapi, which has a field of its own.
+ */
+export function packedBuilds(dir) {
   const tarballs = fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.tgz'));
   if (!tarballs.length) throw new Error(`the product-sdk artifact in ${dir} has no package tarballs`);
-  return new Map(
-    tarballs.map((file) => {
-      const tarball = path.resolve(dir, file);
-      const manifest = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' });
-      const { name, version } = JSON.parse(manifest);
-      return [name, { version, tarball }];
-    })
-  );
+  const builds = new Map();
+  for (const file of tarballs) {
+    const tarball = path.resolve(dir, file);
+    const manifest = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' });
+    const { name, version } = JSON.parse(manifest);
+    if (name === TRUAPI) throw new Error(`${TRUAPI} has a field of its own, so its tarball ${tarball} is not used`);
+    if (builds.has(name)) throw new Error(`${name} is packed twice: ${builds.get(name).tarball} and ${tarball}`);
+    builds.set(name, { version, tarball });
+  }
+  return builds;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

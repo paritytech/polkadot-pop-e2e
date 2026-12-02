@@ -1,7 +1,11 @@
 // What a gate run tests when it requests product-sdk or truapi builds.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBuilds, artifactName, parseSpecs, summaryLine } from './client-builds.mjs';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { applyBuilds, artifactName, packedBuilds, parseSpecs, summaryLine } from './client-builds.mjs';
 
 const root = { name: 'pop-e2e', pnpm: { overrides: { '@polkadot-api/json-rpc-provider': '^0.2.0' } } };
 const tests = {
@@ -128,5 +132,42 @@ describe('applying the requested builds', () => {
   it('rejects a caller build the workspace installs none of', () => {
     const productSdk = new Map([['@parity/product-sdk-nft', { version: '0.1.0', tarball: '/tmp/build/nft.tgz' }]]);
     assert.throws(() => applyBuilds({ productSdk, truapi: null }, { root, tests, lockfile }), /tests nothing/);
+  });
+});
+
+describe('reading a caller build', () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'client-builds-'));
+  // A tarball laid out as `pnpm pack` writes it: package/package.json at the top.
+  const pack = (dir, file, manifest) => {
+    const source = tmp();
+    fs.mkdirSync(path.join(source, 'package'));
+    fs.writeFileSync(path.join(source, 'package', 'package.json'), JSON.stringify(manifest));
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    execFileSync('tar', ['-czf', path.join(dir, file), '-C', source, 'package']);
+  };
+
+  // The file name is whatever the caller wrote; the version comes from the manifest inside.
+  it('takes each package name and version from its tarball, in nested directories too', () => {
+    const dir = tmp();
+    pack(dir, 'sdk.tgz', { name: '@parity/product-sdk', version: '0.48.0-local.1' });
+    pack(dir, 'nested/individuality.tgz', { name: '@parity/product-sdk-individuality', version: '0.12.0-local.1' });
+    assert.deepEqual(
+      packedBuilds(dir),
+      new Map([
+        ['@parity/product-sdk-individuality', { version: '0.12.0-local.1', tarball: path.join(dir, 'nested/individuality.tgz') }],
+        ['@parity/product-sdk', { version: '0.48.0-local.1', tarball: path.join(dir, 'sdk.tgz') }],
+      ])
+    );
+  });
+
+  it('rejects an artifact without tarballs, a package packed twice, or truapi', () => {
+    assert.throws(() => packedBuilds(tmp()), /no package tarballs/);
+    const twice = tmp();
+    pack(twice, 'a.tgz', { name: '@parity/product-sdk', version: '0.48.0' });
+    pack(twice, 'old/a.tgz', { name: '@parity/product-sdk', version: '0.47.0' });
+    assert.throws(() => packedBuilds(twice), /packed twice/);
+    const truapi = tmp();
+    pack(truapi, 'truapi.tgz', { name: '@parity/truapi', version: '0.34.0' });
+    assert.throws(() => packedBuilds(truapi), /field of its own/);
   });
 });
