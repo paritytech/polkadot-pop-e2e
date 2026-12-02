@@ -12,10 +12,14 @@ set -euo pipefail
 
 api="${ENV_MANAGER_URL:-https://env-manager.netbird.parity.io}/api/v1"
 owner="github:${GITHUB_REPOSITORY:-local}/${GITHUB_WORKFLOW:-}#${GITHUB_RUN_ID:-0}"
+# Sent once: a retried spawn whose first attempt went through creates a second instance.
 em() {
-  curl -sS --fail-with-body --max-time 60 --retry 3 --retry-all-errors \
+  curl -sS --fail-with-body --max-time 600 \
     -H "X-API-Key: $ENV_MANAGER_API_KEY" -H "X-EM-Owner: $owner" \
     -H 'Content-Type: application/json' "$@"
+}
+em_get() {
+  em --max-time 60 --retry 3 "$@"
 }
 
 case "${1:-}" in
@@ -27,7 +31,7 @@ case "${1:-}" in
   wait)
     status=""
     while :; do
-      detail=$(em "$api/instance/$2")
+      detail=$(em_get "$api/instance/$2")
       previous=$status
       status=$(jq -r .status <<<"$detail")
       [ "$status" = "$previous" ] || echo "$2: $status" >&2
@@ -45,11 +49,11 @@ case "${1:-}" in
     ;;
   logs)
     mkdir -p "$3"
-    em "$api/instance/$2" > "$3/instance.json"
+    em_get "$api/instance/$2" > "$3/instance.json"
     # Nodes and satellites run in pods; runtimes and genesis patches have no log.
     jq -r '.components[].component | select(test("/nodes/|^satellites/"))' "$3/instance.json" |
       while read -r component; do
-        em "$api/instance/$2/logs/$component?tail=5000" > "$3/${component//\//_}.log" ||
+        em_get "$api/instance/$2/logs/$component?tail=5000" > "$3/${component//\//_}.log" ||
           echo "no log for $component" >&2
       done
     ;;
