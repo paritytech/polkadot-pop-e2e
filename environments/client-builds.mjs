@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseReleaseRef } from './release-map.mjs';
 
 const ROOT_PACKAGE = 'package.json';
 const TESTS_PACKAGE = 'packages/chain-tests/package.json';
@@ -28,7 +29,11 @@ const CLIENT_PACKAGE = /^@parity\/(product-sdk|bulletin-sdk|truapi$)/;
 
 /** `artifact:<name>` → `<name>`; null for a list of npm specs. */
 export function artifactName(text) {
-  return /^artifact:([\w.-]+)$/.exec((text ?? '').trim())?.[1] ?? null;
+  const pin = (text ?? '').trim();
+  if (!pin.startsWith('artifact:')) return null;
+  const { artifact, within } = parseReleaseRef(pin);
+  if (within) throw new Error(`product_sdk takes a whole artifact, without a path: "${pin}"`);
+  return artifact;
 }
 
 /** `@parity/<package>` → requested version or dist-tag, from a space- or comma-separated list. */

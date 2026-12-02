@@ -52,6 +52,7 @@ describe('requesting product-sdk builds', () => {
   it('takes `artifact:<name>` as a build uploaded in the calling run', () => {
     assert.equal(artifactName(' artifact:pr-packages '), 'pr-packages');
     assert.equal(artifactName('@parity/product-sdk@1.0.0'), null);
+    assert.throws(() => artifactName('artifact:pr-packages/sdk.tgz'), /whole artifact/);
   });
 });
 
