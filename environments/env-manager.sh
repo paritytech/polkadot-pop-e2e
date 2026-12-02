@@ -37,7 +37,8 @@ case "${1:-}" in
   wait)
     status=""
     while :; do
-      detail=$(em_retry --retry-all-errors "$api/instance/$2")
+      detail=$(em_retry --retry 20 --retry-delay 15 --retry-connrefused "$api/instance/$2") ||
+        { echo "::error::can't read $2: $detail" >&2; exit 1; }
       previous=$status
       status=$(jq -r .status <<<"$detail")
       [ "$status" = "$previous" ] || echo "$2: $status" >&2
