@@ -43,7 +43,6 @@ export function parseSpecs(text) {
     const match = SPEC.exec(spec);
     if (!match) throw new Error(`"${spec}" is not @parity/<package>@<version or dist-tag>`);
     const [, name, requested] = match;
-    if (name === TRUAPI) throw new Error(`${TRUAPI} has a field of its own`);
     if (specs.has(name)) throw new Error(`${name} appears twice`);
     specs.set(name, requested);
   }
@@ -70,9 +69,10 @@ export function publishedVersion(name, requested) {
 /**
  * The package.json files with the requested builds pinned, and one row per @parity
  * package the tests run on. A build is `{ version }` from npm, or `{ version, tarball }`
- * from an artifact. Fails on an npm package the workspace never installs, and on an
- * artifact it installs none of, since replacing those would test nothing. An artifact
- * package the workspace doesn't install is pinned too, in case another one depends on it.
+ * from an artifact. Fails on truapi, which has a field of its own, on an npm package
+ * the workspace never installs, and on an artifact it installs none of, since replacing
+ * those would test nothing. An artifact package the workspace doesn't install is pinned
+ * too, in case another one depends on it.
  */
 export function applyBuilds({ productSdk, truapi }, { root, tests, lockfile }) {
   const nextRoot = structuredClone(root);
@@ -82,6 +82,7 @@ export function applyBuilds({ productSdk, truapi }, { root, tests, lockfile }) {
       CLIENT_PACKAGE.test(name)
     )
   );
+  if (productSdk.has(TRUAPI)) throw new Error(`${TRUAPI} has a field of its own`);
   const installed = (name) => lockfile.includes(`${name}@`);
   const requested = new Map([...productSdk, ...(truapi ? [[TRUAPI, { version: truapi }]] : [])]);
   for (const [name, { version, tarball }] of requested) {
@@ -112,7 +113,7 @@ export function summaryLine(rows) {
 
 /**
  * Every package tarball under `dir`, as package name → `{ version, tarball }`. Fails when
- * `dir` has no tarball, one package twice, or truapi, which has a field of its own.
+ * `dir` has no tarball or one package twice.
  */
 export function packedBuilds(dir) {
   const tarballs = fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.tgz'));
@@ -122,7 +123,6 @@ export function packedBuilds(dir) {
     const tarball = path.resolve(dir, file);
     const manifest = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' });
     const { name, version } = JSON.parse(manifest);
-    if (name === TRUAPI) throw new Error(`${TRUAPI} has a field of its own, so its tarball ${tarball} is not used`);
     if (builds.has(name)) throw new Error(`${name} is packed twice: ${builds.get(name).tarball} and ${tarball}`);
     builds.set(name, { version, tarball });
   }

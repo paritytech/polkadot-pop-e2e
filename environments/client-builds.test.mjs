@@ -42,7 +42,8 @@ describe('requesting product-sdk builds', () => {
 
   // truapi has its own field because its version also selects the CLI binary.
   it('rejects truapi in the product-sdk list', () => {
-    assert.throws(() => parseSpecs('@parity/truapi@0.29.0'), /field of its own/);
+    const productSdk = new Map([['@parity/truapi', { version: '0.29.0' }]]);
+    assert.throws(() => applyBuilds({ productSdk, truapi: null }, { root, tests, lockfile }), /field of its own/);
   });
 
   it('rejects a package listed twice', () => {
@@ -161,14 +162,11 @@ describe('reading a caller build', () => {
     );
   });
 
-  it('rejects an artifact without tarballs, a package packed twice, or truapi', () => {
+  it('rejects an artifact without tarballs or with a package packed twice', () => {
     assert.throws(() => packedBuilds(tmp()), /no package tarballs/);
     const twice = tmp();
     pack(twice, 'a.tgz', { name: '@parity/product-sdk', version: '0.48.0' });
     pack(twice, 'old/a.tgz', { name: '@parity/product-sdk', version: '0.47.0' });
     assert.throws(() => packedBuilds(twice), /packed twice/);
-    const truapi = tmp();
-    pack(truapi, 'truapi.tgz', { name: '@parity/truapi', version: '0.34.0' });
-    assert.throws(() => packedBuilds(truapi), /field of its own/);
   });
 });
