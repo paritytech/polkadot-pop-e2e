@@ -2,7 +2,8 @@
 # Spawn, wait for and delete an instance on the deployed env-manager
 # (paritytech/testenv-manager), through NetBird's API key.
 #
-#   environments/env-manager.sh spawn <environment>   prints the instance id
+#   environments/env-manager.sh spawn <environment> [definition.yaml]   prints the instance id;
+#                                     the file replaces the definition merged on testenv's main
 #   environments/env-manager.sh wait <instance id>    prints its stack descriptor URL once it runs
 #   environments/env-manager.sh logs <instance id> <dir>  saves its detail and its pods' logs
 #   environments/env-manager.sh delete <instance id>
@@ -24,9 +25,12 @@ em_get() {
 
 case "${1:-}" in
   spawn)
+    definition=null
+    [ -z "${3:-}" ] || definition=$(yq -o=json "$3")
     # A fresh bite: a published one can predate a runtime upgrade on the live network.
     em -X POST "$api/instance/$2" \
-      -d "$(jq -n --arg d "$owner" '{description: $d, bite: "fresh"}')" | jq -er .instance_id
+      -d "$(jq -n --arg d "$owner" --argjson definition "$definition" \
+        '{description: $d, bite: "fresh", definition: $definition}')" | jq -er .instance_id
     ;;
   wait)
     status=""
@@ -61,6 +65,6 @@ case "${1:-}" in
     em -X DELETE "$api/instance/$2" -d '{"retention_mode": "delete"}' | jq -c .
     ;;
   *)
-    echo "usage: $0 spawn <environment> | wait <instance id> | logs <instance id> <dir> | delete <instance id>" >&2
+    echo "usage: $0 spawn <environment> [definition.yaml] | wait <instance id> | logs <instance id> <dir> | delete <instance id>" >&2
     exit 2 ;;
 esac

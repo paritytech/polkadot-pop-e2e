@@ -172,6 +172,14 @@ on:
         type: string
         required: false
         default: ppn
+      testenv_ref:
+        description: >
+          With engine env-manager, the paritytech/testenv commit or branch whose
+          `<network>-fork` definition is spawned instead of main's. testenv is private,
+          so only a call from testenv can read it.
+        type: string
+        required: false
+        default: ''
     outputs:
       runtime_diff_breaking:
         description: >
@@ -694,12 +702,22 @@ jobs:
           echo "::error::env-manager runs testenv's $EM_ENVIRONMENT as pinned there; this candidate asks for other binaries or runtimes"
           exit 1
 
+      - name: Checkout testenv's definition of the fork
+        if: env.ENGINE == 'env-manager' && inputs.testenv_ref
+        uses: actions/checkout@v4
+        with:
+          repository: paritytech/testenv
+          ref: ${{ inputs.testenv_ref }}
+          path: testenv
+          sparse-checkout: environments
+
       - name: Spawn the fork on env-manager
         if: env.ENGINE == 'env-manager'
         env:
           ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+          TESTENV_REF: ${{ inputs.testenv_ref }}
         run: |
-          id=$(environments/env-manager.sh spawn "$EM_ENVIRONMENT")
+          id=$(environments/env-manager.sh spawn "$EM_ENVIRONMENT" ${TESTENV_REF:+"testenv/environments/$EM_ENVIRONMENT.yaml"})
           echo "EM_INSTANCE=$id" | tee -a "$GITHUB_ENV"
 
       # The bite of a live network and the spawn take up to two hours on env-manager.
