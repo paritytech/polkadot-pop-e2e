@@ -5,6 +5,7 @@ import {
   scanManifest,
   applyDrift,
   readWithRetry,
+  resolveServicePins,
   renderSummary,
   rpc,
 } from './baseline-scan.mjs';
@@ -261,6 +262,50 @@ describe('applyDrift', () => {
     assert.deepEqual(changed, ['relay']);
     assert.equal(manifest.chains.relay.runtime, 'paseo-network/runtimes@v2.4.5');
     assert.equal(manifest.chains.people.runtime, 'paritytech/individuality-community@v0.12.0-previewnet');
+  });
+});
+
+describe('resolveServicePins', () => {
+  // The provider ships on its own releases since v0.5, and the runtime on others; a
+  // provider can be published before the runtime that goes with it is deployed.
+  const io = fakeIo({
+    releasesByRepo: {
+      'paritytech/web3-storage': [
+        { tag: 'v0.6.0-provider', assets: {
+          'storage-provider-node-v0.6.0-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
+        } },
+        { tag: 'v0.5.3-paseo', assets: { 'storage_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
+        { tag: 'v0.5.2-provider', assets: {
+          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
+          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz.sha256': CODE_LIVE,
+        } },
+        { tag: 'v0.4.1-paseo', assets: {
+          'storage-provider-node-v0.4.1-paseo-x86_64-unknown-linux-gnu.tar.gz': CODE_OLD,
+          'storage_paseo_runtime.compact.compressed.wasm': CODE_OLD,
+        } },
+      ],
+    },
+  });
+  const manifest = (runtime, provider) => {
+    const base = previewnetManifest();
+    base.chains['web3-storage'].runtime = `paritytech/web3-storage@${runtime}`;
+    return { ...base, services: { 'storage-provider-node': `paritytech/web3-storage@${provider}` } };
+  };
+
+  // A runtime bump without the provider that reads it fails the gate's Web3 Storage test.
+  it('pins the provider to the highest release no newer than the Web3 Storage runtime', async () => {
+    const { pins } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.4.1-paseo'), io);
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.5.2-provider' });
+  });
+
+  it('follows the runtime back down', async () => {
+    const { pins } = await resolveServicePins(manifest('v0.4.1-paseo', 'v0.5.2-provider'), io);
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.4.1-paseo' });
+  });
+
+  it('leaves a provider already paired with its runtime', async () => {
+    const { pins, lines } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.5.2-provider'), io);
+    assert.deepEqual([pins, lines], [{}, []]);
   });
 });
 

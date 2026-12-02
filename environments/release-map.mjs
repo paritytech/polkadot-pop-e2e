@@ -241,6 +241,9 @@ export const NODE_BINARIES = {
  * binary the pin repoints via PPN_BINARIES (the engine fetches it). `envTag` names
  * the engine env var that pins the service's release tag (the repo is fixed engine
  * wiring). `recordedOnly` pins are tracked in the manifest but not deliverable yet.
+ * `pairing` makes the scan pin the service to the release carrying `pairing.asset` with the
+ * highest version no higher than `pairing.chain`'s runtime pin, since the service's live
+ * build isn't readable; the bump PR's gate run checks the pair.
  */
 export const SERVICES = {
   previewnet: {
@@ -255,7 +258,11 @@ export const SERVICES = {
       envTag: 'DUB_TAG',
       repos: ['paritytech/device-uniqueness-backend-community'],
     },
-    'storage-provider-node': { override: 'storage-provider-node', repos: ['paritytech/web3-storage'] },
+    'storage-provider-node': {
+      override: 'storage-provider-node',
+      repos: ['paritytech/web3-storage'],
+      pairing: { chain: 'web3-storage', asset: 'storage-provider-node-*-x86_64-unknown-linux-gnu.tar.gz' },
+    },
     kubo: { recordedOnly: true, repos: ['ipfs/kubo'] },
   },
   'paseo-next-v2': {

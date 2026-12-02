@@ -476,6 +476,10 @@ describe('guard rails', () => {
           source.recordedOnly || source.override || source.envTag || source.files?.length,
           `${network}/${name} has a delivery kind`
         );
+        if (source.pairing) {
+          assert.ok(chains[source.pairing.chain], `${network}/${name} pairs with a chain of ${network}`);
+          assert.ok(source.pairing.asset, `${network}/${name} has a pairing.asset pattern`);
+        }
       }
     }
   });
