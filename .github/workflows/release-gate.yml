@@ -123,8 +123,8 @@ on:
           everywhere it is installed. With no runtime field set, the run tests them
           against the live runtimes. e.g.
           @parity/product-sdk-individuality@0.10.1-dev.453.0 @parity/product-sdk@0.39.0-dev.453.0
-          Or a build uploaded in THIS run: `artifact:<name>`, the artifact carrying
-          package tarballs as `npm pack` writes them. Every package in it replaces its
+          Or a build uploaded in THIS run: `artifact:<name>`, the artifact containing
+          package tarballs as `pnpm pack` writes them. Every package in it replaces its
           npm version. e.g. artifact:pr-packages
         type: string
         required: false

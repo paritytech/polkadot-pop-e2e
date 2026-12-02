@@ -121,7 +121,7 @@ The suite runs on the product-sdk packages and the truapi release that
 inputs of the workflow call, fields of the dispatch form, or fields of the
 *Release gate request* issue form. They combine with the runtime fields:
 
-- `product_sdk`: npm specs separated by spaces, e.g. `@parity/product-sdk-individuality@0.10.1-dev.453.0`. Each package is replaced everywhere it is installed, including inside other SDK packages. A workflow call can pass `artifact:<name>` instead: an artifact of package tarballs, as `npm pack` or `pnpm pack` writes them, uploaded earlier in the same run. Every package in it replaces its npm version, so a build can be tested without publishing it.
+- `product_sdk`: npm specs separated by spaces, e.g. `@parity/product-sdk-individuality@0.10.1-dev.453.0`. Each package is replaced everywhere it is installed, including inside other SDK packages. A workflow call can pass `artifact:<name>` instead: an artifact of package tarballs, as `pnpm pack` writes them, uploaded earlier in the same run. Every package in it replaces its npm version, so a build can be tested without publishing it.
 - `truapi`: a `@parity/truapi` release or prerelease. The gate installs the
   `truapi-host` CLI released with it.
 

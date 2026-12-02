@@ -6,9 +6,9 @@
 //     node environments/client-builds.mjs resolve   → product_sdk=…, product_sdk_artifact=… and truapi=… lines
 //   PRODUCT_SDK=… TRUAPI=… node environments/client-builds.mjs apply   → run-summary line
 //
-// `PRODUCT_SDK=artifact:<name>` takes the package tarballs a caller packed and
-// uploaded in its own run instead of npm versions. `apply` reads them from the
-// directory in PRODUCT_SDK_TARBALLS, where the gate downloads that artifact.
+// `PRODUCT_SDK=artifact:<name>` takes the package tarballs a caller packed with
+// `pnpm pack` and uploaded in its own run instead of npm versions. `apply` reads them
+// from the directory in PRODUCT_SDK_TARBALLS, where the gate downloads that artifact.
 //
 // `apply` rewrites package.json files only; the caller reinstalls. Each requested
 // package, truapi included, is replaced everywhere it is installed, so the truapi-host
