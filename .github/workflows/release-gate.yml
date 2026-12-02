@@ -1038,7 +1038,7 @@ jobs:
   # Runs after the gate, so a failed candidate's diff still counts; skipped only on cancel.
   runtime-diff-summary:
     needs: [plan, gate]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.engine != 'env-manager' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 5
