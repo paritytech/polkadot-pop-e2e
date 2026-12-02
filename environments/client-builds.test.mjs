@@ -42,7 +42,8 @@ describe('requesting product-sdk builds', () => {
 
   // truapi has its own field because its version also selects the CLI binary.
   it('rejects truapi in the product-sdk list', () => {
-    const productSdk = new Map([['@parity/truapi', { version: '0.29.0' }]]);
+    assert.throws(() => parseSpecs('@parity/truapi@0.29.0'), /field of its own/);
+    const productSdk = new Map([['@parity/truapi', { version: '0.29.0', tarball: '/tmp/build/truapi.tgz' }]]);
     assert.throws(() => applyBuilds({ productSdk, truapi: null }, { root, tests, lockfile }), /field of its own/);
   });
 

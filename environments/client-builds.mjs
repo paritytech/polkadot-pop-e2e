@@ -43,6 +43,7 @@ export function parseSpecs(text) {
     const match = SPEC.exec(spec);
     if (!match) throw new Error(`"${spec}" is not @parity/<package>@<version or dist-tag>`);
     const [, name, requested] = match;
+    if (name === TRUAPI) throw new Error(`${TRUAPI} has a field of its own`);
     if (specs.has(name)) throw new Error(`${name} appears twice`);
     specs.set(name, requested);
   }
