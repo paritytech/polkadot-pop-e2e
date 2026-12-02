@@ -28,7 +28,8 @@ import { scanNodes, renderNodeSummary, sdkTagLoader } from './node-scan.mjs';
 
 const CODE_KEY = '0x3a636f6465'; // ":code"
 const RPC_TIMEOUT_MS = 20_000;
-const RELEASE_WALK = 15; // newest-first releases per repo the attribution walk inspects
+const RELEASE_WALK = 15; // newest-first releases per repo a scan walk inspects
+const READ_RETRY_MS = 15_000;
 
 /** One JSON-RPC call over a fresh WebSocket (public endpoints often cap sessions). */
 export async function rpc(url, method, params = []) {
@@ -75,6 +76,17 @@ export async function observeChain(ws) {
   };
 }
 
+/** `read(url)`, read once more after a pause when it fails: public endpoints drop single connections. */
+export async function readWithRetry(url, read, pauseMs = READ_RETRY_MS) {
+  try {
+    return await read(url);
+  } catch (err) {
+    console.error(`${url}: ${err.message}, reading again in ${pauseMs / 1000} s`);
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    return read(url);
+  }
+}
+
 /**
  * Attribute a live runtime to a release: walk the chain's allow-listed repos
  * newest-first and compare each release's runtime asset to the live chain.
@@ -110,7 +122,10 @@ function specMatches(artifact, live) {
 }
 
 /** Scan one manifest against production. Returns per-chain verdicts; mutates nothing. */
-export async function scanManifest(manifest, io = { observeChain, getRelease, downloadAssetBytes, attribute }) {
+export async function scanManifest(
+  manifest,
+  io = { observeChain: (ws) => readWithRetry(ws, observeChain), getRelease, downloadAssetBytes, attribute }
+) {
   const known = CHAINS[manifest.network];
   const results = [];
   for (const entry of runtimePlan(manifest)) {
@@ -217,7 +232,10 @@ if (isMain) {
     // A failed tag listing leaves the binary pins as they are and doesn't fail the scan.
     try {
       nodeTags ??= sdkTagLoader();
-      const nodes = await scanNodes(manifest, { rpc, loadTags: nodeTags });
+      const nodes = await scanNodes(manifest, {
+        rpc: (url, method) => readWithRetry(url, (endpoint) => rpc(endpoint, method)),
+        loadTags: nodeTags,
+      });
       console.log(renderNodeSummary(manifest.network, nodes.lines));
       const slots = Object.keys(nodes.pins);
       for (const slot of slots) console.log(`  ↻ ${slot}: ${manifest.binaries[slot]} → ${nodes.pins[slot]}`);

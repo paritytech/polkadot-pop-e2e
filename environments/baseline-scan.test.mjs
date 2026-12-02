@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { attribute, scanManifest, applyDrift, renderSummary, rpc } from './baseline-scan.mjs';
+import {
+  attribute,
+  scanManifest,
+  applyDrift,
+  readWithRetry,
+  renderSummary,
+  rpc,
+} from './baseline-scan.mjs';
 
 // A WebSocket stand-in: every request is answered with `frame`, delivered the way
 // the real socket delivers it (from a later tick, through onmessage).
@@ -254,6 +261,25 @@ describe('applyDrift', () => {
     assert.deepEqual(changed, ['relay']);
     assert.equal(manifest.chains.relay.runtime, 'paseo-network/runtimes@v2.4.5');
     assert.equal(manifest.chains.people.runtime, 'paritytech/individuality-community@v0.12.0-previewnet');
+  });
+});
+
+describe('readWithRetry', () => {
+  const failing = (times) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      if (calls <= times) throw new Error(`read ${calls} failed`);
+      return 'observed';
+    };
+  };
+
+  it('reads again after one failed read', async () => {
+    assert.equal(await readWithRetry('wss://fake', failing(1), 0), 'observed');
+  });
+
+  it('fails with the second error when both reads fail', async () => {
+    await assert.rejects(readWithRetry('wss://fake', failing(2), 0), /read 2 failed/);
   });
 });
 
