@@ -1017,8 +1017,11 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # env-manager rejects the delete of an instance that is still spawning, so this
+      # first waits until it is no longer pending.
       - name: Delete the env-manager fork
         if: always() && env.EM_INSTANCE != ''
+        timeout-minutes: 180
         env:
           ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
         run: environments/env-manager.sh delete "$EM_INSTANCE"

@@ -62,6 +62,7 @@ case "${1:-}" in
       done
     ;;
   delete)
+    while [ "$(em_retry "$api/instance/$2" | jq -r .status)" = pending ]; do sleep 30; done
     em_retry -X DELETE "$api/instance/$2" -d '{"retention_mode": "delete"}' | jq -c .
     ;;
   *)
