@@ -61,6 +61,17 @@ function trackStatementRequests(provider: JsonRpcProvider) {
 /** `sp_statement_store::statement_allowance_key` without the account id. */
 const ALLOWANCE_KEY_PREFIX = toHex(new TextEncoder().encode(":statement_allowance:"));
 
+/**
+ * Whether a stored `sp_statement_store::StatementAllowance` (`max_count` then `max_size`, both
+ * u32 LE) admits a statement; the store rejects every statement while either is 0.
+ */
+function isUsableAllowance(allowance: string | null): boolean {
+  if (allowance == null) return false;
+  const bytes = fromHex(allowance);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return view.getUint32(0, true) > 0 && view.getUint32(4, true) > 0;
+}
+
 export function createNodeStatementTransport(
   peopleWs: string,
   statementSecret: Uint8Array,
@@ -76,18 +87,22 @@ export function createNodeStatementTransport(
   const publicKey = deriveSr25519PublicKey(statementSecret);
 
   /**
-   * Resolves once the signer's statement allowance is in the best state of the node this
-   * transport submits to, the state the node checks a statement against; rejects after
-   * `timeoutMs`. A registration reported `InBlock` can be in a non-best block, e.g. during a
+   * Resolves once the signer has a statement allowance that is not depleted in the best state of
+   * the node this transport submits to, the state the node checks a statement against; rejects
+   * after `timeoutMs`. A registration reported `InBlock` can be in a non-best block, e.g. during a
    * parachain reorg at a relay session change, or on another node behind the same RPC URL.
    */
   async function waitForAllowance(timeoutMs: number): Promise<void> {
     const request = lazyClient.getRequestFn();
     const key = ALLOWANCE_KEY_PREFIX + toHex(publicKey).slice(2);
     const deadline = Date.now() + timeoutMs;
-    while ((await request("state_getStorage", [key])) == null) {
+    for (;;) {
+      const allowance = await request("state_getStorage", [key]);
+      if (isUsableAllowance(allowance)) return;
       if (Date.now() > deadline) {
-        throw new Error(`the statement allowance of ${toHex(publicKey)} isn't at the node's best block after ${timeoutMs} ms`);
+        throw new Error(
+          `the statement allowance of ${toHex(publicKey)} isn't usable at the node's best block after ${timeoutMs} ms (stored: ${allowance ?? "none"})`,
+        );
       }
       await sleep(1_000);
     }
