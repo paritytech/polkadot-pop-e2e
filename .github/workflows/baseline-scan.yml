@@ -4,10 +4,11 @@ name: Baseline Scan
 # scan reads each pinned chain's LIVE runtime and attributes it to a release
 # (byte equality; declared-spec equality where production runs builds no release
 # publishes byte for byte: the public Paseo relay, Westend). Drift becomes a
-# pin-bump commit on `baseline/bump` and one auto-PR —
-# whose release-gate run then validates the new baseline. The job goes red only
-# when a human is needed: production running bytes no allow-listed release
-# carries, or a dead scan endpoint.
+# pin-bump commit on `baseline/bump` and one auto-PR, whose release-gate run
+# validates the new baseline; a later scan that reads every chain and node and
+# finds production matching main closes it. The job goes red only when a human
+# is needed: production running bytes no allow-listed release carries, or a
+# scan endpoint that fails twice, 15 s apart.
 
 on:
   schedule:
@@ -57,12 +58,17 @@ jobs:
           cat scan.out >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open or update the pin-bump PR
+      - name: Open, update or close the pin-bump PR
         env:
           GH_TOKEN: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          SCAN_COMPLETE: ${{ steps.scan.outputs.complete }}
         run: |
+          open_pr=$(gh pr list --head baseline/bump --state open --json number --jq '.[0].number // empty')
           if git diff --quiet -- environments/networks; then
             echo "record matches production — nothing to bump"
+            if [ -n "$open_pr" ] && [ "$SCAN_COMPLETE" = true ]; then
+              gh pr close "$open_pr" --comment "Production matches main again, nothing left to bump"
+            fi
             exit 0
           fi
           git config user.name "triangle-baseline-scan"
@@ -71,7 +77,7 @@ jobs:
           git add environments/networks
           git commit -m "baseline: production moved — $(git diff --cached --name-only -- environments/networks | xargs -n1 basename | sed 's/.json//' | paste -sd, -)"
           git push -f origin baseline/bump
-          if ! gh pr list --head baseline/bump --state open --json number --jq '.[0].number' | grep -q .; then
+          if [ -z "$open_pr" ]; then
             gh pr create \
               --head baseline/bump \
               --title "baseline: sync manifests to what production runs" \

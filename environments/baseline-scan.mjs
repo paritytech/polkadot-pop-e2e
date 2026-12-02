@@ -250,6 +250,7 @@ if (isMain) {
 
   let sawDrift = false;
   let sawBroken = false;
+  let hasReadFailure = false;
   let nodeTags; // one polkadot-sdk tag listing per run, loaded on first use (#53)
   for (const p of manifests) {
     const manifest = validateManifest(JSON.parse(fs.readFileSync(p, 'utf8')));
@@ -257,6 +258,7 @@ if (isMain) {
     console.log(renderSummary(manifest.network, results));
     const unreachable = results.some((r) => r.verdict === 'unreachable');
     if (unreachable || results.some((r) => r.verdict === 'unattributed')) sawBroken = true;
+    if (unreachable) hasReadFailure = true;
     const changed = applyDrift(manifest, results);
     const services = await resolveServicePins(manifest);
     for (const line of services.lines) console.log(line);
@@ -277,6 +279,7 @@ if (isMain) {
         loadTags: nodeTags,
       });
       console.log(renderNodeSummary(manifest.network, nodes.lines));
+      if (nodes.hasReadFailure) hasReadFailure = true;
       const slots = Object.keys(nodes.pins);
       for (const slot of slots) console.log(`  ↻ ${slot}: ${manifest.binaries[slot]} → ${nodes.pins[slot]}`);
       if (slots.length) {
@@ -288,9 +291,13 @@ if (isMain) {
         }
       }
     } catch (err) {
+      hasReadFailure = true;
       console.log(`- ${manifest.network} nodes: skipped (${err?.message ?? err})`);
     }
   }
+  // complete=false when a runtime read, a node read or a release lookup failed; the workflow
+  // closes the bump PR only after a complete scan without drift.
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `complete=${!hasReadFailure}\n`);
   // Exit contract for the workflow: 0 = record is true (or was just rewritten),
   // 1 = something needs a human (unpublished code on production, dead endpoint).
   // Drift alone is not a failure when --write ran — the auto-PR is the fix.
