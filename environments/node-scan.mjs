@@ -58,7 +58,9 @@ async function ethClientVersion(url, fetchFn) {
 /**
  * One line per chain the manifest lists, plus eth-rpc when it is pinned, and one for the pinned
  * services it cannot read; a failed read is its own line. `pins` holds the new pin of each
- * binary slot whose live nodes run a release other than the pinned one.
+ * binary slot whose live nodes run a release other than the pinned one; `hasReadFailure` is
+ * true when a chain's node read failed, whose slot `pins` then skips. Fails when a release
+ * lookup fails for a reason other than a missing release.
  */
 export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetch: fetchFn = fetch, releaseOf = getRelease }) {
   const known = CHAINS[manifest.network];
@@ -80,6 +82,7 @@ export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetc
   return {
     lines: notScanned.length ? [...lines, `- not scanned: ${notScanned.join(', ')}`] : lines,
     pins: await slotPins(manifest, rows, releaseOf),
+    hasReadFailure: rows.some((row) => row.slot && row.version instanceof Error),
   };
 }
 
@@ -124,7 +127,7 @@ async function slotPins(manifest, rows, releaseOf) {
 async function publishedPin(slot, repos, tags, releaseOf) {
   for (const repo of repos) {
     for (const tag of tags) {
-      const release = await releaseOf(repo, tag).catch(() => null);
+      const release = await releaseOf(repo, tag).catch((err) => (/-> 404\b/.test(err.message) ? null : Promise.reject(err)));
       if (release && NODE_BINARIES[slot].assets.every((name) => findAsset(release, name))) return `${repo}@${tag}`;
     }
   }

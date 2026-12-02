@@ -118,9 +118,17 @@ describe('node-scan', () => {
   });
 
   it("takes the release from the slot's other repo when the pinned repo doesn't publish it", async () => {
-    const onlySdk = async (repo, tag) => (repo === 'paritytech/polkadot-sdk' ? release()(repo, tag) : Promise.reject(new Error('404')));
+    const missing = new Error(`GET https://api.github.com/repos/paritytech/release-automation/releases/tags/x -> 404. no release`);
+    const onlySdk = async (repo, tag) => (repo === 'paritytech/polkadot-sdk' ? release()(repo, tag) : Promise.reject(missing));
     const { pins } = await pinScan({ relay: stable2512 }, onlySdk);
     assert.deepEqual(pins, { polkadot: 'paritytech/polkadot-sdk@polkadot-stable2512' });
+  });
+
+  // A lookup error other than a missing release says nothing about the slot, so the scan must
+  // not report it as complete.
+  it('fails when a release lookup fails for a reason other than a missing release', async () => {
+    const limited = async () => Promise.reject(new Error('GET https://api.github.com/x -> 403 rate limit exceeded'));
+    await assert.rejects(pinScan({ relay: stable2512 }, limited), /403 rate limit/);
   });
 
   it("leaves the pin when the slot's chains run different releases", async () => {
