@@ -402,7 +402,9 @@ jobs:
         env:
           PRODUCT_SDK: ${{ steps.ask.outputs.product_sdk }}
           TRUAPI: ${{ steps.ask.outputs.truapi }}
-        run: node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
 
       # The manifest on main is the canonical X (deployed state); the ask Y arrives
       # either as a PR editing it (the diff IS the ask; merging later IS the
