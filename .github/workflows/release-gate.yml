@@ -123,6 +123,9 @@ on:
           everywhere it is installed. With no runtime field set, the run tests them
           against the live runtimes. e.g.
           @parity/product-sdk-individuality@0.10.1-dev.453.0 @parity/product-sdk@0.39.0-dev.453.0
+          Or a build uploaded in THIS run: `artifact:<name>`, the artifact carrying
+          package tarballs as `npm pack` writes them. Every package in it replaces its
+          npm version. e.g. artifact:pr-packages
         type: string
         required: false
       truapi:
@@ -336,6 +339,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       ppn_ref: ${{ steps.ask.outputs.ppn_ref }}
       product_sdk: ${{ steps.clients.outputs.product_sdk }}
+      product_sdk_artifact: ${{ steps.clients.outputs.product_sdk_artifact }}
       truapi: ${{ steps.clients.outputs.truapi }}
     steps:
       # This workflow's OWN repo. A reusable workflow's `actions/checkout` takes
@@ -574,11 +578,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Download the requested product-sdk build
+        if: needs.plan.outputs.product_sdk_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.product_sdk_artifact }}
+          path: ${{ runner.temp }}/product-sdk-build
+
       # Before the fork, so a prerelease whose API no longer matches the tests, or a
       # truapi version without a CLI release, fails in minutes instead of after the upgrade.
       - name: Use the requested product-sdk and truapi builds
         env:
           PRODUCT_SDK: ${{ needs.plan.outputs.product_sdk }}
+          PRODUCT_SDK_TARBALLS: ${{ runner.temp }}/product-sdk-build
           TRUAPI: ${{ needs.plan.outputs.truapi }}
         run: |
           set -euo pipefail

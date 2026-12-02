@@ -3,8 +3,12 @@
 // exact versions, and swaps them in for the ones the chain-tests pin.
 //
 //   PRODUCT_SDK='@parity/product-sdk-individuality@dev' TRUAPI=0.29.0-rc.1 \
-//     node environments/client-builds.mjs resolve   → product_sdk=… and truapi=… lines
+//     node environments/client-builds.mjs resolve   → product_sdk=…, product_sdk_artifact=… and truapi=… lines
 //   PRODUCT_SDK=… TRUAPI=… node environments/client-builds.mjs apply   → run-summary line
+//
+// `PRODUCT_SDK=artifact:<name>` takes the package tarballs a caller packed and
+// uploaded in its own run instead of npm versions. `apply` reads them from the
+// directory in PRODUCT_SDK_TARBALLS, where the gate downloads that artifact.
 //
 // `apply` rewrites package.json files only; the caller reinstalls. Each requested
 // package, truapi included, is replaced everywhere it is installed, so the truapi-host
@@ -12,6 +16,7 @@
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT_PACKAGE = 'package.json';
@@ -20,6 +25,11 @@ const LOCKFILE = 'pnpm-lock.yaml';
 const TRUAPI = '@parity/truapi';
 const SPEC = /^(@parity\/[a-z0-9][a-z0-9-]*)@(.+)$/;
 const CLIENT_PACKAGE = /^@parity\/(product-sdk|bulletin-sdk|truapi$)/;
+
+/** `artifact:<name>` → `<name>`; null for a list of npm specs. */
+export function artifactName(text) {
+  return /^artifact:([\w.-]+)$/.exec((text ?? '').trim())?.[1] ?? null;
+}
 
 /** `@parity/<package>` → requested version or dist-tag, from a space- or comma-separated list. */
 export function parseSpecs(text) {
@@ -54,8 +64,10 @@ export function publishedVersion(name, requested) {
 
 /**
  * The package.json files with the requested builds pinned, and one row per @parity
- * package the tests run on. Fails on a product-sdk package the workspace never
- * installs, since replacing it would test nothing.
+ * package the tests run on. A build is `{ version }` from npm, or `{ version, tarball }`
+ * from an artifact. Fails on an npm package the workspace never installs, and on an
+ * artifact it installs none of, since replacing those would test nothing. An artifact
+ * package the workspace doesn't install is pinned too, in case another one depends on it.
  */
 export function applyBuilds({ productSdk, truapi }, { root, tests, lockfile }) {
   const nextRoot = structuredClone(root);
@@ -65,25 +77,46 @@ export function applyBuilds({ productSdk, truapi }, { root, tests, lockfile }) {
       CLIENT_PACKAGE.test(name)
     )
   );
-  const requested = new Map([...productSdk, ...(truapi ? [[TRUAPI, truapi]] : [])]);
-  for (const [name, version] of requested) {
-    if (!lockfile.includes(`${name}@`)) throw new Error(`${name} is not installed here, so replacing it tests nothing`);
+  const installed = (name) => lockfile.includes(`${name}@`);
+  const requested = new Map([...productSdk, ...(truapi ? [[TRUAPI, { version: truapi }]] : [])]);
+  for (const [name, { version, tarball }] of requested) {
+    if (!tarball && !installed(name)) throw new Error(`${name} is not installed here, so replacing it tests nothing`);
+    const spec = tarball ? `file:${tarball}` : version;
     nextRoot.pnpm ??= {};
-    nextRoot.pnpm.overrides = { ...nextRoot.pnpm.overrides, [name]: version };
-    for (const deps of [nextTests.dependencies, nextTests.devDependencies]) if (deps?.[name]) deps[name] = version;
+    nextRoot.pnpm.overrides = { ...nextRoot.pnpm.overrides, [name]: spec };
+    for (const deps of [nextTests.dependencies, nextTests.devDependencies]) if (deps?.[name]) deps[name] = spec;
   }
-  const rows = [...new Set([...pinned.keys(), ...requested.keys()])]
-    .sort()
-    .map((name) => ({ name, pinned: pinned.get(name) ?? null, tested: requested.get(name) ?? pinned.get(name) }));
+  if (productSdk.size && ![...productSdk.keys()].some(installed)) {
+    throw new Error(`none of ${[...productSdk.keys()].join(', ')} is installed here, so replacing them tests nothing`);
+  }
+  const rows = [...new Set([...pinned.keys(), ...[...requested.keys()].filter(installed)])].sort().map((name) => {
+    const build = requested.get(name);
+    const source = build ? (build.tarball ? 'built by the caller' : 'requested') : null;
+    return { name, pinned: pinned.get(name) ?? null, tested: build?.version ?? pinned.get(name), source };
+  });
   return { root: nextRoot, tests: nextTests, rows };
 }
 
 /** The run-summary line listing every client version under test, requested ones marked. */
 export function summaryLine(rows) {
-  const cells = rows.map(({ name, pinned, tested }) =>
-    tested === pinned ? `\`${name}\` ${tested}` : `\`${name}\` **${tested}** (requested, pinned ${pinned ?? 'none'})`
+  const cells = rows.map(({ name, pinned, tested, source }) =>
+    source ? `\`${name}\` **${tested}** (${source}, pinned ${pinned ?? 'none'})` : `\`${name}\` ${tested}`
   );
   return `**product-sdk and truapi under test:** ${cells.join(' · ')}`;
+}
+
+/** Every package tarball under `dir`, as package name → `{ version, tarball }`. */
+function packedBuilds(dir) {
+  const tarballs = fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.tgz'));
+  if (!tarballs.length) throw new Error(`the product-sdk artifact in ${dir} has no package tarballs`);
+  return new Map(
+    tarballs.map((file) => {
+      const tarball = path.resolve(dir, file);
+      const manifest = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' });
+      const { name, version } = JSON.parse(manifest);
+      return [name, { version, tarball }];
+    })
+  );
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -93,9 +126,18 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exit(1);
   }
   try {
-    const productSdk = new Map(
-      [...parseSpecs(process.env.PRODUCT_SDK)].map(([name, requested]) => [name, publishedVersion(name, requested)])
-    );
+    const artifact = artifactName(process.env.PRODUCT_SDK);
+    // The plan job has no tarballs: the gate job downloads the artifact and reads them.
+    const productSdk = !artifact
+      ? new Map(
+          [...parseSpecs(process.env.PRODUCT_SDK)].map(([name, requested]) => [
+            name,
+            { version: publishedVersion(name, requested) },
+          ])
+        )
+      : mode === 'apply'
+        ? packedBuilds(process.env.PRODUCT_SDK_TARBALLS)
+        : new Map();
     const truapiRequested = (process.env.TRUAPI ?? '').trim().replace(`${TRUAPI}@`, '');
     const truapi = truapiRequested ? publishedVersion(TRUAPI, truapiRequested) : null;
     const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -104,7 +146,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       { root: read(ROOT_PACKAGE), tests: read(TESTS_PACKAGE), lockfile: fs.readFileSync(LOCKFILE, 'utf8') }
     );
     if (mode === 'resolve') {
-      console.log(`product_sdk=${[...productSdk].map(([name, version]) => `${name}@${version}`).join(' ')}`);
+      const versions = [...productSdk].map(([name, { version }]) => `${name}@${version}`).join(' ');
+      console.log(`product_sdk=${artifact ? `artifact:${artifact}` : versions}`);
+      console.log(`product_sdk_artifact=${artifact ?? ''}`);
       console.log(`truapi=${truapi ?? ''}`);
     } else {
       if (productSdk.size || truapi) {

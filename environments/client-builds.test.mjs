@@ -1,7 +1,7 @@
 // What a gate run tests when it requests product-sdk or truapi builds.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBuilds, parseSpecs, summaryLine } from './client-builds.mjs';
+import { applyBuilds, artifactName, parseSpecs, summaryLine } from './client-builds.mjs';
 
 const root = { name: 'pop-e2e', pnpm: { overrides: { '@polkadot-api/json-rpc-provider': '^0.2.0' } } };
 const tests = {
@@ -44,12 +44,17 @@ describe('requesting product-sdk builds', () => {
   it('rejects a package listed twice', () => {
     assert.throws(() => parseSpecs('@parity/product-sdk@1.0.0 @parity/product-sdk@2.0.0'), /appears twice/);
   });
+
+  it('takes `artifact:<name>` as a build uploaded in the calling run', () => {
+    assert.equal(artifactName(' artifact:pr-packages '), 'pr-packages');
+    assert.equal(artifactName('@parity/product-sdk@1.0.0'), null);
+  });
 });
 
 describe('applying the requested builds', () => {
   it('replaces a package everywhere it is installed, not only in the chain-tests dependencies', () => {
     const next = applyBuilds(
-      { productSdk: new Map([['@parity/product-sdk-individuality', '0.10.1-dev.453.0']]), truapi: null },
+      { productSdk: new Map([['@parity/product-sdk-individuality', { version: '0.10.1-dev.453.0' }]]), truapi: null },
       { root, tests, lockfile }
     );
     assert.deepEqual(next.root.pnpm.overrides, {
@@ -62,7 +67,7 @@ describe('applying the requested builds', () => {
   // A fix can live in a package the tests only install through another one.
   it('replaces a package the tests only install through the SDK', () => {
     const next = applyBuilds(
-      { productSdk: new Map([['@parity/product-sdk-descriptors', '0.0.0-dev.457.0']]), truapi: null },
+      { productSdk: new Map([['@parity/product-sdk-descriptors', { version: '0.0.0-dev.457.0' }]]), truapi: null },
       { root, tests, lockfile }
     );
     assert.equal(next.root.pnpm.overrides['@parity/product-sdk-descriptors'], '0.0.0-dev.457.0');
@@ -71,7 +76,11 @@ describe('applying the requested builds', () => {
 
   it('rejects a package the workspace never installs', () => {
     assert.throws(
-      () => applyBuilds({ productSdk: new Map([['@parity/product-sdk-nft', '1.0.0']]), truapi: null }, { root, tests, lockfile }),
+      () =>
+        applyBuilds(
+          { productSdk: new Map([['@parity/product-sdk-nft', { version: '1.0.0' }]]), truapi: null },
+          { root, tests, lockfile }
+        ),
       /not installed here/
     );
   });
@@ -86,7 +95,7 @@ describe('applying the requested builds', () => {
 
   it('lists every client version under test and marks the requested ones', () => {
     const { rows } = applyBuilds(
-      { productSdk: new Map([['@parity/product-sdk-individuality', '0.10.1-dev.453.0']]), truapi: '0.29.0-rc.1' },
+      { productSdk: new Map([['@parity/product-sdk-individuality', { version: '0.10.1-dev.453.0' }]]), truapi: '0.29.0-rc.1' },
       { root, tests, lockfile }
     );
     assert.equal(
@@ -95,5 +104,29 @@ describe('applying the requested builds', () => {
         '`@parity/product-sdk-individuality` **0.10.1-dev.453.0** (requested, pinned 0.11.5) · ' +
         '`@parity/truapi` **0.29.0-rc.1** (requested, pinned 0.28.0)'
     );
+  });
+
+  // A build may add a package the pinned SDK doesn't depend on yet; npm has no
+  // version of it to fall back to, so it comes from the artifact as well.
+  it('installs every package of a caller build from its tarball, and lists the ones the tests install', () => {
+    const productSdk = new Map([
+      ['@parity/product-sdk-individuality', { version: '0.11.5', tarball: '/tmp/build/individuality.tgz' }],
+      ['@parity/product-sdk-nft', { version: '0.1.0', tarball: '/tmp/build/nft.tgz' }],
+    ]);
+    const next = applyBuilds({ productSdk, truapi: null }, { root, tests, lockfile });
+    assert.equal(next.root.pnpm.overrides['@parity/product-sdk-individuality'], 'file:/tmp/build/individuality.tgz');
+    assert.equal(next.root.pnpm.overrides['@parity/product-sdk-nft'], 'file:/tmp/build/nft.tgz');
+    assert.equal(next.tests.dependencies['@parity/product-sdk-individuality'], 'file:/tmp/build/individuality.tgz');
+    assert.equal(
+      summaryLine(next.rows),
+      '**product-sdk and truapi under test:** `@parity/product-sdk` 0.43.0 · ' +
+        '`@parity/product-sdk-individuality` **0.11.5** (built by the caller, pinned 0.11.5) · ' +
+        '`@parity/truapi` 0.28.0'
+    );
+  });
+
+  it('rejects a caller build the workspace installs none of', () => {
+    const productSdk = new Map([['@parity/product-sdk-nft', { version: '0.1.0', tarball: '/tmp/build/nft.tgz' }]]);
+    assert.throws(() => applyBuilds({ productSdk, truapi: null }, { root, tests, lockfile }), /tests nothing/);
   });
 });
