@@ -443,6 +443,7 @@ jobs:
         env:
           TARGET_JSON: ${{ steps.ask.outputs.target }}
           HEAD_REF: ${{ github.head_ref }}
+          ENGINE: ${{ inputs.engine || 'ppn' }}
         run: |
           matrix='[]'
           add() { matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).concat(JSON.parse(process.argv[2]))))' "$matrix" "$1"); }
@@ -507,6 +508,16 @@ jobs:
             echo "::error::no gateable manifests in this change"; exit 1
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          case "$ENGINE" in
+            ppn) ;;
+            # The instance runs the binaries and runtimes testenv pins, so a candidate that
+            # pins others would pass without testing them.
+            env-manager)
+              if jq -e 'any(.[]; .steady != true)' <<<"$matrix" > /dev/null; then
+                echo "::error::env-manager runs testenv's forks as pinned there; a candidate here pins other binaries or runtimes"; exit 1
+              fi ;;
+            *) echo "::error::engine must be ppn or env-manager, not \"$ENGINE\""; exit 1 ;;
+          esac
 
   gate:
     needs: plan
@@ -693,14 +704,6 @@ jobs:
           line="**Engine and device uniqueness backend:** previewnet-engine \`$PPN_REF\` · device-uniqueness-backend \`$dub_tag\` ($dub_source)"
           echo "$line"
           printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
-
-      # The instance runs the binaries and runtimes testenv pins, so a candidate that
-      # asks for others would pass without testing them.
-      - name: Refuse a candidate env-manager can't apply
-        if: env.ENGINE == 'env-manager' && env.STEADY != 'true'
-        run: |
-          echo "::error::env-manager runs testenv's $EM_ENVIRONMENT as pinned there; this candidate asks for other binaries or runtimes"
-          exit 1
 
       - name: Checkout testenv's definition of the fork
         if: env.ENGINE == 'env-manager' && inputs.testenv_ref
