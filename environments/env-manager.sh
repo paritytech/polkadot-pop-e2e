@@ -28,9 +28,11 @@ case "${1:-}" in
     definition=null
     [ -z "${3:-}" ] || definition=$(yq -o=json "$3")
     # A fresh bite: a published one can predate a runtime upgrade on the live network.
-    em -X POST "$api/instance/$2" \
-      -d "$(jq -n --arg d "$owner" --argjson definition "$definition" \
-        '{description: $d, bite: "fresh", definition: $definition}')" | jq -er .instance_id
+    response=$(em -X POST "$api/instance/$2" \
+      -d "$(jq -n --arg description "$owner" --argjson definition "$definition" \
+        '{description: $description, bite: "fresh", definition: $definition}')") ||
+      { echo "::error::env-manager rejected the spawn of $2: $response" >&2; exit 1; }
+    jq -er .instance_id <<<"$response"
     ;;
   wait)
     status=""
@@ -42,12 +44,12 @@ case "${1:-}" in
       case "$status" in
         running) break ;;
         failed)
-          echo "::error::$2 failed: $(jq -r '.failure.reason // "no reason given"' <<<"$detail")" >&2
+          echo "::error::$2 failed: $(jq -r '.failure.reason // "env-manager did not report a reason"' <<<"$detail")" >&2
           exit 1 ;;
       esac
       sleep 30
     done
-    url=$(jq -er .stack_url <<<"$detail") || { echo "::error::$2 runs but publishes no stack descriptor" >&2; exit 1; }
+    url=$(jq -er .stack_url <<<"$detail") || { echo "::error::$2 runs but doesn't publish a stack descriptor" >&2; exit 1; }
     curl -sS --fail --max-time 10 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
     echo "$url"
     ;;
