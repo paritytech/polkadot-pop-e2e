@@ -315,7 +315,9 @@ on:
         default: parity-large
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A caller's dispatches all run on one ref, so only runs of the same PR of a
+  # caller replace each other.
+  group: ${{ github.workflow }}-${{ github.repository == 'paritytech/polkadot-pop-e2e' && github.ref || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
