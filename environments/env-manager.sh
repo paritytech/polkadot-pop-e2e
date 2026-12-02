@@ -19,7 +19,7 @@ em() {
     -H "X-API-Key: $ENV_MANAGER_API_KEY" -H "X-EM-Owner: $owner" \
     -H 'Content-Type: application/json' "$@"
 }
-em_get() {
+em_retry() {
   em --max-time 60 --retry 3 "$@"
 }
 
@@ -35,7 +35,7 @@ case "${1:-}" in
   wait)
     status=""
     while :; do
-      detail=$(em_get "$api/instance/$2")
+      detail=$(em_retry --retry-all-errors "$api/instance/$2")
       previous=$status
       status=$(jq -r .status <<<"$detail")
       [ "$status" = "$previous" ] || echo "$2: $status" >&2
@@ -53,16 +53,16 @@ case "${1:-}" in
     ;;
   logs)
     mkdir -p "$3"
-    em_get "$api/instance/$2" > "$3/instance.json"
+    em_retry "$api/instance/$2" > "$3/instance.json"
     # Nodes and satellites run in pods; runtimes and genesis patches have no log.
     jq -r '.components[].component | select(test("/nodes/|^satellites/"))' "$3/instance.json" |
       while read -r component; do
-        em_get "$api/instance/$2/logs/$component?tail=5000" > "$3/${component//\//_}.log" ||
+        em_retry "$api/instance/$2/logs/$component?tail=5000" > "$3/${component//\//_}.log" ||
           echo "no log for $component" >&2
       done
     ;;
   delete)
-    em -X DELETE "$api/instance/$2" -d '{"retention_mode": "delete"}' | jq -c .
+    em_retry -X DELETE "$api/instance/$2" -d '{"retention_mode": "delete"}' | jq -c .
     ;;
   *)
     echo "usage: $0 spawn <environment> [definition.yaml] | wait <instance id> | logs <instance id> <dir> | delete <instance id>" >&2
