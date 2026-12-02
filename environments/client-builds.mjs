@@ -137,17 +137,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   }
   try {
     const artifact = artifactName(process.env.PRODUCT_SDK);
-    // The plan job has no tarballs: the gate job downloads the artifact and reads them.
-    const productSdk = !artifact
-      ? new Map(
-          [...parseSpecs(process.env.PRODUCT_SDK)].map(([name, requested]) => [
-            name,
-            { version: publishedVersion(name, requested) },
-          ])
-        )
-      : mode === 'apply'
-        ? packedBuilds(process.env.PRODUCT_SDK_TARBALLS)
-        : new Map();
+    let productSdk = new Map();
+    if (!artifact) {
+      const specs = [...parseSpecs(process.env.PRODUCT_SDK)];
+      productSdk = new Map(specs.map(([name, requested]) => [name, { version: publishedVersion(name, requested) }]));
+    } else if (mode === 'apply') {
+      // The plan job has no tarballs: the gate job downloads the artifact and reads them.
+      productSdk = packedBuilds(process.env.PRODUCT_SDK_TARBALLS);
+    }
     const truapiRequested = (process.env.TRUAPI ?? '').trim().replace(`${TRUAPI}@`, '');
     const truapi = truapiRequested ? publishedVersion(TRUAPI, truapiRequested) : null;
     const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
