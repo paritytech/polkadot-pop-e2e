@@ -84,15 +84,14 @@ describe('the checked-in previewnet manifest', () => {
   it('downloads nothing itself — every pin is engine-delivered (overrides or env tags)', () => {
     const { plan } = binaryPlan(previewnet, '');
     assert.deepEqual(plan, []);
-    assert.deepEqual(Object.keys(envTagPins(previewnet)), ['DUB_TAG']);
-    const { 'device-uniqueness-backend': _pin, ...services } = previewnet.services;
-    const previewnetWithoutDub = { ...previewnet, services };
-    assert.deepEqual(envTagPins(previewnetWithoutDub), {});
-    const overridden = mergeTarget(previewnetWithoutDub, {
+    // previewnet doesn't pin device-uniqueness-backend, so its baseline runs the engine's default tag.
+    assert.deepEqual(envTagPins(previewnet), {});
+    // A candidate override naming it exports DUB_TAG.
+    const overridden = mergeTarget(previewnet, {
       services: { 'device-uniqueness-backend': 'paritytech/device-uniqueness-backend-community@v0.4.0' },
     });
     assert.deepEqual(envTagPins(overridden), { DUB_TAG: 'v0.4.0' });
-    assert.deepEqual(transitions(previewnetWithoutDub, overridden), [
+    assert.deepEqual(transitions(previewnet, overridden), [
       'device-uniqueness-backend: (engine default) → paritytech/device-uniqueness-backend-community@v0.4.0',
     ]);
   });
