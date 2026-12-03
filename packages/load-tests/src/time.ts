@@ -53,45 +53,29 @@ export async function retryUntil<T>(read: () => Promise<T>, waitMs: number, onRe
 }
 
 /** `read` over every item, at most `concurrency` at once, the results in item order. */
-export async function readAll<T, R>(items: T[], read: (item: T) => Promise<R>, concurrency = 100): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-      while (next < items.length) {
-        const position = next++;
-        results[position] = await read(items[position]);
-      }
-    }),
-  );
-  return results;
+export function readAll<T, R>(items: T[], read: (item: T) => Promise<R>, concurrency = 100): Promise<R[]> {
+  return readInLanes(items, Array.from({ length: concurrency }), (_, item) => read(item));
 }
 
 /**
- * `read` over every item on `connections` connections opened with `open`, one read at a time on
- * each, the results in item order; every connection is closed with `close` once its reads end.
- * Reads sharing one polkadot-api client concurrently slowed to 20 s each, where the same reads in
- * turn on their own client took 0.35 s.
+ * `read` over every item, one at a time in each of `lanes`, the results in item order. Rejects with
+ * the first failed read, after which no lane starts another. Concurrent reads over one
+ * polkadot-api client are much slower than the same reads in turn, so readers that share a node
+ * use one connection per lane.
  */
-export async function readOnConnections<T, C, R>(
-  items: T[],
-  connections: number,
-  open: () => C,
-  close: (connection: C) => void,
-  read: (connection: C, item: T) => Promise<R>,
-): Promise<R[]> {
+export async function readInLanes<T, L, R>(items: T[], lanes: L[], read: (lane: L, item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(connections, items.length) }, async () => {
-      const connection = open();
+    lanes.slice(0, items.length).map(async (lane) => {
       try {
         while (next < items.length) {
           const position = next++;
-          results[position] = await read(connection, items[position]);
+          results[position] = await read(lane, items[position]);
         }
-      } finally {
-        close(connection);
+      } catch (error) {
+        next = items.length;
+        throw error;
       }
     }),
   );

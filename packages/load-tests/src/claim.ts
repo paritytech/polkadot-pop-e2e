@@ -11,7 +11,7 @@ import { requireFunder } from "./join.js";
 import { submitToBestBlock } from "./root.js";
 import type { SigningPool } from "./signing-pool.js";
 import { APP_NETWORKS, connectAssetHub, connectPeople, type AssetHubApi, type Target } from "./target.js";
-import { readOnConnections, retry, sleep, withTimeout } from "./time.js";
+import { readInLanes, retry, sleep, withTimeout } from "./time.js";
 
 export interface ClaimResult {
   /** Credits the game awarded the players, as the app counts a game's credits. */
@@ -38,7 +38,6 @@ const ASSET_HUB_FUNDS = 10_000_000_000n;
 const CLAIMABLE_WAIT_MS = 600_000;
 const CREDITS_READ_ATTEMPTS = 3;
 const CREDITS_READ_MS = 60_000;
-/** Connections the claim reads run on, one read at a time on each. */
 const CREDITS_READ_CONNECTIONS = 10;
 /** Players the run reads until the game's credits have roots; the others are read once they have. */
 const CREDITS_SAMPLE = 10;
@@ -114,6 +113,11 @@ export async function claimCredits(
 ): Promise<ClaimResult> {
   const { client, api } = connectAssetHub(target);
   const chain = claimsChain(people, client);
+  const readers = Array.from({ length: CREDITS_READ_CONNECTIONS }, () => {
+    const readerPeople = connectPeople(target);
+    const readerAssetHub = connectAssetHub(target);
+    return { readerPeople, readerAssetHub, reader: claimsChain(readerPeople.appClient, readerAssetHub.client) };
+  });
   const started = Date.now();
   // The read the app's `readGameCredits` makes, counted as it counts, except that a credit with no
   // root counts only from the game's reports on: an earlier award block whose every credit was
@@ -129,21 +133,7 @@ export async function claimCredits(
       );
       return { player, credits: gameCredits(runClaims, gameIndex, true), claims };
     });
-  const readPlayers = (selected: Player[]) =>
-    readOnConnections(
-      selected,
-      CREDITS_READ_CONNECTIONS,
-      () => {
-        const people = connectPeople(target);
-        const assetHub = connectAssetHub(target);
-        return { people, assetHub, reader: claimsChain(people.appClient, assetHub.client) };
-      },
-      ({ people, assetHub }) => {
-        people.client.destroy();
-        assetHub.client.destroy();
-      },
-      ({ reader }, player) => readCredits(reader, player),
-    );
+  const readPlayers = (selected: Player[]) => readInLanes(selected, readers, ({ reader }, player) => readCredits(reader, player));
   const countCredits = (reads: CreditsRead[]) => {
     const sum = (pick: (credits: GameCredits) => number) => reads.reduce((total, read) => total + pick(read.credits), 0);
     return { awarded: sum((credits) => credits.total), claimable: sum((credits) => credits.claimable), pending: sum((credits) => credits.pending) };
@@ -235,5 +225,9 @@ export async function claimCredits(
     return { awarded, claimable, claimableAfterMs, collections, burst: summarizeBurst(burst), claimed, playerMs: playerMs.summary() };
   } finally {
     client.destroy();
+    for (const { readerPeople, readerAssetHub } of readers) {
+      readerPeople.client.destroy();
+      readerAssetHub.client.destroy();
+    }
   }
 }
