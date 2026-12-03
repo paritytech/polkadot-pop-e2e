@@ -79,12 +79,12 @@ describe("summarizeStep", () => {
   // it replaced has to count as delivered with it, or the summary reads loss that didn't happen.
   it("credits a replaced statement when its successor decodes to an earlier time", () => {
     const stats = new SignallingStats();
-    const sender = new DeliveryCounter(stats, { start: 0, end: 151_000 }, 1, "sender");
-    const receiver = new DeliveryCounter(stats, { start: 0, end: 151_000 }, 1, "receiver");
+    const sender = new DeliveryCounter(stats, { start: 0, end: 151_000 }, "sender");
+    const receiver = new DeliveryCounter(stats, { start: 0, end: 151_000 }, "receiver");
     const first = { channel: "0xfloor", expiry: 0x7000_0000_0000_0001n, stampedAt: 1_000 };
     const second = { channel: "0xfloor", expiry: 0x7000_0000_0000_0002n, stampedAt: 500 };
-    sender.accepted(first);
-    sender.accepted(second);
+    sender.accepted(first, 1);
+    sender.accepted(second, 1);
     receiver.receive(second, 500, 600);
     // Shard results arrive at the summary as JSON, where a u64 expiry has to keep every digit.
     const merged = new SignallingStats();
@@ -98,8 +98,8 @@ describe("summarizeStep", () => {
   it("reports how long ended subscriptions were open and how many ended before a statement", () => {
     vi.useFakeTimers({ now: 0 });
     const record = (stats: SignallingStats) => {
-      const silent = new DeliveryCounter(stats, { start: 0, end: 151_000 }, 10, "silent");
-      const delivering = new DeliveryCounter(stats, { start: 0, end: 151_000 }, 10, "delivering");
+      const silent = new DeliveryCounter(stats, { start: 0, end: 151_000 }, "silent");
+      const delivering = new DeliveryCounter(stats, { start: 0, end: 151_000 }, "delivering");
       silent.recordSubscribe();
       delivering.recordSubscribe();
       // a statement sent before the window: one statement delivered, no delivery counted

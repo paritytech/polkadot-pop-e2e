@@ -76,8 +76,8 @@ describe("SignallingBot", () => {
     // Real time: the transport seals and deflates with the platform's WebCrypto and streams,
     // which fake timers don't drive. Links form within about 3 s of its debounces.
     await sleep(3_000);
-    // The late player subscribes after the others replaced their first statements, so it receives
-    // only the latest of each, which carries what the replaced ones did.
+    // The late player subscribes after the others sent their first statements, so it links only
+    // through what the store still holds for it.
     late.open();
     await sleep(5_000);
     for (const bot of bots) bot.close();
@@ -88,8 +88,10 @@ describe("SignallingBot", () => {
     expect(stats.links).toBe(6);
     expect(stats.submits.new).toBe(memory.submitted.length);
     expect(stats.acceptedInWindow).toBe(memory.submitted.length);
-    expect(stats.expectedDeliveries).toBe(2 * memory.submitted.length);
-    expect(stats.deliveredInWindow).toBeLessThan(stats.expectedDeliveries);
+    // A hello is due to both co-players, a co-player's frames to that co-player alone.
+    expect(stats.expectedDeliveries).toBeGreaterThan(memory.submitted.length);
+    expect(stats.expectedDeliveries).toBeLessThan(2 * memory.submitted.length);
+    expect(stats.uncountedStatements).toBe(0);
     const result = {
       layer: "signalling",
       runId: "bot-test",
@@ -104,9 +106,11 @@ describe("SignallingBot", () => {
     };
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as SignallingShardResult], DEFAULT_THRESHOLDS);
     expect(summary.loss).toBe(0);
+    // The store loses nothing, so every delivery a statement owes is credited, replaced ones through their successors.
+    expect(summary.deliveries).toBe(summary.expectedDeliveries);
     expect(stats.latency.summary().count).toBe(stats.deliveredInWindow);
-    // One statement per phone at a time, on its own channel, and the offers in them deflated and sealed.
-    expect(new Set(memory.submitted.map((wire) => wire.channel)).size).toBe(3);
+    // One presence channel per phone and one per phone and co-player, and the offers in them deflated and sealed.
+    expect(new Set(memory.submitted.map((wire) => wire.channel)).size).toBe(3 + 6);
     expect(memory.submitted.some((wire) => wire.data.startsWith("0x01"))).toBe(true);
     expect(memory.submitted.some((wire) => Buffer.from(wire.data.slice(2), "hex").toString().includes("a=fingerprint"))).toBe(false);
   });

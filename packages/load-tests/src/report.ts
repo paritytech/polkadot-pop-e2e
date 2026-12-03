@@ -128,6 +128,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     );
   }
   if (stats.silentSubscriptions > 0) findings.push(`statement store: ${stats.silentSubscriptions} of ${stats.subscribed} subscriptions delivered nothing`);
+  if (stats.uncountedStatements > 0) findings.push(`delivery: ${stats.uncountedStatements} statements under a topic no bot co-player listens on, counted as due to nobody`);
   if (stats.stalledSubscriptions > 0) {
     findings.push(`statement store: ${stats.stalledSubscriptions} of ${stats.subscribed} subscriptions stopped delivering ${STALL_MS / 1000} s or more before the game ended`);
   }

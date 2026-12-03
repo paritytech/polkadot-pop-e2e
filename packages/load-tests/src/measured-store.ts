@@ -55,11 +55,18 @@ const sendTimes = new Map<string, number>();
 const statementKey = (channel: string, expiry: bigint) => `${channel.toLowerCase()}/${expiry}`;
 
 /**
- * `store` as one player's transport uses it, counting what the summary reads: every submit, and
- * every statement delivered to the player from a signer `measured` accepts (all by default), which
- * arrives from then until `close`, also after the transport unsubscribed.
+ * `store` as one player's transport uses it, counting what the summary reads: every submit, each
+ * accepted one due to the `countRecipients` of its topics, and every statement delivered to the
+ * player from a signer `measured` accepts (all by default), which arrives from then until `close`,
+ * also after the transport unsubscribed.
  */
-export function createCountingStore(store: MeasurableStore, stats: SignallingStats, counter: DeliveryCounter, measured?: (signer: string | undefined) => boolean): CountingStore {
+export function createCountingStore(
+  store: MeasurableStore,
+  stats: SignallingStats,
+  counter: DeliveryCounter,
+  countRecipients: (topics: string[]) => Promise<number>,
+  measured?: (signer: string | undefined) => boolean,
+): CountingStore {
   const proofStarts = new Map<bigint, number>();
   const subscriptions: StatementSubscription[] = [];
   return {
@@ -83,7 +90,7 @@ export function createCountingStore(store: MeasurableStore, stats: SignallingSta
         const result = await withTimeout(store.submit(wire), SUBMIT_TIMEOUT_MS);
         stats.submitRtt.add(Date.now() - startedAt);
         bump(stats.submits, result && typeof result === "object" && "status" in result && typeof result.status === "string" ? result.status : "new");
-        counter.accepted({ channel: wire.channel.toLowerCase(), expiry: wire.expiry, stampedAt: stampTime(wire.expiry) });
+        counter.accepted({ channel: wire.channel.toLowerCase(), expiry: wire.expiry, stampedAt: stampTime(wire.expiry) }, await countRecipients(wire.topics));
         return result;
       } catch (error) {
         stats.submitRtt.add(Date.now() - startedAt);

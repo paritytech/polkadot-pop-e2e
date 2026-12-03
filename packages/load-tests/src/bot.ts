@@ -3,6 +3,8 @@ import {
   calibrationLabels,
   createStoreClock,
   isRtcPayload,
+  JOLLITY_WIRE,
+  sha256,
   statementTransport,
   toHex,
   type SignalTransport,
@@ -60,15 +62,32 @@ export class SignallingBot {
   private readonly counter: DeliveryCounter;
   private transport: SignalTransport | undefined;
   private links: PeerLinks | undefined;
+  private get room(): string {
+    return this.options.game?.room ?? ROOM;
+  }
 
   constructor(private readonly options: BotOptions) {
-    const { roster, game } = options;
-    // Every bot co-player listens on the player's topic, so each statement is due to each of them.
-    const recipients = game ? roster.filter((peer) => game.bots.has(peer)).length : roster.length;
-    this.counter = new DeliveryCounter(options.stats, options.window, recipients, options.self);
+    const { roster, game, namespace, self, stats } = options;
+    const isBot = (peer: string) => !game || game.bots.has(peer);
+    const botPeers = roster.filter(isBot).length;
+    this.counter = new DeliveryCounter(stats, options.window, self);
     const botSigners = game && new Set([...game.bots].map((bot) => toHex(accountId.enc(bot)).toLowerCase()));
     const measured = botSigners && ((signer: string | undefined) => signer === undefined || botSigners.has(signer.toLowerCase()));
-    this.countingStore = createCountingStore(options.store, options.stats, this.counter, measured);
+    // The app's wire (JOLLITY_WIRE) posts a hello under the player's own topic, which every co-player
+    // listens on, and a co-player's frames under that co-player's inbox alone; a real player's
+    // deliveries aren't measured.
+    const hashTopic = async (suffix: string) => toHex(await sha256(`${namespace}|${JOLLITY_WIRE.labelPrefix}:${this.room}:${suffix}`));
+    const recipientsByTopic = Promise.all([
+      hashTopic(`from:${self}`).then((topic) => [topic, botPeers] as const),
+      ...roster.map((peer) => hashTopic(`inbox:${peer}`).then((topic) => [topic, isBot(peer) ? 1 : 0] as const)),
+    ]).then((entries) => new Map(entries));
+    const countRecipients = async (topics: string[]) => {
+      const byTopic = await recipientsByTopic;
+      const known = topics.find((topic) => byTopic.has(topic));
+      if (known === undefined) stats.uncountedStatements++;
+      return known === undefined ? 0 : byTopic.get(known)!;
+    };
+    this.countingStore = createCountingStore(options.store, stats, this.counter, countRecipients, measured);
   }
 
   /** The waiting room's store clock calibration: one statement on the player's own channel. */
@@ -94,9 +113,7 @@ export class SignallingBot {
           return null;
         }
       },
-      labelPrefix: "jollity:rtc-v5",
-      bundle: true,
-      deflateBundles: true,
+      ...JOLLITY_WIRE,
       keys: {
         secret: async () => this.options.secret ?? communicationSecret(accountId.enc(self)),
         peerIdentifier: async (peer) => this.options.game?.identifiers.get(peer) ?? communicationIdentifier(accountId.enc(peer)),
@@ -115,7 +132,7 @@ export class SignallingBot {
     this.links = links;
     this.transport = signalling({
       base: "",
-      room: this.options.game?.room ?? ROOM,
+      room: this.room,
       id: self,
       name: self,
       peers: roster,
