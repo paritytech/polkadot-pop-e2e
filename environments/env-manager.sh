@@ -56,7 +56,8 @@ case "${1:-}" in
     ;;
   logs)
     mkdir -p "$3"
-    em_retry "$api/instance/$2" > "$3/instance.json"
+    # The definition is testenv's, which is private, and the logs are uploaded.
+    em_retry "$api/instance/$2" | jq 'del(.definition)' > "$3/instance.json"
     # Nodes and satellites run in pods; runtimes and genesis patches have no log.
     jq -r '.components[].component | select(test("/nodes/|^satellites/"))' "$3/instance.json" |
       while read -r component; do
