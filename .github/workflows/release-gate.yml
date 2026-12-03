@@ -504,10 +504,6 @@ jobs:
               add "$(node environments/resolve.mjs candidates "$manifest" $TARGET_ARGS)"
             done
           fi
-          if [ "$matrix" = "[]" ] && [ -z "${skipped:-}" ]; then
-            echo "::error::no gateable manifests in this change"; exit 1
-          fi
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           case "$ENGINE" in
             ppn) ;;
             # The instance runs the binaries and runtimes testenv pins, so a candidate that
@@ -518,6 +514,10 @@ jobs:
               fi ;;
             *) echo "::error::engine must be ppn or env-manager, not \"$ENGINE\""; exit 1 ;;
           esac
+          if [ "$matrix" = "[]" ] && [ -z "${skipped:-}" ]; then
+            echo "::error::no gateable manifests in this change"; exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   gate:
     needs: plan
