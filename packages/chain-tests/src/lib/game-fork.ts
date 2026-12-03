@@ -30,14 +30,20 @@ const PHASE_KEYS = [
   "player_process",
 ] as const;
 
-/** Short phases, so a game runs in a few minutes. Registration covers the sign-up's draw wait. */
-const FORK_PHASES: GamePhases = {
-  registration: 180,
-  shuffle: 30,
-  post_shuffle_margin: 30,
-  reporting: 120,
-  player_process: 60,
-};
+/**
+ * Short phases, so a game runs in a few minutes. Registration covers the sign-up's draw wait. The
+ * chain rejects a shuffle or player process shorter than its minimum (`Game.PhaseTooShort`).
+ */
+async function buildForkPhases(api: PeopleApi): Promise<GamePhases> {
+  const minimum = await api.constants.Game.MinStepPhaseDuration();
+  return {
+    registration: 180,
+    shuffle: Math.max(30, minimum),
+    post_shuffle_margin: 30,
+    reporting: 120,
+    player_process: Math.max(60, minimum),
+  };
+}
 
 /** Seconds from now to registration start, so the schedule lands while registration is ahead. */
 const REGISTRATION_LEAD_S = 60;
@@ -123,7 +129,7 @@ export async function sudoBatch(
 export async function clearGames(
   api: PeopleApi,
   signer: CommonSignerTxCreator,
-  phases: GamePhases | null = FORK_PHASES,
+  phases: GamePhases | null,
 ): Promise<void> {
   const deadline = Date.now() + CLEAR_TIMEOUT_MS;
   let lastError: unknown;
@@ -198,12 +204,13 @@ export async function prepareGameWithDraw(
   }
   const { assetId, amount } = prize;
 
-  await clearGames(api, signer);
+  const phases = await buildForkPhases(api);
+  await clearGames(api, signer, phases);
 
   // Registration starts `REGISTRATION_LEAD_S` ahead; play time is after registration, shuffle
   // and the post-shuffle margin.
   const now = Number((await api.query.Timestamp.Now.getValue(READ_AT)) / 1000n);
-  const { registration, shuffle, post_shuffle_margin: margin } = FORK_PHASES;
+  const { registration, shuffle, post_shuffle_margin: margin } = phases;
   const gamePlayTime = now + REGISTRATION_LEAD_S + registration + shuffle + margin;
 
   await sudoBatch(
