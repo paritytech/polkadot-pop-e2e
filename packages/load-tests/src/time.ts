@@ -66,3 +66,34 @@ export async function readAll<T, R>(items: T[], read: (item: T) => Promise<R>, c
   );
   return results;
 }
+
+/**
+ * `read` over every item on `connections` connections opened with `open`, one read at a time on
+ * each, the results in item order; every connection is closed with `close` once its reads end.
+ * Reads sharing one polkadot-api client concurrently slowed to 20 s each, where the same reads in
+ * turn on their own client took 0.35 s.
+ */
+export async function readOnConnections<T, C, R>(
+  items: T[],
+  connections: number,
+  open: () => C,
+  close: (connection: C) => void,
+  read: (connection: C, item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(connections, items.length) }, async () => {
+      const connection = open();
+      try {
+        while (next < items.length) {
+          const position = next++;
+          results[position] = await read(connection, items[position]);
+        }
+      } finally {
+        close(connection);
+      }
+    }),
+  );
+  return results;
+}

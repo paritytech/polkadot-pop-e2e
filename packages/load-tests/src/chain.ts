@@ -29,10 +29,12 @@ import { findBlockLimits, splitStates } from "./phases.js";
 import { SigningPool } from "./signing-pool.js";
 import { bump } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
-import { iso, readAll, retryUntil, sleep, withTimeout } from "./time.js";
+import { iso, readOnConnections, retryUntil, sleep, withTimeout } from "./time.js";
 
 /** How long the run waits after the game for its last blocks to be finalized and read. */
 const FINALIZED_WAIT_MS = 120_000;
+/** Connections the report run reads the bots' seats on, one read at a time on each. */
+const SEAT_READ_CONNECTIONS = 20;
 
 export interface Phases {
   registration: number;
@@ -328,7 +330,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
       findings.push(`shuffle: the game went to ${lastState} instead of Reporting`);
     } else {
       // Built and signed now, while the last turns play, and sent once the last turn is over: over
-      // a fresh connection, since the run's own one sat idle through the shuffle and a congested
+      // fresh connections, since the run's own one sat idle through the shuffle and a congested
       // node closes idle subscriptions. Every step ends by the end of reporting.
       const reading = connectPeople(target);
       let step = "roster read";
@@ -338,13 +340,19 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         const { game: current, playerCount } = await waitForGroups(reading.engine, game.index, Date.now() + 120_000);
         step = "seat reads";
         const notBuilt: Record<string, number> = {};
-        const entries = await readAll(players, async (player) => ({
-          player,
-          fullReport: await withTimeout(buildReport(reading.engine, player, playerCount, current.max_group_size), GROUP_READ_MS, "seat read").catch((error: Error) => {
-            bump(notBuilt, error.message);
-            return undefined;
+        const entries = await readOnConnections(
+          players,
+          SEAT_READ_CONNECTIONS,
+          () => connectPeople(target),
+          (connection) => connection.client.destroy(),
+          async (connection, player) => ({
+            player,
+            fullReport: await withTimeout(buildReport(connection.engine, player, playerCount, current.max_group_size), GROUP_READ_MS, "seat read").catch((error: Error) => {
+              bump(notBuilt, error.message);
+              return undefined;
+            }),
           }),
-        }));
+        );
         const built = entries.filter((entry): entry is { player: Player; fullReport: ReportVote[][] } => entry.fullReport !== undefined);
         step = "signing";
         const chain = fromPapi(client, api);
