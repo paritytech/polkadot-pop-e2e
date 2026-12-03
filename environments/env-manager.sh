@@ -61,7 +61,8 @@ case "${1:-}" in
       sleep 30
     done
     url=$(jq -er .stack_url <<<"$detail") || { echo "::error::$2 runs but doesn't publish a stack descriptor" >&2; exit 1; }
-    curl -sS --fail --max-time 10 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+    # A new instance's hostname has taken over five minutes to resolve after it runs.
+    curl -sS --fail --max-time 10 --retry 90 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
     echo "$url"
     ;;
   logs)
