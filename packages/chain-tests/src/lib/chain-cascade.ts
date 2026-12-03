@@ -4,17 +4,17 @@
  * read by downstream features via `assertChainHealthy(chain)` in their
  * `beforeAll`.
  *
- * Pattern mirrors `[ring-cascade]` / `[ib-cascade]`: the FIRST symptom
+ * Pattern mirrors `[ring-cascade]` / `[dub-cascade]`: the FIRST symptom
  * carries the diagnostic; subsequent dependent tests fail-fast off a
  * cached marker so an unhealthy chain doesn't burn the whole per-attempt
- * retry budget. Without this, PGAS's 6-min internal timeout + IB setup
+ * retry budget. Without this, PGAS's 6-min internal timeout + DUB setup
  * + tail tests routinely overshoot the workflow's 10-min per-attempt
  * cap when AH or People are degrading — exactly the failure shape
  * observed on `paseo-next-v2` on 2026-06-03.
  *
  * Survives across test files because vitest's `poolOptions=singleFork`
  * keeps module state for one run — same mechanism used by
- * `attested-fixture.ts` to share its IB-cascade marker.
+ * `attested-fixture.ts` to share its DUB-cascade marker.
  */
 
 export type ChainName = "people" | "asset-hub" | "bulletin" | "web3-storage";

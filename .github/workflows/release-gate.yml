@@ -102,9 +102,9 @@ on:
           Service eth-rpc. e.g. paritytech/release-automation@polkadot-weekly2026w34-rc1
         type: string
         required: false
-      service_identity_backend:
+      service_device_uniqueness_backend:
         description: >
-          Service identity-backend, the attestation service the PoP tests call.
+          Service device-uniqueness-backend, the attestation service the PoP tests call.
           e.g. paritytech/device-uniqueness-backend-community@v0.8.2
         type: string
         required: false
@@ -273,10 +273,10 @@ on:
           `@latest` equally safe. e.g. paritytech/polkadot-sdk@latest or
           paritytech/release-automation@polkadot-weekly2026w34-rc1
         required: false
-      service_identity_backend:
+      service_device_uniqueness_backend:
         description: >
-          The identity service quadruple (identity-api, chain-writer,
-          registration-queue, username-indexer — they travel together), from
+          DUB, the device uniqueness backend (one `dub` binary: attestation API, chain
+          writer, registration queue, username indexer), from
           paritytech/device-uniqueness-backend-community. Empty runs the manifest's pin,
           else the engine's default tag. previewnet and paseo-next-v2. `@latest` is safe.
           e.g. paritytech/device-uniqueness-backend-community@latest
@@ -381,7 +381,7 @@ jobs:
           GATE_RUNTIME_BULLETIN: ${{ inputs.runtime_bulletin }}
           GATE_RUNTIME_WEB3_STORAGE: ${{ inputs.runtime_web3_storage }}
           GATE_SERVICE_ETH_RPC: ${{ inputs.service_eth_rpc }}
-          GATE_SERVICE_IDENTITY_BACKEND: ${{ inputs.service_identity_backend }}
+          GATE_SERVICE_DEVICE_UNIQUENESS_BACKEND: ${{ inputs.service_device_uniqueness_backend }}
           GATE_SERVICE_STORAGE_PROVIDER_NODE: ${{ inputs.service_storage_provider_node }}
           GATE_PRODUCT_SDK: ${{ inputs.product_sdk }}
           GATE_TRUAPI: ${{ inputs.truapi }}
@@ -845,7 +845,7 @@ jobs:
       - name: Let the runtime changes settle
         run: sleep 120
 
-      # The suite takes the fork's endpoints and identity backend from the descriptor the
+      # The suite takes the fork's endpoints and device uniqueness backend from the descriptor the
       # fork serves, and NETWORK (exported with the overrides) for the network's features.
       - name: Point the suite at the fork
         run: |

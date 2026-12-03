@@ -126,12 +126,12 @@ body:
         `@latest` equally safe.
       placeholder: paritytech/release-automation@polkadot-weekly2026w34-rc1
   - type: input
-    id: service-identity-backend
+    id: service-device-uniqueness-backend
     attributes:
-      label: "Service: identity-backend"
+      label: "Service: device-uniqueness-backend"
       description: >
-        The identity service quadruple (identity-api, chain-writer,
-        registration-queue, username-indexer — they travel together). From
+        DUB, the device uniqueness backend (one `dub` binary: attestation API, chain
+        writer, registration queue, username indexer). From
         paritytech/device-uniqueness-backend-community releases. Empty runs the
         manifest's pin, else the engine's default tag; naming one here exports
         DUB_TAG to gate that release. previewnet and paseo-next-v2. `@latest` is safe.

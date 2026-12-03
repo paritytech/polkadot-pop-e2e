@@ -73,9 +73,9 @@ export const FIELDS = [
     paths: [['services', 'eth-rpc']],
   },
   {
-    id: 'service_identity_backend',
-    label: 'Service: identity-backend',
-    paths: [['services', 'identity-backend']],
+    id: 'service_device_uniqueness_backend',
+    label: 'Service: device-uniqueness-backend',
+    paths: [['services', 'device-uniqueness-backend']],
   },
   {
     id: 'service_storage_provider_node',

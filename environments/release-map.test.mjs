@@ -84,15 +84,15 @@ describe('the checked-in previewnet manifest', () => {
   it('downloads nothing itself — every pin is engine-delivered (overrides or env tags)', () => {
     const { plan } = binaryPlan(previewnet, '');
     assert.deepEqual(plan, []);
-    // previewnet doesn't pin identity-backend, so its baseline runs the engine's default tag.
+    // previewnet doesn't pin device-uniqueness-backend, so its baseline runs the engine's default tag.
     assert.deepEqual(envTagPins(previewnet), {});
     // A candidate override naming it exports DUB_TAG.
     const overridden = mergeTarget(previewnet, {
-      services: { 'identity-backend': 'paritytech/device-uniqueness-backend-community@v0.4.0' },
+      services: { 'device-uniqueness-backend': 'paritytech/device-uniqueness-backend-community@v0.4.0' },
     });
     assert.deepEqual(envTagPins(overridden), { DUB_TAG: 'v0.4.0' });
     assert.deepEqual(transitions(previewnet, overridden), [
-      'identity-backend: (engine default) → paritytech/device-uniqueness-backend-community@v0.4.0',
+      'device-uniqueness-backend: (engine default) → paritytech/device-uniqueness-backend-community@v0.4.0',
     ]);
   });
 
@@ -283,7 +283,7 @@ describe('guard rails', () => {
     assert.match(text, /binary polkadot \(runs relay\) from paritytech\/polkadot-sdk or paritytech\/release-automation/);
     assert.match(text, /binary polkadot-omni-node \(runs asset-hub, people, bulletin, web3-storage\) from paritytech\/polkadot-sdk or paritytech\/release-automation/);
     assert.match(text, /people: runtime from paritytech\/individuality-community/);
-    assert.match(text, /identity-backend: from paritytech\/device-uniqueness-backend-community/);
+    assert.match(text, /device-uniqueness-backend: from paritytech\/device-uniqueness-backend-community/);
     assert.match(text, /kubo: from ipfs\/kubo \(pin recorded, not yet swapped\)/);
     assert.throws(() => allowedSources('nonexistent'), /unknown network/);
   });
@@ -384,8 +384,8 @@ describe('guard rails', () => {
     const withService = (name, pin) => ({ ...previewnet, services: { ...previewnet.services, [name]: pin } });
     assert.throws(() => binaryPlan(withService('kubo', 'artifact:kubo-build'), ''), /kubo takes a release pin/);
     assert.throws(
-      () => binaryPlan(withService('identity-backend', 'artifact:dub'), ''),
-      /identity-backend takes a release pin/
+      () => binaryPlan(withService('device-uniqueness-backend', 'artifact:dub'), ''),
+      /device-uniqueness-backend takes a release pin/
     );
     assert.doesNotThrow(() => binaryPlan(withService('storage-provider-node', 'artifact:provider'), ''));
     assert.doesNotThrow(() => binaryPlan(withService('eth-rpc', 'file:/tmp/eth-rpc'), ''));

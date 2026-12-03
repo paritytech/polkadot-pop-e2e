@@ -8,12 +8,12 @@
  *
  *   1) `chain-health` — first signal a chain is alive
  *   2) `ring-health`  — first signal the ring builder is alive
- *   3) `ib-health`    — registers the fresh attested account
+ *   3) `dub-health`   — registers the fresh attested account
  *   4) `ring-inclusion` — waits for THAT account to be in the ring,
  *                        caches the `MemberLocation` for downstream
  *   5) feature suites (core, allowances, dotns, statement, storage)
  *      — read the cached account + ring location instead of paying
- *      the multi-minute IB-poll + inclusion wait themselves
+ *      the multi-minute DUB-poll + inclusion wait themselves
  *
  * Without this ordering the feature suites either re-do work the
  * probes already did, or — worse — fail with "no cached ring location"
@@ -30,7 +30,7 @@ import type { TestSpecification } from "vitest/node";
 const ORDER = [
   "probes/chain-health.test.ts",
   "probes/ring-health.test.ts",
-  "probes/ib-health.test.ts",
+  "probes/dub-health.test.ts",
   "probes/ring-inclusion.test.ts",
   "core.test.ts",
   "accounts.test.ts",

@@ -440,7 +440,7 @@ function formatInclusionTimeout(args: {
         `→ Chain side: the ring builder ran (${revDelta} new revision(s)) but did not pick up this member. Ring may be at capacity, or the builder is processing the onboarding queue slower than members are arriving. Action: file an issue against individuality runtime.`;
     } else if (lastTag === "missing" || lastTag == null) {
       verdict =
-        `→ Backend side: this account never appeared in Members storage at all — the IB never landed its registration extrinsic. Action: re-check IB attestation logs (this is the same failure class the IB-vendored wasm change was meant to fix; if it shows up again, look there first).`;
+        `→ Backend side: this account never appeared in Members storage at all. Action: check the DUB attestation logs.`;
     } else {
       verdict =
         `→ Ambiguous: chain advanced, ring revision advanced, but member still not Included after waiting. May indicate the stability re-check window keeps invalidating us (ring rebuilds back-to-back). Worth raising with the individuality team.`;
