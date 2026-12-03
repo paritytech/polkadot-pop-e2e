@@ -146,7 +146,8 @@ jobs:
     name: plan
     needs: wait
     if: ${{ !inputs.people_only }}
-    runs-on: ubuntu-latest
+    # The same machine size as the chain job, whose signing lead the plan estimates per core.
+    runs-on: parity-large
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -208,8 +209,9 @@ jobs:
     name: chain · sign-up, reports, NFT claims
     needs: plan
     if: ${{ !inputs.people_only && inputs.replay_at == '' }}
-    runs-on: ubuntu-latest
-    # Up to 4 h until the game, then its reporting and the claims; GitHub-hosted jobs stop at 6 h.
+    # Signs every bot's sign-up and report, one signing thread per core.
+    runs-on: parity-large
+    # Up to 4 h until the game, then its reporting and the claims.
     timeout-minutes: 360
     permissions:
       contents: read
