@@ -180,6 +180,10 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      ENV_MANAGER_API_KEY:
+        description: The key for env-manager's API, used only with engine env-manager.
+        required: false
     outputs:
       runtime_diff_breaking:
         description: >
