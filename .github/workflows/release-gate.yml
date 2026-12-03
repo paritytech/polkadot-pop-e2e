@@ -650,6 +650,20 @@ jobs:
           echo "runtime convergence plan:"
           cat upgrade-plan.env
 
+      # Before the fetch, so the summary shows them even when the fetch or the engine check
+      # fails. `show` doesn't report the identity backend: the engine runs the manifest's
+      # DUB_TAG, exported above, else its own default in config/versions.env.
+      - name: Show the engine and identity backend
+        env:
+          PPN_REF: ${{ needs.plan.outputs.ppn_ref }}
+        run: |
+          dub_tag=$(bash -c 'source ppn/config/versions.env && echo "$DUB_TAG"')
+          dub_source="engine default"
+          [ -z "${DUB_TAG:-}" ] || dub_source="manifest pin"
+          line="**Engine and identity backend:** previewnet-engine \`$PPN_REF\` · device-uniqueness-backend \`$dub_tag\` ($dub_source)"
+          echo "$line"
+          printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+
       # FORK=1 so this also downloads (or, with FRESH_BITE=1, bites) the fork bundle.
       # The bite sometimes hangs indefinitely — a known zombie-bite issue; when it
       # works it finishes well inside 30 minutes (observed one CI hang past 2h) — so
