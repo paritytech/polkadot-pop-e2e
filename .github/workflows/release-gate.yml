@@ -123,6 +123,9 @@ on:
           everywhere it is installed. With no runtime field set, the run tests them
           against the live runtimes. e.g.
           @parity/product-sdk-individuality@0.10.1-dev.453.0 @parity/product-sdk@0.39.0-dev.453.0
+          Or a build uploaded in THIS run: `artifact:<name>`, the artifact containing
+          package tarballs as `pnpm pack` writes them. Every package in it replaces its
+          npm version. e.g. artifact:pr-packages
         type: string
         required: false
       truapi:
@@ -312,7 +315,9 @@ on:
         default: parity-large
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A caller's dispatches all run on one ref, so only runs of the same PR of a
+  # caller replace each other.
+  group: ${{ github.workflow }}-${{ github.repository == 'paritytech/polkadot-pop-e2e' && github.ref || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -336,6 +341,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       ppn_ref: ${{ steps.ask.outputs.ppn_ref }}
       product_sdk: ${{ steps.clients.outputs.product_sdk }}
+      product_sdk_artifact: ${{ steps.clients.outputs.product_sdk_artifact }}
       truapi: ${{ steps.clients.outputs.truapi }}
     steps:
       # This workflow's OWN repo. A reusable workflow's `actions/checkout` takes
@@ -398,7 +404,9 @@ jobs:
         env:
           PRODUCT_SDK: ${{ steps.ask.outputs.product_sdk }}
           TRUAPI: ${{ steps.ask.outputs.truapi }}
-        run: node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
 
       # The manifest on main is the canonical X (deployed state); the ask Y arrives
       # either as a PR editing it (the diff IS the ask; merging later IS the
@@ -413,9 +421,10 @@ jobs:
         run: |
           matrix='[]'
           add() { matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).concat(JSON.parse(process.argv[2]))))' "$matrix" "$1"); }
-          # An explicit overlay wins over the PR diff. workflow_call inherits the
-          # caller's event, so base_ref is set even when the ask came from inputs.
-          if [ -n "$TARGET_JSON" ]; then
+          # Only this repo's PRs ask through the manifest diff. workflow_call inherits
+          # the caller's event, so base_ref is set for a caller's PR too, where it
+          # names a branch of the caller. An explicit overlay wins over the diff.
+          if [ -n "$TARGET_JSON" ] || [ "$GITHUB_REPOSITORY" != paritytech/polkadot-pop-e2e ]; then
             base_ref=""
           else
             base_ref="${{ github.base_ref }}"
@@ -574,11 +583,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Download the requested product-sdk build
+        if: needs.plan.outputs.product_sdk_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.product_sdk_artifact }}
+          path: ${{ runner.temp }}/product-sdk-build
+
       # Before the fork, so a prerelease whose API no longer matches the tests, or a
       # truapi version without a CLI release, fails in minutes instead of after the upgrade.
       - name: Use the requested product-sdk and truapi builds
         env:
           PRODUCT_SDK: ${{ needs.plan.outputs.product_sdk }}
+          PRODUCT_SDK_TARBALLS: ${{ runner.temp }}/product-sdk-build
           TRUAPI: ${{ needs.plan.outputs.truapi }}
         run: |
           set -euo pipefail
