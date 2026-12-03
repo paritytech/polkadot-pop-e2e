@@ -651,16 +651,16 @@ jobs:
           cat upgrade-plan.env
 
       # Before the fetch, so the summary shows them even when the fetch or the engine check
-      # fails. `show` doesn't report the identity backend: the engine runs the manifest's
+      # fails. `show` doesn't report the device uniqueness backend: the engine runs the manifest's
       # DUB_TAG, exported above, else its own default in config/versions.env.
-      - name: Show the engine and identity backend
+      - name: Show the engine and device uniqueness backend
         env:
           PPN_REF: ${{ needs.plan.outputs.ppn_ref }}
         run: |
           dub_tag=$(bash -c 'source ppn/config/versions.env && echo "$DUB_TAG"')
           dub_source="engine default"
           [ -z "${DUB_TAG:-}" ] || dub_source="manifest pin"
-          line="**Engine and identity backend:** previewnet-engine \`$PPN_REF\` · device-uniqueness-backend \`$dub_tag\` ($dub_source)"
+          line="**Engine and device uniqueness backend:** previewnet-engine \`$PPN_REF\` · device-uniqueness-backend \`$dub_tag\` ($dub_source)"
           echo "$line"
           printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
 
