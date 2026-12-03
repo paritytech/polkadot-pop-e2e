@@ -15,7 +15,7 @@ api="${ENV_MANAGER_URL:-https://env-manager.netbird.parity.io}/api/v1"
 owner="github:${GITHUB_REPOSITORY:-local}/${GITHUB_WORKFLOW:-}#${GITHUB_RUN_ID:-0}"
 # Sent once: a retried spawn whose first attempt went through creates a second instance.
 em() {
-  curl -sS --fail-with-body --max-time 600 \
+  curl -sS --fail-with-body --max-time 300 \
     -H "X-API-Key: $ENV_MANAGER_API_KEY" -H "X-EM-Owner: $owner" \
     -H 'Content-Type: application/json' "$@"
 }
@@ -27,12 +27,22 @@ case "${1:-}" in
   spawn)
     definition=null
     [ -z "${3:-}" ] || definition=$(yq -o=json "$3")
+    description="$owner $2 attempt ${GITHUB_RUN_ATTEMPT:-1}"
     # A fresh bite: a published one can predate a runtime upgrade on the live network.
     response=$(em -X POST "$api/instance/$2" \
-      -d "$(jq -n --arg description "$owner" --argjson definition "$definition" \
-        '{description: $description, bite: "fresh", definition: $definition}')") ||
-      { echo "::error::env-manager rejected the spawn of $2: $response" >&2; exit 1; }
-    jq -er .instance_id <<<"$response"
+      -d "$(jq -n --arg description "$description" --argjson definition "$definition" \
+        '{description: $description, bite: "fresh", definition: $definition}')") &&
+      { jq -er .instance_id <<<"$response"; exit; }
+    status=$?
+    # env-manager can create the instance and still not answer. After a timeout in CI, where
+    # the description is unique to this job, look for it before failing.
+    id=""
+    if [ "$status" = 28 ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+      id=$(em_retry "$api/instances" | jq -r --arg d "$description" 'map(select(.description == $d))[0].id // empty') || id=""
+    fi
+    [ -n "$id" ] || { echo "::error::env-manager rejected the spawn of $2 (curl exit $status): $response" >&2; exit 1; }
+    echo "::warning::env-manager didn't answer the spawn of $2, which created $id" >&2
+    echo "$id"
     ;;
   wait)
     status=""
