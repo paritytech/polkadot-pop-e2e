@@ -88,8 +88,9 @@ describe("SignallingBot", () => {
     expect(stats.links).toBe(6);
     expect(stats.submits.new).toBe(memory.submitted.length);
     expect(stats.acceptedInWindow).toBe(memory.submitted.length);
-    expect(stats.expectedDeliveries).toBe(2 * memory.submitted.length);
-    expect(stats.deliveredInWindow).toBeLessThan(stats.expectedDeliveries);
+    // A hello is due to both co-players, a co-player's frames to that co-player alone.
+    expect(stats.expectedDeliveries).toBeGreaterThan(memory.submitted.length);
+    expect(stats.expectedDeliveries).toBeLessThan(2 * memory.submitted.length);
     const result = {
       layer: "signalling",
       runId: "bot-test",
@@ -105,8 +106,8 @@ describe("SignallingBot", () => {
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as SignallingShardResult], DEFAULT_THRESHOLDS);
     expect(summary.loss).toBe(0);
     expect(stats.latency.summary().count).toBe(stats.deliveredInWindow);
-    // One statement per phone at a time, on its own channel, and the offers in them deflated and sealed.
-    expect(new Set(memory.submitted.map((wire) => wire.channel)).size).toBe(3);
+    // One presence channel per phone and one per pair, and the offers in them deflated and sealed.
+    expect(new Set(memory.submitted.map((wire) => wire.channel)).size).toBe(3 + 6);
     expect(memory.submitted.some((wire) => wire.data.startsWith("0x01"))).toBe(true);
     expect(memory.submitted.some((wire) => Buffer.from(wire.data.slice(2), "hex").toString().includes("a=fingerprint"))).toBe(false);
   });

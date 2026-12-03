@@ -3,6 +3,8 @@ import {
   calibrationLabels,
   createStoreClock,
   isRtcPayload,
+  JOLLITY_WIRE,
+  sha256,
   statementTransport,
   toHex,
   type SignalTransport,
@@ -62,13 +64,24 @@ export class SignallingBot {
   private links: PeerLinks | undefined;
 
   constructor(private readonly options: BotOptions) {
-    const { roster, game } = options;
-    // Every bot co-player listens on the player's topic, so each statement is due to each of them.
-    const recipients = game ? roster.filter((peer) => game.bots.has(peer)).length : roster.length;
-    this.counter = new DeliveryCounter(options.stats, options.window, recipients, options.self);
+    const { roster, game, namespace, self } = options;
+    const botPeers = game ? roster.filter((peer) => game.bots.has(peer)) : roster;
+    this.counter = new DeliveryCounter(options.stats, options.window, botPeers.length, self);
     const botSigners = game && new Set([...game.bots].map((bot) => toHex(accountId.enc(bot)).toLowerCase()));
     const measured = botSigners && ((signer: string | undefined) => signer === undefined || botSigners.has(signer.toLowerCase()));
-    this.countingStore = createCountingStore(options.store, options.stats, this.counter, measured);
+    // The app's wire (JOLLITY_WIRE) posts a hello under the player's own topic, which every co-player
+    // listens on, and a co-player's frames under that co-player's inbox alone.
+    const topicOf = async (suffix: string) => toHex(await sha256(`${namespace}|${JOLLITY_WIRE.labelPrefix}:${game?.room ?? ROOM}:${suffix}`)).toLowerCase();
+    const topics = Promise.all([topicOf(`from:${self}`), ...botPeers.map((peer) => topicOf(`inbox:${peer}`))]).then(([presence, ...inboxes]) => ({
+      presence,
+      inboxes: new Set(inboxes),
+    }));
+    const recipientsOf = async (statementTopics: string[]) => {
+      const { presence, inboxes } = await topics;
+      const lower = statementTopics.map((topic) => topic.toLowerCase());
+      return lower.includes(presence) ? botPeers.length : lower.some((topic) => inboxes.has(topic)) ? 1 : 0;
+    };
+    this.countingStore = createCountingStore(options.store, options.stats, this.counter, measured, recipientsOf);
   }
 
   /** The waiting room's store clock calibration: one statement on the player's own channel. */
@@ -94,9 +107,7 @@ export class SignallingBot {
           return null;
         }
       },
-      labelPrefix: "jollity:rtc-v5",
-      bundle: true,
-      deflateBundles: true,
+      ...JOLLITY_WIRE,
       keys: {
         secret: async () => this.options.secret ?? communicationSecret(accountId.enc(self)),
         peerIdentifier: async (peer) => this.options.game?.identifiers.get(peer) ?? communicationIdentifier(accountId.enc(peer)),

@@ -62,11 +62,11 @@ export class DeliveryCounter {
     private readonly receiver: string,
   ) {}
 
-  /** A statement of this player's the store accepted; one stamped in the window is due to every recipient. */
-  accepted({ channel, expiry, stampedAt }: CountedStatement): void {
+  /** A statement of this player's the store accepted; one stamped in the window is due to each of its `recipients`. */
+  accepted({ channel, expiry, stampedAt }: CountedStatement, recipients = this.recipients): void {
     if (stampedAt < this.window.start || stampedAt >= this.window.end) return;
     this.stats.acceptedInWindow++;
-    this.stats.expectedDeliveries += this.recipients;
+    this.stats.expectedDeliveries += recipients;
     (this.stats.acceptedExpiries[channel] ??= []).push(expiry.toString());
   }
 
