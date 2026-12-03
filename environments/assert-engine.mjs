@@ -12,8 +12,8 @@
 //
 // Deliberately NOT asserted: the engine's runtime attribution (its runtime files
 // feed genesis spawns; a fork's runtimes are converged by our upgrade step) and
-// services the engine has no override channel for (identity-backend — delivered by
-// replacing files post-fetch, invisible to `show`).
+// services the engine takes through an env tag rather than an override
+// (device-uniqueness-backend, through DUB_TAG).
 
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';

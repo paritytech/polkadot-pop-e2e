@@ -17,7 +17,7 @@ import { getNetworkConfig, type NetworkConfig } from "../config/networks.js";
 // Exceeds the ~15 s a pnv2 People reorg lasts at a relay session change.
 const ALLOWANCE_TIMEOUT_MS = 60_000;
 
-describe("Statement: People Chain + Identity Backend", () => {
+describe("Statement: People Chain + Device uniqueness backend", () => {
   let network: NetworkConfig;
   let client: PolkadotClient;
   let creds: AttestedCredentials;
@@ -31,12 +31,12 @@ describe("Statement: People Chain + Identity Backend", () => {
     network = getNetworkConfig();
     console.log(`[statement] Network: ${network.name}`);
     console.log(`[statement] People: ${network.people.ws}`);
-    console.log(`[statement] Identity Backend: ${network.identityBackend ?? "none"}`);
+    console.log(`[statement] Device uniqueness backend: ${network.deviceUniquenessBackend ?? "none"}`);
 
     const conn = createPeopleClient(network.people.ws);
     client = conn.client;
 
-    if (network.identityBackend) {
+    if (network.deviceUniquenessBackend) {
       creds = await ensureAttested();
       statementSecret = createSr25519Secret(creds.entropy, "//allowance//statement-store//pop-e2e.dot");
       console.log(`[statement] Attested account: ${creds.address} (${creds.username})`);
@@ -56,9 +56,9 @@ describe("Statement: People Chain + Identity Backend", () => {
     expect(block.hash).toBeTruthy();
   });
 
-  it.skipIf(!needsAttestation())("identity backend is healthy", async () => {
+  it.skipIf(!needsAttestation())("device uniqueness backend is healthy", async () => {
     const start = Date.now();
-    const res = await fetch(`${network.identityBackend}/healthcheck`, {
+    const res = await fetch(`${network.deviceUniquenessBackend}/healthcheck`, {
       signal: AbortSignal.timeout(10_000),
     });
     const elapsed = Date.now() - start;

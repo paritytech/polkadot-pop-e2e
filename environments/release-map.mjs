@@ -251,10 +251,10 @@ export const SERVICES = {
       override: 'eth-rpc',
       repos: ['paritytech/polkadot-sdk', 'paritytech/release-automation'],
     },
-    // The identity service quadruple (identity-api, chain-writer, registration-queue,
-    // username-indexer); the engine fetches it, at the manifest's DUB_TAG pin if there is one,
+    // DUB, the device uniqueness backend (attestation API, chain writer, registration queue,
+    // username indexer); the engine fetches it, at the manifest's DUB_TAG pin if there is one,
     // else at its own default tag (config/versions.env in previewnet-engine).
-    'identity-backend': {
+    'device-uniqueness-backend': {
       envTag: 'DUB_TAG',
       repos: ['paritytech/device-uniqueness-backend-community'],
     },
@@ -270,7 +270,7 @@ export const SERVICES = {
       override: 'eth-rpc',
       repos: ['paritytech/polkadot-sdk', 'paritytech/release-automation'],
     },
-    'identity-backend': {
+    'device-uniqueness-backend': {
       envTag: 'DUB_TAG',
       repos: ['paritytech/device-uniqueness-backend-community'],
     },
@@ -604,7 +604,7 @@ export function ppnOverrides(manifest) {
 
 /**
  * The manifest's env-tag pins: services whose release tag the engine takes from an
- * environment variable (the repo is engine wiring) — e.g. identity-backend's
+ * environment variable (the repo is engine wiring) — e.g. device-uniqueness-backend's
  * DUB_TAG. Returned as { VAR: tag } for the workflow's $GITHUB_ENV.
  */
 export function envTagPins(manifest) {
@@ -647,7 +647,7 @@ export function mergeTarget(canonical, target) {
   const services = { ...(canonical.services ?? {}) };
   for (const [name, ref] of Object.entries(target.services ?? {})) {
     // A service the canonical doesn't pin is still overridable if the network
-    // declares it (SERVICES), e.g. identity-backend on previewnet.
+    // declares it (SERVICES), e.g. device-uniqueness-backend on previewnet.
     if (!(name in services) && !SERVICES[canonical.network]?.[name]) {
       throw new Error(`target names service "${name}" unknown to ${canonical.network}`);
     }

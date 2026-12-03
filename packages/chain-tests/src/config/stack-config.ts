@@ -18,7 +18,7 @@ export interface NetworkFeatures {
   /** DotNS is deployed at the addresses product-sdk pins. */
   dotns: boolean;
   /**
-   * Attestation through the stack's identity backend, with the truapi-host CLI preset of the
+   * Attestation through the stack's device uniqueness backend, with the truapi-host CLI preset of the
    * same name: previewnet and paseo-next-v2 have one.
    */
   identity: boolean;
@@ -68,7 +68,7 @@ export interface NetworkConfig {
     /** The storage provider's HTTP API, without a trailing slash. */
     provider: string;
   } | null;
-  identityBackend: string | null;
+  deviceUniquenessBackend: string | null;
   /** The dotNS TLD the person's identities derive under. */
   tld: string;
   features: NetworkFeatures;
@@ -165,8 +165,8 @@ export function selectNetwork(
 }
 
 /**
- * A known network's capability flags with a stack's chains, HOP endpoint, identity backend
- * and IPFS gateway. The identity backend is null when the network does not attest or the
+ * A known network's capability flags with a stack's chains, HOP endpoint, device uniqueness backend
+ * and IPFS gateway. The device uniqueness backend is null when the network does not attest or the
  * stack doesn't run one, and attestation-dependent tests then skip. Bulletin and the relay are
  * null where the network's features leave them out; fails when a feature's chain or service is
  * missing from the stack. On a PPN fork `//Alice` is the test account: sudo by bite override,
@@ -175,7 +175,7 @@ export function selectNetwork(
 export function buildNetworkConfig(entry: NetworkEntry, descriptor: Descriptor): NetworkConfig {
   const optionalUrl = (kind: string) =>
     descriptor.services.find((entry) => entry.kind === kind)?.urls[0]?.replace(/\/$/, "");
-  const identityBackend = entry.features.identity ? (optionalUrl("dub") ?? null) : null;
+  const deviceUniquenessBackend = entry.features.identity ? (optionalUrl("dub") ?? null) : null;
   const hopWs = optionalUrl("hop");
   return {
     name: descriptor.name,
@@ -195,7 +195,7 @@ export function buildNetworkConfig(entry: NetworkEntry, descriptor: Descriptor):
           provider: service(descriptor, "storage-provider").urls[0].replace(/\/$/, ""),
         }
       : null,
-    identityBackend,
+    deviceUniquenessBackend,
     tld: descriptor.tld,
     features: entry.features,
     ...(FORK_ID.test(descriptor.id) && { testAccountUri: "//Alice" }),

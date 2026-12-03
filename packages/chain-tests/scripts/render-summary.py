@@ -255,18 +255,18 @@ def _failure_body(tc: ET.Element) -> str:
 
 # When ensureAttested cascades into a dependent suite's beforeAll, the
 # fixture tags the cached failure with this marker — see attested-fixture.ts.
-# Matching either the cascade marker OR the upstream IB error text catches
-# both the IB-health probe's own failure AND any beforeAll downstream that
-# tried to attest. Listing "PGAS / Statement / Storage" alongside the IB
+# Matching either the cascade marker OR the upstream DUB error text catches
+# both the DUB health probe's own failure AND any beforeAll downstream that
+# tried to attest. Listing "PGAS / Statement / Storage" alongside the DUB
 # probe in the Matrix message would be misleading: those features were never
-# actually exercised. Group them under one IB-attribution line instead.
-_IB_FAILURE_MARKERS = (
-    "[ib-cascade]",
+# actually exercised. Group them under one DUB-attribution line instead.
+_DUB_FAILURE_MARKERS = (
+    "[dub-cascade]",
     "[attested-fixture]",
-    "Identity Backend",
+    "Device uniqueness backend",
 )
 
-# Same pattern as IB: once one waitForInclusion timeout proves the
+# Same pattern as DUB: once one waitForInclusion timeout proves the
 # People-chain ring builder is stuck, dependent tests fail-fast off a
 # cached `[ring-cascade]` error rather than each burning their own
 # 5 min. The first failure carries the full chain-side diagnostic; the
@@ -295,8 +295,8 @@ _SETUP_FAILURE_MARKERS = (
 )
 
 
-def _is_ib_attributed(body: str) -> bool:
-    return any(m in body for m in _IB_FAILURE_MARKERS)
+def _is_dub_attributed(body: str) -> bool:
+    return any(m in body for m in _DUB_FAILURE_MARKERS)
 
 
 def _is_ring_attributed(body: str) -> bool:
@@ -331,19 +331,19 @@ def matrix_failures(dirs: list[str]) -> None:
 
     Two cascade groupings:
 
-    - **IB**: when the Identity Backend probe (or any beforeAll calling
+    - **DUB**: when the device uniqueness backend probe (or any beforeAll calling
       `ensureAttested`) fails, downstream entries collapse to one
-      "Identity Backend attestation degraded" line.
+      "Device uniqueness backend attestation degraded" line.
     - **Ring**: when the People-chain ring builder is stuck, downstream
       ring-dependent tests collapse to one "Ring builder stuck" line.
     - **Setup**: a wrong truapi-host or drifted key derivation collapses to
       one "Suite setup broken" line.
 
     Real, unrelated failures still surface individually so a coincidental
-    product bug during an IB or ring outage isn't hidden by the grouping.
+    product bug during a DUB or ring outage isn't hidden by the grouping.
     """
     for network, tree in parse_dirs(dirs):
-        ib_blocked: list[str] = []
+        dub_blocked: list[str] = []
         ring_blocked: list[str] = []
         setup_blocked: list[str] = []
         chain_blocked: list[str] = []
@@ -354,21 +354,21 @@ def matrix_failures(dirs: list[str]) -> None:
                 continue
             name = tc.get("name", "")
             body = _failure_body(tc)
-            # Chain cascade wins over IB / ring — a dead chain produces
-            # IB/ring symptoms downstream but the root cause is the chain.
+            # Chain cascade wins over DUB / ring — a dead chain produces
+            # DUB/ring symptoms downstream but the root cause is the chain.
             if _is_chain_attributed(body):
                 chain_blocked.append(name)
                 chain_unhealthy_names.update(_chains_in_body(body))
             elif _is_setup_attributed(body):
                 setup_blocked.append(name)
-            elif _is_ib_attributed(body):
-                ib_blocked.append(name)
+            elif _is_dub_attributed(body):
+                dub_blocked.append(name)
             elif _is_ring_attributed(body):
                 ring_blocked.append(name)
             else:
                 other_failures.append(name)
 
-        if not ib_blocked and not ring_blocked and not setup_blocked and not chain_blocked and not other_failures:
+        if not dub_blocked and not ring_blocked and not setup_blocked and not chain_blocked and not other_failures:
             continue
 
         print(f"- **{network}**")
@@ -387,23 +387,23 @@ def matrix_failures(dirs: list[str]) -> None:
             if blocked_suites:
                 line += f" Blocked: {', '.join(blocked_suites)}."
             print(line)
-        if ib_blocked:
+        if dub_blocked:
             blocked_suites = sorted(
                 {
                     n.split(" > ")[0]
-                    for n in ib_blocked
-                    if "Identity Backend Health" not in n
+                    for n in dub_blocked
+                    if "Device uniqueness backend health" not in n
                 }
             )
-            # Networks without IB deployed are gated via `needsAttestation()`
+            # Networks without DUB deployed are gated via `needsAttestation()`
             # `describe.skipIf` / `it.skipIf` upstream — those tests skip
             # cleanly and never reach this branch. So reaching here means
-            # the IB exists but attesting a fresh account failed.
+            # the DUB exists but attesting a fresh account failed.
             line = (
-                "  - **Identity Backend attestation degraded** — "
+                "  - **Device uniqueness backend attestation degraded** — "
                 "truapi-host could not attest a fresh account, or its username "
                 "never reached the backend's search. "
-                "Identity Backend Health runs first and gates the suite: "
+                "Device uniqueness backend health runs first and gates the suite: "
                 "downstream features below were never exercised."
             )
             if blocked_suites:

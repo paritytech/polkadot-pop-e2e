@@ -1,6 +1,6 @@
 /**
  * First-line liveness probe for every chain in the suite. Runs ahead of
- * IB-health and every feature suite (see `package.json` test script
+ * DUB health and every feature suite (see `package.json` test script
  * ordering) so an unhealthy chain surfaces at the top of the report
  * rather than being inferred from a 6-min PGAS hang.
  *

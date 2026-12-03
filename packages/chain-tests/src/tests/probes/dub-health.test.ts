@@ -1,13 +1,13 @@
 /**
- * Identity Backend health probe — runs FIRST and gates the rest of the suite.
+ * Device uniqueness backend health probe — runs FIRST and gates the rest of the suite.
  *
  * Attests a fresh lite-person through truapi-host against the network's
- * identity-backend, then waits for its username in the backend's search
+ * device-uniqueness-backend, then waits for its username in the backend's search
  * (budgets in attested-fixture.ts). Pass → the generated account is cached in module state for every
  * downstream suite that calls `ensureAttested()`; fail → the cached
  * failure short-circuits each downstream `beforeAll` in milliseconds
- * with an `[ib-cascade]` marker that the matrix-failures renderer
- * groups under a single "Identity Backend attestation degraded" line.
+ * with a `[dub-cascade]` marker that the matrix-failures renderer
+ * groups under a single "Device uniqueness backend attestation degraded" line.
  *
  * Two things make the gating work end-to-end:
  *
@@ -22,9 +22,9 @@
  *      `beforeAll` calls `ensureAttested()`.
  *
  * Together: the probe is the single test whose NAME tells the operator
- * what's broken when IB is broken, and the same call that produces that
+ * what's broken when DUB is broken, and the same call that produces that
  * verdict also generates the session account every downstream test
- * needs. One IB round-trip per CI run, one Matrix line per outage.
+ * needs. One DUB round-trip per CI run, one Matrix line per outage.
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
@@ -33,16 +33,16 @@ import { assertChainHealthy } from "../../lib/chain-cascade.js";
 import { getNetworkConfig } from "../../config/networks.js";
 import { ATTESTATION_TIMEOUT_MS } from "../../lib/attestation-budget.js";
 
-describe("Identity Backend Health", () => {
+describe("Device uniqueness backend health", () => {
   beforeAll(() => {
-    // IB writes attestation results to People — if People is dead the
+    // DUB writes attestation results to People — if People is dead the
     // registration will never land. Cascade out instead of burning the
     // attestation budget.
     assertChainHealthy("people");
 
     const network = getNetworkConfig();
-    console.log(`[ib-health] Network: ${network.name}`);
-    console.log(`[ib-health] Identity Backend: ${network.identityBackend ?? "none"}`);
+    console.log(`[dub-health] Network: ${network.name}`);
+    console.log(`[dub-health] Device uniqueness backend: ${network.deviceUniquenessBackend ?? "none"}`);
   });
 
   it.skipIf(!needsAttestation())(
@@ -51,7 +51,7 @@ describe("Identity Backend Health", () => {
       const creds = await ensureAttested();
       expect(creds.attested).toBe(true);
       expect(creds.username).toMatch(/.+/);
-      console.log(`[ib-health] OK — ${creds.username} attested and searchable`);
+      console.log(`[dub-health] OK — ${creds.username} attested and searchable`);
     },
     ATTESTATION_TIMEOUT_MS,
   );
