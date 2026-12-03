@@ -729,9 +729,13 @@ jobs:
         timeout-minutes: 180
         env:
           ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+          TESTENV_REF: ${{ inputs.testenv_ref }}
         run: |
           url=$(environments/env-manager.sh wait "$EM_INSTANCE")
           echo "STACK=$url" | tee -a "$GITHUB_ENV"
+          line="**Fork:** env-manager instance \`$EM_INSTANCE\` of testenv's \`$EM_ENVIRONMENT\` at \`${TESTENV_REF:-main}\`"
+          echo "$line"
+          printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
 
       # FORK=1 so this also downloads (or, with FRESH_BITE=1, bites) the fork bundle.
       # The bite sometimes hangs indefinitely — a known zombie-bite issue; when it
