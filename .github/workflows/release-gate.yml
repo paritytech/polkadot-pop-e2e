@@ -16,7 +16,9 @@ name: Release Gate
 # against the upgraded fork, found through the Trinity stack descriptor it serves (STACK).
 #
 # The engine is paritytech/previewnet-engine (`make start FORK=1`, `make runtime-upgrade`);
-# this workflow only composes it. See environments/README.md.
+# this workflow only composes it. With `engine: env-manager` the fork is instead an
+# instance of testenv's `<network>-fork` environment on the deployed env-manager,
+# tested as testenv pins it. See environments/README.md.
 
 on:
   # Every PR, so the required `gate (<network> · target)` checks always report.
@@ -162,6 +164,26 @@ on:
         type: string
         required: false
         default: parity-large
+      engine:
+        description: >
+          `ppn` (previewnet-engine on the runner) or `env-manager` (an instance of
+          testenv's fork of the network on the deployed env-manager, with the
+          ENV_MANAGER_API_KEY secret). env-manager runs only steady-state candidates.
+        type: string
+        required: false
+        default: ppn
+      testenv_ref:
+        description: >
+          With engine env-manager, the paritytech/testenv commit or branch whose
+          `<network>-fork` definition is spawned instead of main's. testenv is private,
+          so only a call from testenv can read it.
+        type: string
+        required: false
+        default: ''
+    secrets:
+      ENV_MANAGER_API_KEY:
+        description: The key for env-manager's API, used only with engine env-manager.
+        required: false
     outputs:
       runtime_diff_breaking:
         description: >
@@ -313,6 +335,13 @@ on:
           - parity-large
           - ubuntu-latest
         default: parity-large
+      engine:
+        description: Where the fork runs. env-manager runs only steady-state candidates
+        type: choice
+        options:
+          - ppn
+          - env-manager
+        default: ppn
 
 concurrency:
   # A caller's dispatches all run on one ref, so only runs of the same PR of a
@@ -418,6 +447,7 @@ jobs:
         env:
           TARGET_JSON: ${{ steps.ask.outputs.target }}
           HEAD_REF: ${{ github.head_ref }}
+          ENGINE: ${{ inputs.engine || 'ppn' }}
         run: |
           matrix='[]'
           add() { matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).concat(JSON.parse(process.argv[2]))))' "$matrix" "$1"); }
@@ -478,6 +508,16 @@ jobs:
               add "$(node environments/resolve.mjs candidates "$manifest" $TARGET_ARGS)"
             done
           fi
+          case "$ENGINE" in
+            ppn) ;;
+            # The instance runs the binaries and runtimes testenv pins, so a candidate that
+            # pins others would pass without testing them.
+            env-manager)
+              if jq -e 'any(.[]; .steady != true)' <<<"$matrix" > /dev/null; then
+                echo "::error::env-manager runs testenv's forks as pinned there; a candidate here pins other binaries or runtimes"; exit 1
+              fi ;;
+            *) echo "::error::engine must be ppn or env-manager, not \"$ENGINE\""; exit 1 ;;
+          esac
           if [ "$matrix" = "[]" ] && [ -z "${skipped:-}" ]; then
             echo "::error::no gateable manifests in this change"; exit 1
           fi
@@ -501,7 +541,7 @@ jobs:
     # five-chain network — more than a standard hosted runner carries. External
     # callers without that capacity override `runs_on`; a reusable workflow runs
     # on the CALLER's runners, so their label is what applies.
-    runs-on: ${{ inputs.runs_on || 'parity-large' }}
+    runs-on: ${{ inputs.engine == 'env-manager' && 'ubuntu-latest' || inputs.runs_on || 'parity-large' }}
     # Budget for the slowest shape: fresh bite (~15m) + two public-relay epoch
     # boundaries (~135m worst case, see NETWORK_META) + converge + suite.
     # Previewnet runs finish in ~25m.
@@ -510,13 +550,16 @@ jobs:
       fail-fast: false
       matrix:
         candidate: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    name: gate (${{ matrix.candidate.manifest.network }} · ${{ matrix.candidate.id }})
+    name: gate (${{ matrix.candidate.manifest.network }} · ${{ matrix.candidate.id }}${{ inputs.engine == 'env-manager' && ' · env-manager' || '' }})
     # Advisory callers retain failed jobs and artifacts without failing the run.
     # Cross terms remain informational for blocking callers too.
     continue-on-error: ${{ inputs.advisory == true || !matrix.candidate.gating }}
     env:
       MANIFEST: candidate-manifest.json
       STEADY: ${{ matrix.candidate.steady }}
+      ENGINE: ${{ inputs.engine || 'ppn' }}
+      # testenv's fork of the network, spawned when ENGINE is env-manager.
+      EM_ENVIRONMENT: ${{ matrix.candidate.manifest.network == 'westend' && 'westend-stack-fork' || format('{0}-fork', matrix.candidate.manifest.network) }}
       # A parachain enacts validation_upgrade_delay relay blocks after the PVF pre-check:
       # 100 blocks, 10 minutes, on Westend, which the engine's 10-minute default misses.
       ENACT_TIMEOUT_MIN: 30
@@ -558,6 +601,7 @@ jobs:
       # relative path, so the `file:` pins in the candidate manifest resolve.
 
       - name: Checkout the engine (previewnet-engine)
+        if: env.ENGINE == 'ppn'
         uses: actions/checkout@v4
         with:
           repository: paritytech/previewnet-engine
@@ -654,6 +698,7 @@ jobs:
       # fails. `show` doesn't report the device uniqueness backend: the engine runs the manifest's
       # DUB_TAG, exported above, else its own default in config/versions.env.
       - name: Show the engine and device uniqueness backend
+        if: env.ENGINE == 'ppn'
         env:
           PPN_REF: ${{ needs.plan.outputs.ppn_ref }}
         run: |
@@ -664,6 +709,38 @@ jobs:
           echo "$line"
           printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Checkout testenv's definition of the fork
+        if: env.ENGINE == 'env-manager' && inputs.testenv_ref
+        uses: actions/checkout@v4
+        with:
+          repository: paritytech/testenv
+          ref: ${{ inputs.testenv_ref }}
+          path: testenv
+          sparse-checkout: environments
+
+      - name: Spawn the fork on env-manager
+        if: env.ENGINE == 'env-manager'
+        env:
+          ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+          TESTENV_REF: ${{ inputs.testenv_ref }}
+        run: |
+          id=$(environments/env-manager.sh spawn "$EM_ENVIRONMENT" ${TESTENV_REF:+"testenv/environments/$EM_ENVIRONMENT.yaml"})
+          echo "EM_INSTANCE=$id" | tee -a "$GITHUB_ENV"
+
+      # The bite of a live network and the spawn take up to two hours on env-manager.
+      - name: Wait for the env-manager fork and point the suite at it
+        if: env.ENGINE == 'env-manager'
+        timeout-minutes: 180
+        env:
+          ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+          TESTENV_REF: ${{ inputs.testenv_ref }}
+        run: |
+          url=$(environments/env-manager.sh wait "$EM_INSTANCE")
+          echo "STACK=$url" | tee -a "$GITHUB_ENV"
+          line="**Fork:** env-manager instance \`$EM_INSTANCE\` of testenv's \`$EM_ENVIRONMENT\` at \`${TESTENV_REF:-main}\`"
+          echo "$line"
+          printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+
       # FORK=1 so this also downloads (or, with FRESH_BITE=1, bites) the fork bundle.
       # The bite sometimes hangs indefinitely — a known zombie-bite issue; when it
       # works it finishes well inside 30 minutes (observed one CI hang past 2h) — so
@@ -671,6 +748,7 @@ jobs:
       # runtimes of the chains without sudo (`upgradeAt: 'bite'` in release-map.mjs) the
       # planner would upgrade against live; the engine applies them after spawn.
       - name: Ensure engine dependencies and fetch the fork bundle
+        if: env.ENGINE == 'ppn'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -692,6 +770,7 @@ jobs:
       # each overridden slot marked. Fail here on any drift between the engine's
       # wiring and our map, or a pin the engine did not apply — before the spawn.
       - name: Assert the engine agrees with the manifest
+        if: env.ENGINE == 'ppn'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -705,6 +784,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Reap anything left behind on the runner
+        if: env.ENGINE == 'ppn'
         run: make -C ppn kill || true
 
       # Two attempts: fresh-bite spawns have a rare restore hiccup where a validator
@@ -713,6 +793,7 @@ jobs:
       # FRESH_BITE=0: spawn the bundle the step above bit. Biting again here would drop
       # the runtimes that bite authorized.
       - name: Start the fork on the manifest's binaries
+        if: env.ENGINE == 'ppn'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -745,9 +826,11 @@ jobs:
       # relay finalize parachains only at the next hourly session boundary, when
       # the bite's local validator set gets its core assignments.
       - name: Wait for every chain to produce and finalize
+        if: env.ENGINE == 'ppn'
         run: node ppn/bin/ppn.mjs fork wait "$GITHUB_WORKSPACE/ppn/$FORK_DIR_NAME" "$FORK_WAIT_SECONDS"
 
       - name: Verify the fork is healthy pre-upgrade
+        if: env.ENGINE == 'ppn'
         run: node ppn/bin/ppn.mjs fork verify "$GITHUB_WORKSPACE/ppn/$FORK_DIR_NAME" 60
 
       # Relay first (plan order): parachain upgrades pass through the relay's PVF
@@ -770,6 +853,7 @@ jobs:
       # spec_version alone, which is why that path is never asked to install a
       # version the chain already runs.
       - name: Decide which runtimes to upgrade
+        if: env.ENGINE == 'ppn'
         run: |
           node environments/plan-upgrades.mjs \
             upgrade-plan.env "ppn/$FORK_DIR_NAME/manifest.json" "$MANIFEST" enacting.env > upgrades.env
@@ -779,6 +863,7 @@ jobs:
       # chains count too: the engine's enactment waits out the relay's upgrade delay.
       # Diagnosis only, never fails the gate; environments/README.md explains the diff.
       - name: Capture the runtime diff
+        if: env.ENGINE == 'ppn'
         continue-on-error: true
         timeout-minutes: 10
         run: |
@@ -790,6 +875,7 @@ jobs:
       # the relay's PVF pre-check and go-ahead, so this waits for the chain to report
       # the new spec_version, against the relay the fork took from live.
       - name: Wait for the runtimes the bite authorized
+        if: env.ENGINE == 'ppn'
         run: |
           set -uo pipefail
           while IFS='=' read -r chain spec; do
@@ -811,6 +897,7 @@ jobs:
           done < enacting.env
 
       - name: Upgrade each chain's runtime
+        if: env.ENGINE == 'ppn'
         run: |
           # pipefail, or a failed upgrade hides behind the tee and the loop keeps
           # going against a wedged network.
@@ -847,6 +934,7 @@ jobs:
       # A chain that took the code and then stopped is the signature of a broken
       # migration: the runtime swapped in and failed on the state it inherited.
       - name: Verify the fork is healthy post-upgrade
+        if: env.ENGINE == 'ppn'
         run: |
           if ! node ppn/bin/ppn.mjs fork verify "$GITHUB_WORKSPACE/ppn/$FORK_DIR_NAME" 60; then
             echo "::error::the fork stopped producing blocks AFTER the runtime was applied. The chain accepted the new code and then failed on the state it inherited — that is what a missing or incorrect migration looks like. The upgrade lines above say which chains changed; the fork logs are attached to this run." >&2
@@ -857,11 +945,13 @@ jobs:
       # (see waitForQuiescence in the engine's spawner/src/upgrade/upgrade.ts) — give
       # the swapped runtimes a settle window before pointing fresh test clients at them.
       - name: Let the runtime changes settle
+        if: env.ENGINE == 'ppn'
         run: sleep 120
 
       # The suite takes the fork's endpoints and device uniqueness backend from the descriptor the
       # fork serves, and NETWORK (exported with the overrides) for the network's features.
       - name: Point the suite at the fork
+        if: env.ENGINE == 'ppn'
         run: |
           url=http://127.0.0.1:8090/.well-known/trinity-stack.json
           curl -sS --fail --max-time 5 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$url" \
@@ -887,7 +977,7 @@ jobs:
       # on product-sdk. Runs after a refused upgrade too, when there are no test
       # results but the diff still says what the chain was offered.
       - name: Explain the run against the runtime diff
-        if: always()
+        if: always() && env.ENGINE == 'ppn'
         continue-on-error: true
         env:
           OUTCOME: ${{ job.status }}
@@ -916,11 +1006,36 @@ jobs:
           if-no-files-found: ignore
 
       - name: Stop the network
-        if: always()
+        if: always() && env.ENGINE == 'ppn'
         run: make -C ppn kill || true
 
+      - name: Collect the env-manager fork's logs
+        if: always() && env.EM_INSTANCE != ''
+        continue-on-error: true
+        env:
+          ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+        run: environments/env-manager.sh logs "$EM_INSTANCE" em-fork-logs
+
+      - name: Upload the env-manager fork's logs
+        if: always() && env.EM_INSTANCE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-fork-logs-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
+          path: em-fork-logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # env-manager rejects the delete of an instance that is still spawning, so this
+      # first waits until it is no longer pending.
+      - name: Delete the env-manager fork
+        if: always() && env.EM_INSTANCE != ''
+        timeout-minutes: 180
+        env:
+          ENV_MANAGER_API_KEY: ${{ secrets.ENV_MANAGER_API_KEY }}
+        run: environments/env-manager.sh delete "$EM_INSTANCE"
+
       - name: Upload fork logs
-        if: always()
+        if: always() && env.ENGINE == 'ppn'
         uses: actions/upload-artifact@v4
         with:
           name: release-gate-fork-logs-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
@@ -934,7 +1049,7 @@ jobs:
   # Runs after the gate, so a failed candidate's diff still counts; skipped only on cancel.
   runtime-diff-summary:
     needs: [plan, gate]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.engine != 'env-manager' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 5
