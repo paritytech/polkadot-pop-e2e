@@ -8,7 +8,6 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { PolkadotClient } from "polkadot-api";
 import { createContractRuntimeFromClient, type ContractRuntime } from "@parity/product-sdk-contracts";
 import {
-  DOTNS_ADDRESSES,
   discoverDotNsAddresses,
   isDotNsAvailable,
   resolveDotNs,
@@ -92,13 +91,22 @@ describe.skipIf(!getNetworkConfig().features.dotns)("DotNS: reads beyond resolut
 
   // Previewnet has no dispatcher to walk, see dotnsDiscovery in config/stack-config.ts.
   describe.skipIf(!getNetworkConfig().features.dotnsDiscovery)("address discovery", () => {
-    // The walk must reach all six roles and match the pinned table.
+    // The SDK's pinned addresses for this chain, read through resolveDotNsAddresses because
+    // DOTNS_ADDRESSES is flat up to product-sdk 0.47 and keyed by network from 0.48.
+    async function readPinnedAddresses() {
+      const pinned = await resolveDotNsAddresses({ runtime });
+      if (!pinned.ok) throw pinned.error;
+      return pinned.value;
+    }
+
+    // The walk must find all six roles and match the pinned set.
     it("discovers all six DotNS addresses from the gateway", async () => {
       const discovered = await discoverDotNsAddresses({ runtime });
       if (!discovered.ok) throw discovered.error;
-      expect(Object.keys(discovered.value).sort()).toEqual(Object.keys(DOTNS_ADDRESSES).sort());
+      const pinned = await readPinnedAddresses();
+      expect(Object.keys(discovered.value).sort()).toEqual(Object.keys(pinned).sort());
       for (const address of Object.values(discovered.value)) expect(address).toMatch(H160);
-      expect(lowercased(discovered.value)).toEqual(lowercased(DOTNS_ADDRESSES));
+      expect(lowercased(discovered.value)).toEqual(lowercased(pinned));
     });
 
     // Verify compares the pinned table with the walk and fails on any drift.
@@ -111,7 +119,7 @@ describe.skipIf(!getNetworkConfig().features.dotns)("DotNS: reads beyond resolut
     it("resolves the known name the same through discovered addresses", async () => {
       const discovered = await resolveDotNsAddresses({ runtime, addressSource: "discovered" });
       if (!discovered.ok) throw discovered.error;
-      expect(lowercased(discovered.value)).toEqual(lowercased(DOTNS_ADDRESSES));
+      expect(lowercased(discovered.value)).toEqual(lowercased(await readPinnedAddresses()));
 
       const pinned = await resolveDotNs(KNOWN_NAME, { runtime });
       const viaChain = await resolveDotNs(KNOWN_NAME, { runtime, addressSource: "discovered" });
