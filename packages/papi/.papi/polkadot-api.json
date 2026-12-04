@@ -30,7 +30,7 @@
       "wsUrl": "wss://previewnet.substrate.dev/bulletin",
       "metadata": ".papi/metadata/previewBulletin.scale",
       "genesis": "0x1c0a1c27946ca0e7def02955315633db590bc38b0c537936e423efeb6c554876",
-      "codeHash": "0x4646df17f67daae80f9676799ab1e3abc244c18ff30359ed1980331eaecea26b"
+      "codeHash": "0xd49afc52f682dec91fffe75e04bf3c49d54fb2fbfe095cbc52269615e74493ba"
     },
     "previewPeople": {
       "wsUrl": "wss://previewnet.substrate.dev/people",
@@ -48,7 +48,7 @@
       "wsUrl": "wss://paseo-bulletin-next-rpc.polkadot.io",
       "metadata": ".papi/metadata/paseoNextBulletin.scale",
       "genesis": "0x8cfe6717dc4becfda2e13c488a1e2061ff2dfee96e7d031157f72d36716c0a22",
-      "codeHash": "0x4646df17f67daae80f9676799ab1e3abc244c18ff30359ed1980331eaecea26b"
+      "codeHash": "0xd49afc52f682dec91fffe75e04bf3c49d54fb2fbfe095cbc52269615e74493ba"
     },
     "paseoNextPeople": {
       "wsUrl": "wss://paseo-people-next-system-rpc.polkadot.io",
@@ -60,19 +60,19 @@
       "wsUrl": "wss://westend-rpc.polkadot.io",
       "metadata": ".papi/metadata/westendRelay.scale",
       "genesis": "0xe143f23803ac50e8f6f8e62695d1ce9e4e1d68aa36c1cd2cfd15340213f3423e",
-      "codeHash": "0xae5d45164859d321a321bd1f67aade695181e790bca8c8ec9e160bd9663c3c74"
+      "codeHash": "0xf0663ff83a37276e6a498f6185272f7676b0aa9933831a7d08d2306e1046cb97"
     },
     "westendAssetHub": {
       "wsUrl": "wss://westend-asset-hub-rpc.polkadot.io",
       "metadata": ".papi/metadata/westendAssetHub.scale",
       "genesis": "0x67f9723393ef76214df0118c34bbbd3dbebc8ed46a10973a8c969d48fe7598c9",
-      "codeHash": "0xef2a9981d6f9886f44914e674bcf5443e1213f6b9163a4d75d1b251d5776d20f"
+      "codeHash": "0xa8d9d6c1d754b94fd5ed6141f46c1adcd9a1eb1d937a9bec4efafbb8ade63ecb"
     },
     "westendPeople": {
       "wsUrl": "wss://westend-people-rpc.polkadot.io",
       "metadata": ".papi/metadata/westendPeople.scale",
       "genesis": "0x1eb6fb0ba5187434de017a70cb84d4f47142df1d571d0ef9e7e1407f2b80b93c",
-      "codeHash": "0x3a4f2392fdc12beb5cc8200eb9f2be685b0e34e09507763a4d486e618302f437"
+      "codeHash": "0x452f511cc403ce4c0e5d391ef2f8d7f24c2093235b5fc6cc589a9d15f7d2bec0"
     }
   }
 }
