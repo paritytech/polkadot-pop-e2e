@@ -18,6 +18,7 @@ import type { RuntimeAccess } from "../../inputs/runtime-access/types.ts";
 import { assembleReport } from "./index.ts";
 import toJson from "./json.ts";
 import renderMarkdown from "./markdown.ts";
+import summarize from "./summary.ts";
 import type { EntryFinding, PipelineFinding, Report, Run } from "./types.ts";
 
 // ── Hand-built findings ──────────────────────────────────
@@ -466,6 +467,12 @@ describe("toJson", () => {
       failed: [],
     });
     assert.equal(json.schemaVersion, 1);
+    assert.deepEqual(json.summary, {
+      breaking: 1,
+      lockViolations: 1,
+      unknown: 0,
+      chains: [{ chain: "individuality", breaking: 1, lockViolations: 1 }],
+    });
     assert.equal(json.chains[0]?.extrinsicVersions, null);
     // Its own shape, not the internal object: a field added inside does not reach the artifact.
     const versions = { live: [4, 5], candidate: [5], added: [], removed: [4], internal: true };
@@ -506,6 +513,89 @@ describe("toJson", () => {
     });
     // Plain data: survives a round trip.
     assert.deepEqual(JSON.parse(JSON.stringify(json)), json);
+  });
+});
+
+describe("summarize", () => {
+  it("counts breaking entries and extension versions, and leaves pre-existing and ok ones out", () => {
+    const summary = summarize(
+      run(
+        report({
+          entries: [
+            entry("query:Game.Players", "breaking", "Identical", "Missing"),
+            entry("query:Game.Scores", "pre-existing", "Partial", "Partial"),
+            entry("tx:Game.sign_up", "ok", "Identical", "Identical"),
+          ],
+          pipelines: [pipeline({ after: "Incompatible", verdict: "breaking" }), pipeline({ version: 1 })],
+        }),
+      ),
+    );
+    assert.deepEqual(summary, {
+      breaking: 2,
+      lockViolations: 0,
+      unknown: 0,
+      chains: [{ chain: "individuality", breaking: 2, lockViolations: 0 }],
+    });
+  });
+
+  it("counts a version changed in place apart from breaking, and in both when it also breaks", () => {
+    const lists = { live: ["A", "B", "C"], candidate: ["A", "B"] };
+    const inPlace = pipelineChange({ ...lists, removed: ["C"] });
+    const summary = summarize(
+      run(
+        report({ pipelines: [pipeline({ ...lists, after: "Incompatible", verdict: "breaking", change: inPlace })] }),
+        // The SDK does not sign with this one, so its verdict is ok.
+        report({ chain: "assetHub", pipelines: [pipeline({ ...lists, expected: null, change: inPlace })] }),
+      ),
+    );
+    assert.deepEqual([summary.breaking, summary.lockViolations], [1, 2]);
+    assert.deepEqual(summary.chains, [
+      { chain: "individuality", breaking: 1, lockViolations: 1 },
+      { chain: "assetHub", breaking: 0, lockViolations: 1 },
+    ]);
+  });
+
+  it("leaves a version the candidate adds or removes out of the version lock", () => {
+    const added = pipeline({ version: 1, live: null, change: pipelineChange({ version: 1, status: "added", live: null }) });
+    const removed = pipeline({ candidate: null, change: pipelineChange({ status: "removed", candidate: null }) });
+    assert.equal(summarize(run(report({ pipelines: [removed, added] }))).lockViolations, 0);
+  });
+
+  it("counts a chain that could not be checked as unknown, beside the chains that were", () => {
+    const summary = summarize({
+      reports: [report({ entries: [entry("query:Game.Players", "breaking", "Identical", "Missing")] })],
+      unplaced: [],
+      failed: [{ chain: "asset-hub", error: "no live runtime" }],
+    });
+    assert.deepEqual(summary, {
+      breaking: 1,
+      lockViolations: 0,
+      unknown: 1,
+      chains: [
+        { chain: "individuality", breaking: 1, lockViolations: 0 },
+        { chain: "asset-hub", breaking: 0, lockViolations: 0, error: "no live runtime" },
+      ],
+    });
+  });
+
+  it("is zero when no runtime was upgraded", () => {
+    assert.deepEqual(summarize(run()), { breaking: 0, lockViolations: 0, unknown: 0, chains: [] });
+  });
+
+  it("agrees with the markdown headline", () => {
+    const lists = { live: ["A", "B", "C"], candidate: ["A", "B"] };
+    const both = run(
+      report({
+        entries: [entry("query:Game.Players", "breaking", "Identical", "Missing")],
+        pipelines: [pipeline({ ...lists, after: "Incompatible", verdict: "breaking", change: pipelineChange({ ...lists, removed: ["C"] }) })],
+      }),
+      report({ chain: "assetHub", pipelines: [pipeline({ ...lists, expected: null, change: pipelineChange({ ...lists, removed: ["C"] }) })] }),
+    );
+    const { breaking, lockViolations } = summarize(both);
+    assert.equal(
+      renderMarkdown(both).split("\n")[0],
+      `### 🔴 Metadata check: ${breaking} breaking changes for the product-sdk, ${lockViolations} version-lock violations`,
+    );
   });
 });
 
