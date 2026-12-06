@@ -104,9 +104,8 @@ async function waitForHopAuthorization(
   );
 }
 
-// HOP submission rides an attested account's LTS authorization, so the whole suite
-// needs an identity backend — absent on forks of networks whose engine spawns none
-// (paseo-next-v2, devnet), where every other attestation-dependent file skips too.
+// HOP submission uses an attested account's LTS authorization, so the suite skips on networks
+// that don't attest (devnet, westend), like every other attestation-dependent file.
 describe.skipIf(!needsAttestation() || !getNetworkConfig().bulletin)("HOP: Submit and Claim on Bulletin", () => {
   let network: NetworkConfig;
   let client: PolkadotClient;

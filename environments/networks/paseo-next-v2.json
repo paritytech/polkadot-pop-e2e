@@ -2,26 +2,26 @@
   "network": "paseo-next-v2",
   "base": "fork",
   "binaries": {
-    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2609-2",
-    "polkadot-omni-node": "paritytech/release-automation@polkadot-weekly2026w33-rc2"
+    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2611",
+    "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2611"
   },
   "chains": {
     "relay": {
       "runtime": "paseo-network/runtimes@v2.5.5"
     },
     "asset-hub": {
-      "runtime": "paritytech/individuality-community@v0.3.4"
+      "runtime": "paritytech/individuality-community@v0.3.6"
     },
     "people": {
-      "runtime": "paritytech/individuality-community@v0.3.4"
+      "runtime": "paritytech/individuality-community@v0.3.6"
     },
     "bulletin": {
-      "runtime": "paritytech/polkadot-bulletin-chain@v0.0.29-paseo"
+      "runtime": "paritytech/polkadot-bulletin-chain@v0.0.30-paseo"
     }
   },
   "services": {
     "eth-rpc": "paritytech/release-automation@polkadot-weekly2026w33-rc2",
-    "identity-backend": "paritytech/device-uniqueness-backend-community@v0.8.1"
+    "device-uniqueness-backend": "paritytech/device-uniqueness-backend-community@v0.10.0"
   },
   "tests": [
     "test:network-health"

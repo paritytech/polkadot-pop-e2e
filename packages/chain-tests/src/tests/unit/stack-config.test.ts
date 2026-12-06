@@ -24,11 +24,18 @@ function descriptor(extra: Partial<Descriptor> = {}): Descriptor {
     name: "Fork of Previewnet",
     network: "paseo",
     tld: "testnet",
-    chains: [chain("Relay", "relay"), chain("AssetHub", "asset-hub"), chain("People", "people"), chain("Bulletin", "bulletin")],
+    chains: [
+      chain("Relay", "relay"),
+      chain("AssetHub", "asset-hub"),
+      chain("People", "people"),
+      chain("Bulletin", "bulletin"),
+      chain("Web3Storage", "web3-storage"),
+    ],
     services: [
       { kind: "dub", urls: ["http://127.0.0.1:8090/dub/"] },
       { kind: "ipfs-gateway", urls: ["http://127.0.0.1:8090/ipfs/"] },
       { kind: "hop", urls: ["ws://127.0.0.1:8090/bulletin"] },
+      { kind: "storage-provider", urls: ["http://127.0.0.1:8090/web3-storage-provider/"] },
     ],
     ...extra,
   };
@@ -78,7 +85,11 @@ describe("buildNetworkConfig", () => {
         hopWs: "ws://127.0.0.1:8090/bulletin",
         ipfsGateway: "http://127.0.0.1:8090/ipfs",
       },
-      identityBackend: "http://127.0.0.1:8090/dub",
+      web3Storage: {
+        ws: "ws://127.0.0.1:8090/web3-storage",
+        provider: "http://127.0.0.1:8090/web3-storage-provider",
+      },
+      deviceUniquenessBackend: "http://127.0.0.1:8090/dub",
       tld: "testnet",
       features: NETWORKS.previewnet.features,
       testAccountUri: "//Alice",
@@ -91,11 +102,11 @@ describe("buildNetworkConfig", () => {
   });
 
   // A devnet fork runs a DUB like any fork with People, but truapi-host cannot attest there.
-  it("leaves the identity backend unset where the network doesn't attest or the stack doesn't run one", () => {
+  it("leaves the device uniqueness backend unset where the network doesn't attest or the stack doesn't run one", () => {
     const devnet = buildNetworkConfig(NETWORKS.devnet, descriptor({ id: "devnet-fork" }));
-    expect(devnet.identityBackend).toBeNull();
+    expect(devnet.deviceUniquenessBackend).toBeNull();
     const noDub = descriptor({ services: descriptor().services.filter((entry) => entry.kind !== "dub") });
-    expect(buildNetworkConfig(NETWORKS.previewnet, noDub).identityBackend).toBeNull();
+    expect(buildNetworkConfig(NETWORKS.previewnet, noDub).deviceUniquenessBackend).toBeNull();
   });
 
   it("fails on a stack without an IPFS gateway or a chain the suite tests", () => {
@@ -105,10 +116,20 @@ describe("buildNetworkConfig", () => {
     expect(() => buildNetworkConfig(NETWORKS.previewnet, noPeople)).toThrow(/People/);
     const noBulletin = descriptor({ chains: descriptor().chains.filter((entry) => entry.role !== "Bulletin") });
     expect(() => buildNetworkConfig(NETWORKS.previewnet, noBulletin)).toThrow(/Bulletin/);
+    const noWeb3Storage = descriptor({ chains: descriptor().chains.filter((entry) => entry.role !== "Web3Storage") });
+    expect(() => buildNetworkConfig(NETWORKS.previewnet, noWeb3Storage)).toThrow(/Web3Storage/);
+    const noProvider = descriptor({ services: descriptor().services.filter((entry) => entry.kind !== "storage-provider") });
+    expect(() => buildNetworkConfig(NETWORKS.previewnet, noProvider)).toThrow(/storage-provider/);
+  });
+
+  // Only previewnet runs Web3 Storage; its tests skip elsewhere instead of failing on a stack
+  // that has no such chain.
+  it("leaves Web3 Storage unset on networks without it", () => {
+    expect(buildNetworkConfig(NETWORKS["paseo-next-v2"], descriptor({ id: "paseo-next-v2-fork" })).web3Storage).toBeNull();
   });
 });
 
-// The release gate's Westend fork: no Bulletin, no IPFS gateway, no identity backend, eth-rpc
+// The release gate's Westend fork: no Bulletin, no IPFS gateway, no device uniqueness backend, eth-rpc
 // only. The Bulletin-dependent tests skip on a null `bulletin`; the system flows read `relay`.
 describe("a Westend fork", () => {
   const westendFork = () =>
@@ -129,13 +150,14 @@ describe("a Westend fork", () => {
       assetHub: { ws: "ws://127.0.0.1:8090/asset-hub" },
       people: { ws: "ws://127.0.0.1:8090/people" },
       bulletin: null,
-      identityBackend: null,
+      web3Storage: null,
+      deviceUniquenessBackend: null,
       tld: "westend",
       features: NETWORKS.westend.features,
       testAccountUri: "//Alice",
     });
     // These decide what the Westend gate runs: the system flows, and nothing that needs
-    // Bulletin or an identity backend.
+    // Bulletin or a device uniqueness backend.
     expect(NETWORKS.westend.features).toMatchObject({ systemFlows: true, bulletin: false, identity: false });
   });
 

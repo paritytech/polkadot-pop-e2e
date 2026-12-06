@@ -4,7 +4,7 @@
  * call sites don't have to remember the `ring_exponent` argument.
  *
  * History note: prior to verifiablejs `1.3.0-beta.4` we vendored the
- * IB-blessed wasm (`vendor/verifiablejs-thinvrf/`) and shipped a
+ * DUB-blessed wasm (`vendor/verifiablejs-thinvrf/`) and shipped a
  * network-aware loader to also support the pre-ThinVRF
  * `verifiablejs@1.2.0` build for paseo-next-v2. beta.4 fixed the
  * SCALE-prefix bug in `one_shot` that was the original reason the

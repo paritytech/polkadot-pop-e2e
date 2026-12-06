@@ -75,7 +75,7 @@ describe('the checked-in previewnet manifest', () => {
     const entries = ppnOverrides(previewnet).split(',');
     assert.deepEqual(
       entries.map((e) => e.split('=')[0]).sort(),
-      ['eth-rpc', 'polkadot', 'polkadot-omni-node']
+      ['eth-rpc', 'polkadot', 'polkadot-omni-node', 'storage-provider-node']
     );
     assert.ok(entries.every((e) => /^[\w-]+=[\w.-]+\/[\w.-]+@\S+$/.test(e)), entries.join(','));
     assert.equal(entries.find((e) => e.startsWith('polkadot=')).split('=')[1], previewnet.binaries.polkadot);
@@ -84,21 +84,21 @@ describe('the checked-in previewnet manifest', () => {
   it('downloads nothing itself — every pin is engine-delivered (overrides or env tags)', () => {
     const { plan } = binaryPlan(previewnet, '');
     assert.deepEqual(plan, []);
-    // previewnet doesn't pin identity-backend, so its baseline runs the engine's default tag.
+    // previewnet doesn't pin device-uniqueness-backend, so its baseline runs the engine's default tag.
     assert.deepEqual(envTagPins(previewnet), {});
     // A candidate override naming it exports DUB_TAG.
     const overridden = mergeTarget(previewnet, {
-      services: { 'identity-backend': 'paritytech/device-uniqueness-backend-community@v0.4.0' },
+      services: { 'device-uniqueness-backend': 'paritytech/device-uniqueness-backend-community@v0.4.0' },
     });
     assert.deepEqual(envTagPins(overridden), { DUB_TAG: 'v0.4.0' });
     assert.deepEqual(transitions(previewnet, overridden), [
-      'identity-backend: (engine default) → paritytech/device-uniqueness-backend-community@v0.4.0',
+      'device-uniqueness-backend: (engine default) → paritytech/device-uniqueness-backend-community@v0.4.0',
     ]);
   });
 
   it('reports the not-yet-deliverable service pins instead of dropping them silently', () => {
     const { recorded } = binaryPlan(previewnet, '');
-    assert.deepEqual(recorded.sort(), ['kubo', 'storage-provider-node']);
+    assert.deepEqual(recorded, ['kubo']);
   });
 });
 
@@ -283,7 +283,7 @@ describe('guard rails', () => {
     assert.match(text, /binary polkadot \(runs relay\) from paritytech\/polkadot-sdk or paritytech\/release-automation/);
     assert.match(text, /binary polkadot-omni-node \(runs asset-hub, people, bulletin, web3-storage\) from paritytech\/polkadot-sdk or paritytech\/release-automation/);
     assert.match(text, /people: runtime from paritytech\/individuality-community/);
-    assert.match(text, /identity-backend: from paritytech\/device-uniqueness-backend-community/);
+    assert.match(text, /device-uniqueness-backend: from paritytech\/device-uniqueness-backend-community/);
     assert.match(text, /kubo: from ipfs\/kubo \(pin recorded, not yet swapped\)/);
     assert.throws(() => allowedSources('nonexistent'), /unknown network/);
   });
@@ -328,11 +328,7 @@ describe('guard rails', () => {
     const byChain = Object.fromEntries(plan.map((p) => [p.chain, p]));
     assert.equal(byChain.people.asset, 'next_people_paseo_runtime.compact.compressed.wasm');
     assert.equal(byChain['asset-hub'].asset, 'next_asset_hub_paseo_runtime.compact.compressed.wasm');
-    assert.equal(
-      byChain.relay.asset,
-      'paseo_fast_runtime.compressed.wasm',
-      'other chains keep their own source untouched (relay pins the fast build — previewnet runs 1-minute epochs)'
-    );
+    assert.equal(byChain.relay.asset, 'paseo_runtime.compressed.wasm');
   });
 
   it('catches disallowed repos at validate time, not in the gate job', () => {
@@ -384,6 +380,17 @@ describe('guard rails', () => {
     );
   });
 
+  it('refuses a build for a service the engine cannot override, instead of fetching and then ignoring it', () => {
+    const withService = (name, pin) => ({ ...previewnet, services: { ...previewnet.services, [name]: pin } });
+    assert.throws(() => binaryPlan(withService('kubo', 'artifact:kubo-build'), ''), /kubo takes a release pin/);
+    assert.throws(
+      () => binaryPlan(withService('device-uniqueness-backend', 'artifact:dub'), ''),
+      /device-uniqueness-backend takes a release pin/
+    );
+    assert.doesNotThrow(() => binaryPlan(withService('storage-provider-node', 'artifact:provider'), ''));
+    assert.doesNotThrow(() => binaryPlan(withService('eth-rpc', 'file:/tmp/eth-rpc'), ''));
+  });
+
   it('knows the release-asset platform convention', () => {
     assert.equal(platformAssetSuffix('linux', 'x64'), '');
     assert.equal(platformAssetSuffix('darwin', 'arm64'), '-aarch64-apple-darwin');
@@ -401,7 +408,12 @@ describe('guard rails', () => {
         key,
         binary: { name: e.node, ...ref(previewnet.binaries[e.node]), overridden: true },
       })),
-      binaries: [{ name: 'eth-rpc', ...ref(previewnet.services['eth-rpc']) }],
+      services: Object.fromEntries(
+        ['eth-rpc', 'storage-provider-node'].map((name) => [
+          name,
+          { enabled: true, binary: { name, ...ref(previewnet.services[name]), overridden: true } },
+        ])
+      ),
     });
 
     assert.equal(assertEngineAgrees(previewnet, faithful()).errors.length, 0);
@@ -423,8 +435,27 @@ describe('guard rails', () => {
     assert.match(assertEngineAgrees(previewnet, extra).errors[0], /chain "coretime" the map does not know/);
 
     const svc = faithful();
-    svc.binaries = [];
-    assert.match(assertEngineAgrees(previewnet, svc).errors[0], /does not fetch a binary named "eth-rpc"/);
+    svc.services = {};
+    assert.match(assertEngineAgrees(previewnet, svc).errors[0], /engine runs no binary for service eth-rpc/);
+
+    const serviceUnapplied = faithful();
+    delete serviceUnapplied.services['storage-provider-node'].binary.overridden;
+    assert.match(
+      assertEngineAgrees(previewnet, serviceUnapplied).errors[0],
+      /storage-provider-node: engine runs .* but not via our override/
+    );
+
+    // A provider build from the calling run reaches the engine as a file: pin, which the
+    // engine reports as repo `file:<path>`, tag `local`.
+    const build = { ...previewnet, services: { ...previewnet.services, 'storage-provider-node': 'file:/tmp/storage-provider-node' } };
+    const local = faithful();
+    local.services['storage-provider-node'].binary = {
+      name: 'storage-provider-node',
+      repo: 'file:/tmp/storage-provider-node',
+      tag: 'local',
+      overridden: true,
+    };
+    assert.equal(assertEngineAgrees(build, local).errors.length, 0);
   });
 
   it('map integrity: every chain has a node slot and exact runtime assets per repo', () => {
@@ -445,6 +476,10 @@ describe('guard rails', () => {
           source.recordedOnly || source.override || source.envTag || source.files?.length,
           `${network}/${name} has a delivery kind`
         );
+        if (source.pairing) {
+          assert.ok(chains[source.pairing.chain], `${network}/${name} pairs with a chain of ${network}`);
+          assert.ok(source.pairing.asset, `${network}/${name} has a pairing.asset pattern`);
+        }
       }
     }
   });
@@ -630,7 +665,7 @@ describe('binary builds from the calling run', () => {
         { key: 'asset-hub', binary: { name: 'polkadot-parachain', ...parachain } },
         { key: 'people', binary: { name: 'polkadot-parachain', ...parachain } },
       ],
-      binaries: [{ name: 'eth-rpc', ...ethRpc }],
+      services: { 'eth-rpc': { enabled: true, binary: { name: 'eth-rpc', ...ethRpc } } },
     };
     assert.deepEqual(assertEngineAgrees(manifest, show).errors, []);
   });

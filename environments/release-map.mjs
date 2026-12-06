@@ -34,13 +34,11 @@ export const CHAINS = {
     relay: {
       node: 'polkadot',
       ws: 'wss://previewnet.substrate.dev/relay/alice',
-      // The _fast build (1-minute epochs), NOT paseo_runtime: previewnet was spawned
-      // with fast epochs, and enacting a runtime whose BABE EpochDuration differs
-      // wedges the chain on the spot — every block after the swap fails import with
-      // "Expected epoch change to happen at ..." (caught live by the local gate run,
-      // 2026-08-14).
+      // paseo_runtime, not the _fast build: production runs the deployable profile,
+      // whose relay has 1-hour epochs. Enacting a runtime with a different BABE
+      // EpochDuration wedges the chain ("Expected epoch change to happen at ...").
       runtime: {
-        'paseo-network/runtimes': 'paseo_fast_runtime.compressed.wasm',
+        'paseo-network/runtimes': 'paseo_runtime.compressed.wasm',
       },
     },
     // The next-* runtimes are developed in paritytech/individuality and published on
@@ -77,8 +75,6 @@ export const CHAINS = {
     },
   },
   // Next runtimes as parachains on the PUBLIC Paseo relay (para band 1500-1502).
-  // The relay pin is the NORMAL build — public Paseo runs 1-hour epochs, unlike
-  // previewnet's fast genesis (see the previewnet relay note above).
   'paseo-next-v2': {
     relay: {
       node: 'polkadot',
@@ -129,7 +125,7 @@ export const CHAINS = {
     },
     people: {
       node: 'polkadot-omni-node',
-      ws: 'wss://people-paseo.rotko.net',
+      ws: 'wss://people-devnet-rpc.api.polkadotcommunity.foundation',
       runtime: { 'paseo-network/runtimes': 'people-paseo_runtime.compressed.wasm' },
     },
     bulletin: {
@@ -184,8 +180,7 @@ export const CHAINS = {
  * relay (1-hour epochs) the bite's injected session keys are QUEUED at the first
  * epoch boundary and become the active parachain core assignments only at the
  * second — collators author immediately, but parachains finalize nothing for up to
- * ~2 hours (observed live: one boundary alone did not assign cores). Previewnet
- * runs 1-minute epochs, so the same pipeline completes in minutes.
+ * ~2 hours (observed live: one boundary alone did not assign cores).
  */
 export const NETWORK_META = {
   // freshBite until PPN publishes a bundle bitten WITH the transaction-storage wipe:
@@ -246,6 +241,9 @@ export const NODE_BINARIES = {
  * binary the pin repoints via PPN_BINARIES (the engine fetches it). `envTag` names
  * the engine env var that pins the service's release tag (the repo is fixed engine
  * wiring). `recordedOnly` pins are tracked in the manifest but not deliverable yet.
+ * `pairing` makes the scan pin the service to the release carrying `pairing.asset` with the
+ * highest version no higher than `pairing.chain`'s runtime pin, since the service's live
+ * build isn't readable; the bump PR's gate run checks the pair.
  */
 export const SERVICES = {
   previewnet: {
@@ -253,14 +251,18 @@ export const SERVICES = {
       override: 'eth-rpc',
       repos: ['paritytech/polkadot-sdk', 'paritytech/release-automation'],
     },
-    // The identity service quadruple (identity-api, chain-writer, registration-queue,
-    // username-indexer); the engine fetches it, at the manifest's DUB_TAG pin if there is one,
+    // DUB, the device uniqueness backend (attestation API, chain writer, registration queue,
+    // username indexer); the engine fetches it, at the manifest's DUB_TAG pin if there is one,
     // else at its own default tag (config/versions.env in previewnet-engine).
-    'identity-backend': {
+    'device-uniqueness-backend': {
       envTag: 'DUB_TAG',
       repos: ['paritytech/device-uniqueness-backend-community'],
     },
-    'storage-provider-node': { recordedOnly: true, repos: ['paritytech/web3-storage'] },
+    'storage-provider-node': {
+      override: 'storage-provider-node',
+      repos: ['paritytech/web3-storage'],
+      pairing: { chain: 'web3-storage', asset: 'storage-provider-node-*-x86_64-unknown-linux-gnu.tar.gz' },
+    },
     kubo: { recordedOnly: true, repos: ['ipfs/kubo'] },
   },
   'paseo-next-v2': {
@@ -268,7 +270,7 @@ export const SERVICES = {
       override: 'eth-rpc',
       repos: ['paritytech/polkadot-sdk', 'paritytech/release-automation'],
     },
-    'identity-backend': {
+    'device-uniqueness-backend': {
       envTag: 'DUB_TAG',
       repos: ['paritytech/device-uniqueness-backend-community'],
     },
@@ -552,10 +554,14 @@ export function binaryPlan(manifest, suffix = platformAssetSuffix()) {
         `manifest names unknown service "${name}" for ${manifest.network} — known: ${Object.keys(services).join(', ')}`
       );
     }
-    const { repo, tag } = parseReleaseRef(ref0);
-    if (!source.repos.includes(repo)) {
+    const ref = parseReleaseRef(ref0);
+    if (ref.artifact || ref.local) {
+      if (!source.override) throw new Error(`${manifest.network}/${name} takes a release pin, the gate cannot deliver a build for it: ${ref0}`);
+      continue;
+    }
+    if (!source.repos.includes(ref.repo)) {
       throw new Error(
-        `${manifest.network}/${name} may come from ${source.repos.join(' or ')}, manifest says ${repo}`
+        `${manifest.network}/${name} may come from ${source.repos.join(' or ')}, manifest says ${ref.repo}`
       );
     }
     if (source.recordedOnly) {
@@ -576,25 +582,29 @@ export function binaryPlan(manifest, suffix = platformAssetSuffix()) {
  */
 export function ppnOverrides(manifest) {
   binaryPlan(manifest, ''); // reject bad slots/repos before emitting anything
-  const entries = Object.entries(manifest.binaries ?? {}).map(([slot, ref]) => {
+  const resolved = (what, ref) => {
     if (parseReleaseRef(ref).artifact) {
       throw new Error(
-        `binaries.${slot} still pins ${ref} — environments/artifact-pins.mjs resolves it to a ` +
+        `${what} still pins ${ref} — environments/artifact-pins.mjs resolves it to a ` +
           `file before the engine sees it, so the download step did not run`
       );
     }
-    return `${slot}=${ref}`;
-  });
+    return ref;
+  };
+  const entries = Object.entries(manifest.binaries ?? {}).map(
+    ([slot, ref]) => `${slot}=${resolved(`binaries.${slot}`, ref)}`
+  );
   const services = SERVICES[manifest.network] ?? {};
   for (const [name, ref] of Object.entries(manifest.services ?? {})) {
-    if (services[name]?.override) entries.push(`${services[name].override}=${ref}`);
+    const binary = services[name]?.override;
+    if (binary) entries.push(`${binary}=${resolved(`services.${name}`, ref)}`);
   }
   return entries.join(','); // PPN_BINARIES entries are comma-separated (overridesFromEnv)
 }
 
 /**
  * The manifest's env-tag pins: services whose release tag the engine takes from an
- * environment variable (the repo is engine wiring) — e.g. identity-backend's
+ * environment variable (the repo is engine wiring) — e.g. device-uniqueness-backend's
  * DUB_TAG. Returned as { VAR: tag } for the workflow's $GITHUB_ENV.
  */
 export function envTagPins(manifest) {
@@ -637,7 +647,7 @@ export function mergeTarget(canonical, target) {
   const services = { ...(canonical.services ?? {}) };
   for (const [name, ref] of Object.entries(target.services ?? {})) {
     // A service the canonical doesn't pin is still overridable if the network
-    // declares it (SERVICES), e.g. identity-backend on previewnet.
+    // declares it (SERVICES), e.g. device-uniqueness-backend on previewnet.
     if (!(name in services) && !SERVICES[canonical.network]?.[name]) {
       throw new Error(`target names service "${name}" unknown to ${canonical.network}`);
     }

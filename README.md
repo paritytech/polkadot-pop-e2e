@@ -3,11 +3,7 @@
 End-to-end tests for the Polkadot proof-of-personhood stack, and the release gate
 that runs them against a fork of a live network before anyone deploys.
 
-The suite spans the whole flow rather than one chain: the relay, Asset Hub, People
-and Bulletin, plus the identity backend that attests a person. Most of what it
-checks is personhood-gated — allowances, PoP-gated contract calls, alias claims,
-statement publishing, ring inclusion — so it exercises the parts that only break
-when several pieces disagree.
+The suite spans the whole flow rather than one chain: the relay, Asset Hub, People and Bulletin, plus the device uniqueness backend that attests a person. Most of what it checks is personhood-gated — allowances, PoP-gated contract calls, alias claims, statement publishing, ring inclusion — so it exercises the parts that only break when several pieces disagree.
 
 It runs in two modes against the same tests:
 
@@ -28,12 +24,7 @@ NETWORK=previewnet pnpm --filter @pop-e2e/chain-tests test:network-health
 need `TEST_MNEMONIC` set to a funded account; see
 [`packages/chain-tests/.env.example`](packages/chain-tests/.env.example).
 
-Networks are defined in
-[`packages/chain-tests/src/config/stack-config.ts`](packages/chain-tests/src/config/stack-config.ts).
-Each names where its operator publishes its [Trinity stack descriptor](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/trinity-stack-descriptor.md),
-with the key it is signed with, and which runtime features it carries. The suite reads the
-chains, the HOP endpoint, the identity backend and the IPFS gateway from that descriptor, and
-tests skip the features a network does not have.
+Networks are defined in [`packages/chain-tests/src/config/stack-config.ts`](packages/chain-tests/src/config/stack-config.ts). Each names where its operator publishes its [Trinity stack descriptor](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/trinity-stack-descriptor.md), with the key it is signed with, and which runtime features it carries. The suite reads the chains, the HOP endpoint, the device uniqueness backend and the IPFS gateway from that descriptor, and tests skip the features a network does not have.
 
 ## Running against your own network
 
@@ -47,10 +38,7 @@ STACK=http://127.0.0.1:8090/.well-known/trinity-stack.json \
   pnpm --filter @pop-e2e/chain-tests test:network-health
 ```
 
-On a fork `//Alice` is funded and holds sudo, so the full suite runs with no secrets at all.
-Attestation works only on a stack with its network's genesis, such as a fork: truapi-host
-checks each chain against its preset's genesis hash, so it rejects a staging instance started
-from its own genesis. Tests that use an identity backend skip when the stack doesn't list one.
+On a fork `//Alice` is funded and holds sudo, so the full suite runs with no secrets at all. Attestation works only on a stack with its network's genesis, such as a fork: truapi-host checks each chain against its preset's genesis hash, so it rejects a staging instance started from its own genesis. Tests that use a device uniqueness backend skip when the stack doesn't list one.
 
 ## The release gate
 
@@ -120,9 +108,7 @@ The suite runs on the product-sdk packages and the truapi release that
 inputs of the workflow call, fields of the dispatch form, or fields of the
 *Release gate request* issue form. They combine with the runtime fields:
 
-- `product_sdk`: npm specs separated by spaces, e.g.
-  `@parity/product-sdk-individuality@0.10.1-dev.453.0`. Each package is replaced
-  everywhere it is installed, including inside other SDK packages.
+- `product_sdk`: npm specs separated by spaces, e.g. `@parity/product-sdk-individuality@0.10.1-dev.453.0`. Each package is replaced everywhere it is installed, including inside other SDK packages. A workflow call can pass `artifact:<name>` instead: an artifact of package tarballs, as `pnpm pack` writes them, uploaded earlier in the same run. Every package in it replaces its npm version, so a build can be tested without publishing it.
 - `truapi`: a `@parity/truapi` release or prerelease. The gate installs the
   `truapi-host` CLI released with it.
 

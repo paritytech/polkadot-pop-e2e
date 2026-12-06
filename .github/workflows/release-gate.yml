@@ -102,10 +102,18 @@ on:
           Service eth-rpc. e.g. paritytech/release-automation@polkadot-weekly2026w34-rc1
         type: string
         required: false
-      service_identity_backend:
+      service_device_uniqueness_backend:
         description: >
-          Service identity-backend, the attestation service the PoP tests call.
+          Service device-uniqueness-backend, the attestation service the PoP tests call.
           e.g. paritytech/device-uniqueness-backend-community@v0.8.2
+        type: string
+        required: false
+      service_storage_provider_node:
+        description: >
+          Service storage-provider-node, the Web3 Storage provider. Either a
+          release or a build uploaded in THIS run: `artifact:<name>`, the artifact
+          holding a linux binary called storage-provider-node. previewnet only.
+          e.g. paritytech/web3-storage@v0.5.2-provider or artifact:storage-provider-node
         type: string
         required: false
       product_sdk:
@@ -115,6 +123,9 @@ on:
           everywhere it is installed. With no runtime field set, the run tests them
           against the live runtimes. e.g.
           @parity/product-sdk-individuality@0.10.1-dev.453.0 @parity/product-sdk@0.39.0-dev.453.0
+          Or a build uploaded in THIS run: `artifact:<name>`, the artifact containing
+          package tarballs as `pnpm pack` writes them. Every package in it replaces its
+          npm version. e.g. artifact:pr-packages
         type: string
         required: false
       truapi:
@@ -151,6 +162,23 @@ on:
         type: string
         required: false
         default: parity-large
+    outputs:
+      runtime_diff_breaking:
+        description: >
+          Breaking changes, summed over every candidate's runtime diff. Counted: breaking
+          entries, SDK surfaces the candidate no longer has, and, on chains with an SDK
+          descriptor, breaking transaction-extension versions and removed extrinsic
+          versions. Failing-test links are not counted. Every candidate is summed,
+          including non-gating cross-term candidates, so one change can count more than
+          once. Never fails the gate.
+        value: ${{ jobs.runtime-diff-summary.outputs.breaking }}
+      runtime_diff_unknown:
+        description: >
+          Runtime diffs that could not be checked, summed over every candidate. Counted:
+          a diff that was not captured, a chain that could not be diffed, every chain
+          when the SDK could not be read, a planned candidate that uploaded no diff, and
+          one for a plan that failed. Never fails the gate.
+        value: ${{ jobs.runtime-diff-summary.outputs.unknown }}
 
   # One field per override, mirroring the "Release gate request" issue form — the
   # field list lives in environments/gate-form.mjs and both channels read it, so
@@ -211,7 +239,7 @@ on:
         description: >
           Runtime relay — UPGRADED from whatever production runs to this release; a
           byte-identical pin is a no-op assertion, an older one fails as stale. From
-          paseo-network/runtimes, and it must be the _fast build. Do NOT use
+          paseo-network/runtimes; the gate picks the build variant per network. Do NOT use
           paseo-network/runtimes@latest — it resolves to v2.4.3, behind the
           deployed v2.4.4, and the gate rejects the downgrade.
           e.g. paseo-network/runtimes@v2.4.5
@@ -245,13 +273,20 @@ on:
           `@latest` equally safe. e.g. paritytech/polkadot-sdk@latest or
           paritytech/release-automation@polkadot-weekly2026w34-rc1
         required: false
-      service_identity_backend:
+      service_device_uniqueness_backend:
         description: >
-          The identity service quadruple (identity-api, chain-writer,
-          registration-queue, username-indexer — they travel together), from
+          DUB, the device uniqueness backend (one `dub` binary: attestation API, chain
+          writer, registration queue, username indexer), from
           paritytech/device-uniqueness-backend-community. Empty runs the manifest's pin,
           else the engine's default tag. previewnet and paseo-next-v2. `@latest` is safe.
           e.g. paritytech/device-uniqueness-backend-community@latest
+        required: false
+      service_storage_provider_node:
+        description: >
+          The Web3 Storage provider binary, from a paritytech/web3-storage
+          v<version>-provider release. previewnet only. Not `@latest`: it resolves
+          to a runtime release, which has no provider. e.g.
+          paritytech/web3-storage@v0.5.2-provider
         required: false
       product_sdk:
         description: >
@@ -280,14 +315,12 @@ on:
         default: parity-large
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A caller's dispatches all run on one ref, so only runs of the same PR of a
+  # caller replace each other.
+  group: ${{ github.workflow }}-${{ github.repository == 'paritytech/polkadot-pop-e2e' && github.ref || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
-  # Which previewnet-engine release the gate composes — a tag, so an engine merge
-  # cannot change what a rerun does. A `ppn_ref` key in the dispatch form's
-  # `advanced` overlay overrides it for runs against a branch.
-  PPN_REF_DEFAULT: v0.18.1
   # Comma-separated: one release can gate several networks. Individuality cuts a
   # runtime that is baked into BOTH previewnet and paseo-next-v2, so its CI asks
   # for both in one call and gets a fork of each.
@@ -308,6 +341,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       ppn_ref: ${{ steps.ask.outputs.ppn_ref }}
       product_sdk: ${{ steps.clients.outputs.product_sdk }}
+      product_sdk_artifact: ${{ steps.clients.outputs.product_sdk_artifact }}
       truapi: ${{ steps.clients.outputs.truapi }}
     steps:
       # This workflow's OWN repo. A reusable workflow's `actions/checkout` takes
@@ -347,7 +381,8 @@ jobs:
           GATE_RUNTIME_BULLETIN: ${{ inputs.runtime_bulletin }}
           GATE_RUNTIME_WEB3_STORAGE: ${{ inputs.runtime_web3_storage }}
           GATE_SERVICE_ETH_RPC: ${{ inputs.service_eth_rpc }}
-          GATE_SERVICE_IDENTITY_BACKEND: ${{ inputs.service_identity_backend }}
+          GATE_SERVICE_DEVICE_UNIQUENESS_BACKEND: ${{ inputs.service_device_uniqueness_backend }}
+          GATE_SERVICE_STORAGE_PROVIDER_NODE: ${{ inputs.service_storage_provider_node }}
           GATE_PRODUCT_SDK: ${{ inputs.product_sdk }}
           GATE_TRUAPI: ${{ inputs.truapi }}
           GATE_ADVANCED: ${{ inputs.advanced }}
@@ -356,7 +391,7 @@ jobs:
           node environments/gate-form.mjs dispatch > ask.json
           {
             echo "target=$(jq -c '.target // empty' ask.json)"
-            echo "ppn_ref=$(jq -r '.ppn_ref // empty' ask.json)"
+            echo "ppn_ref=$(jq -r --arg released "$(cat environments/engine-ref)" '(.ppn_ref // "") | if . == "" then $released else . end' ask.json)"
             echo "product_sdk=$(jq -r '.product_sdk // empty' ask.json)"
             echo "truapi=$(jq -r '.truapi // empty' ask.json)"
           } >> "$GITHUB_OUTPUT"
@@ -369,7 +404,9 @@ jobs:
         env:
           PRODUCT_SDK: ${{ steps.ask.outputs.product_sdk }}
           TRUAPI: ${{ steps.ask.outputs.truapi }}
-        run: node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          node environments/client-builds.mjs resolve | tee -a "$GITHUB_OUTPUT"
 
       # The manifest on main is the canonical X (deployed state); the ask Y arrives
       # either as a PR editing it (the diff IS the ask; merging later IS the
@@ -384,9 +421,10 @@ jobs:
         run: |
           matrix='[]'
           add() { matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).concat(JSON.parse(process.argv[2]))))' "$matrix" "$1"); }
-          # An explicit overlay wins over the PR diff. workflow_call inherits the
-          # caller's event, so base_ref is set even when the ask came from inputs.
-          if [ -n "$TARGET_JSON" ]; then
+          # Only this repo's PRs ask through the manifest diff. workflow_call inherits
+          # the caller's event, so base_ref is set for a caller's PR too, where it
+          # names a branch of the caller. An explicit overlay wins over the diff.
+          if [ -n "$TARGET_JSON" ] || [ "$GITHUB_REPOSITORY" != paritytech/polkadot-pop-e2e ]; then
             base_ref=""
           else
             base_ref="${{ github.base_ref }}"
@@ -523,7 +561,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: paritytech/previewnet-engine
-          ref: ${{ needs.plan.outputs.ppn_ref || env.PPN_REF_DEFAULT }}
+          ref: ${{ needs.plan.outputs.ppn_ref }}
           path: ppn
 
       - uses: pnpm/action-setup@v4
@@ -545,11 +583,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Download the requested product-sdk build
+        if: needs.plan.outputs.product_sdk_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.product_sdk_artifact }}
+          path: ${{ runner.temp }}/product-sdk-build
+
       # Before the fork, so a prerelease whose API no longer matches the tests, or a
       # truapi version without a CLI release, fails in minutes instead of after the upgrade.
       - name: Use the requested product-sdk and truapi builds
         env:
           PRODUCT_SDK: ${{ needs.plan.outputs.product_sdk }}
+          PRODUCT_SDK_TARBALLS: ${{ runner.temp }}/product-sdk-build
           TRUAPI: ${{ needs.plan.outputs.truapi }}
         run: |
           set -euo pipefail
@@ -603,6 +649,20 @@ jobs:
           node environments/resolve.mjs runtimes "$MANIFEST" --dir "$GITHUB_WORKSPACE/fork-runtimes" > upgrade-plan.env
           echo "runtime convergence plan:"
           cat upgrade-plan.env
+
+      # Before the fetch, so the summary shows them even when the fetch or the engine check
+      # fails. `show` doesn't report the device uniqueness backend: the engine runs the manifest's
+      # DUB_TAG, exported above, else its own default in config/versions.env.
+      - name: Show the engine and device uniqueness backend
+        env:
+          PPN_REF: ${{ needs.plan.outputs.ppn_ref }}
+        run: |
+          dub_tag=$(bash -c 'source ppn/config/versions.env && echo "$DUB_TAG"')
+          dub_source="engine default"
+          [ -z "${DUB_TAG:-}" ] || dub_source="manifest pin"
+          line="**Engine and device uniqueness backend:** previewnet-engine \`$PPN_REF\` · device-uniqueness-backend \`$dub_tag\` ($dub_source)"
+          echo "$line"
+          printf '\n%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
 
       # FORK=1 so this also downloads (or, with FRESH_BITE=1, bites) the fork bundle.
       # The bite sometimes hangs indefinitely — a known zombie-bite issue; when it
@@ -804,7 +864,7 @@ jobs:
       - name: Let the runtime changes settle
         run: sleep 120
 
-      # The suite takes the fork's endpoints and identity backend from the descriptor the
+      # The suite takes the fork's endpoints and device uniqueness backend from the descriptor the
       # fork serves, and NETWORK (exported with the overrides) for the network's features.
       - name: Point the suite at the fork
         run: |
@@ -871,3 +931,61 @@ jobs:
             ppn/data*/*/*.log
           retention-days: 7
           if-no-files-found: ignore
+
+  # Sums every candidate's runtime diff, whatever the tests did, as outputs. Never gates.
+  # Runs after the gate, so a failed candidate's diff still counts; skipped only on cancel.
+  runtime-diff-summary:
+    needs: [plan, gate]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      breaking: ${{ steps.sum.outputs.breaking }}
+      unknown: ${{ steps.sum.outputs.unknown }}
+    steps:
+      # The gate's own code, so the summing script matches the gate.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: paritytech/polkadot-pop-e2e
+          ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
+          sparse-checkout: environments/runtime-diff
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Each candidate's artifact is in its own directory. See the sum step for unknowns.
+      - name: Download the runtime diffs
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-gate-runtime-diff-*
+          path: runtime-diffs
+
+      # The script writes breaking= and unknown= to GITHUB_OUTPUT. The planned count is
+      # the plan's matrix (one entry per candidate). No matrix means plan failed, so one unknown.
+      - name: Sum the runtime diffs
+        id: sum
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          GATE_RESULT: ${{ needs.gate.result }}
+        run: |
+          set -euo pipefail
+          # Plan failed (advisory) and wrote no matrix, so nothing was checked.
+          if [ -z "$MATRIX" ]; then
+            EXPECTED=1
+          # A skipped gate ran no candidate, so none is expected.
+          elif [ "$GATE_RESULT" = "skipped" ]; then
+            EXPECTED=0
+          else
+            EXPECTED=$(node -e '
+              let n = 0;
+              try { const m = JSON.parse(process.env.MATRIX || "[]"); n = Array.isArray(m) ? m.length : 0; } catch {}
+              console.log(n);
+            ')
+          fi
+          node environments/runtime-diff/sum-reports.mjs runtime-diffs --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"

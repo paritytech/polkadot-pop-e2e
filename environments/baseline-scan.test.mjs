@@ -1,6 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { attribute, scanManifest, applyDrift, renderSummary, rpc } from './baseline-scan.mjs';
+import {
+  attribute,
+  scanManifest,
+  applyDrift,
+  readWithRetry,
+  resolveServicePins,
+  renderSummary,
+  rpc,
+} from './baseline-scan.mjs';
 
 // A WebSocket stand-in: every request is answered with `frame`, delivered the way
 // the real socket delivers it (from a later tick, through onmessage).
@@ -141,8 +149,8 @@ describe('scanManifest', () => {
   const releasesByRepo = {
     // pinned tags exist and carry the OLD bytes; the newer tag carries live bytes
     'paseo-network/runtimes': [
-      { tag: 'v2.4.5', assets: { 'paseo_fast_runtime.compressed.wasm': CODE_LIVE } },
-      { tag: 'v2.4.4', assets: { 'paseo_fast_runtime.compressed.wasm': CODE_OLD } },
+      { tag: 'v2.4.5', assets: { 'paseo_runtime.compressed.wasm': CODE_LIVE } },
+      { tag: 'v2.4.4', assets: { 'paseo_runtime.compressed.wasm': CODE_OLD } },
     ],
     'paritytech/individuality-community': [
       { tag: 'v0.12.1-previewnet', assets: {
@@ -254,6 +262,69 @@ describe('applyDrift', () => {
     assert.deepEqual(changed, ['relay']);
     assert.equal(manifest.chains.relay.runtime, 'paseo-network/runtimes@v2.4.5');
     assert.equal(manifest.chains.people.runtime, 'paritytech/individuality-community@v0.12.0-previewnet');
+  });
+});
+
+describe('resolveServicePins', () => {
+  // The provider ships on its own releases since v0.5, and the runtime on others; a
+  // provider can be published before the runtime that goes with it is deployed.
+  const io = fakeIo({
+    releasesByRepo: {
+      'paritytech/web3-storage': [
+        { tag: 'v0.6.0-provider', assets: {
+          'storage-provider-node-v0.6.0-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
+        } },
+        { tag: 'v0.5.3-paseo', assets: { 'storage_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
+        { tag: 'v0.5.2-provider', assets: {
+          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
+          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz.sha256': CODE_LIVE,
+        } },
+        { tag: 'v0.4.1-paseo', assets: {
+          'storage-provider-node-v0.4.1-paseo-x86_64-unknown-linux-gnu.tar.gz': CODE_OLD,
+          'storage_paseo_runtime.compact.compressed.wasm': CODE_OLD,
+        } },
+      ],
+    },
+  });
+  const manifest = (runtime, provider) => {
+    const base = previewnetManifest();
+    base.chains['web3-storage'].runtime = `paritytech/web3-storage@${runtime}`;
+    return { ...base, services: { 'storage-provider-node': `paritytech/web3-storage@${provider}` } };
+  };
+
+  // A runtime bump without the provider that reads it fails the gate's Web3 Storage test.
+  it('pins the provider to the highest release no newer than the Web3 Storage runtime', async () => {
+    const { pins } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.4.1-paseo'), io);
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.5.2-provider' });
+  });
+
+  it('follows the runtime back down', async () => {
+    const { pins } = await resolveServicePins(manifest('v0.4.1-paseo', 'v0.5.2-provider'), io);
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.4.1-paseo' });
+  });
+
+  it('leaves a provider already paired with its runtime', async () => {
+    const { pins, lines } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.5.2-provider'), io);
+    assert.deepEqual([pins, lines], [{}, []]);
+  });
+});
+
+describe('readWithRetry', () => {
+  const failing = (times) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      if (calls <= times) throw new Error(`read ${calls} failed`);
+      return 'observed';
+    };
+  };
+
+  it('reads again after one failed read', async () => {
+    assert.equal(await readWithRetry('wss://fake', failing(1), 0), 'observed');
+  });
+
+  it('fails with the second error when both reads fail', async () => {
+    await assert.rejects(readWithRetry('wss://fake', failing(2), 0), /read 2 failed/);
   });
 });
 

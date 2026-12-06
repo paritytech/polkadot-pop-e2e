@@ -1,6 +1,6 @@
 # @pop-e2e/chain-tests
 
-Vitest suite that hits the testnet chains directly — Asset Hub, People, Bulletin — plus the Identity Backend. Used by CI on a schedule (Network Health, Ring Health workflows) and locally for debugging.
+Vitest suite that hits the testnet chains directly — Asset Hub, People, Bulletin — plus the device uniqueness backend. Used by CI on a schedule (Network Health, Ring Health workflows) and locally for debugging.
 
 ## Quick start
 
@@ -22,9 +22,9 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 
 | Script | What it does |
 |---|---|
-| `test` | Full network functional health suite (core, allowances, statement, storage, dotns, IB-health probe) |
+| `test` | Full network functional health suite (core, allowances, statement, storage, dotns, DUB health probe) |
 | `test:ring-health` | People-chain ring-builder rebuild-latency probe only |
-| `test:ib-health` | Identity Backend attestation probe only |
+| `test:dub-health` | Device uniqueness backend attestation probe only |
 | `deploy-counter` | Idempotently deploy the counter contract used by the PGAS-paid Revive test; does nothing on networks without PGAS |
 | `papi` | Re-generate PAPI descriptors from committed `.scale` metadata |
 
@@ -45,14 +45,21 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `accounts.test.ts` | On Asset Hub: a balance transfer between two accounts derived from the test account, a call made through a proxy, and a call a 2-of-3 multisig executes (networks with `features.systemFlows`: westend) |
 | `teleport.test.ts` | The native token teleported from the relay arrives on Asset Hub (networks with `features.systemFlows`: westend) |
 | `allowances.test.ts` | PGAS claim → Revive contract call paid in PGAS |
-| `statement.test.ts` | Statement Store write + read against People chain after IB attestation |
+| `statement.test.ts` | Statement Store write + read against People chain after DUB attestation |
 | `storage.test.ts` | LTS allowance claim on People → XCM to Bulletin → upload + IPFS retrieve |
+| `bulletin-allowance-reads.test.ts` | product-sdk reads a fresh and an existing account's Bulletin allowance (read-only, no attestation) |
 | `dotns.test.ts` | DotNS resolution on Asset Hub |
+| `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
-| `probes/ib-health.test.ts` | truapi-host attests a fresh account and the backend's search lists it (gates everything else) |
+| `game-signup-flow.test.ts` | Fork only (`//Alice` sudo): schedules one game with one prize draw, signs a fresh funded account up through `registerForGame`, and reads the seat back as registered |
+| `map-account-flow.test.ts` | Fork only: a fresh funded account is mapped through `ensureContractAccountMapped` (AutoMap or `Revive.map_account`) and named in `Revive.OriginalAccount` |
+| `personhood-reads.test.ts` | product-sdk reads a fresh account's personhood state and registration standing, watches its Score participant, and reads an enrolled participant's personhood state on People |
+| `usernames-reads.test.ts` | product-sdk reads a fresh account's usernames, an unowned username's personhood state, and one registered username back to its owner on People |
+| `account-mapping-reads.test.ts` | product-sdk reads Revive account mapping: a fresh account is not mapped, a mapped account is |
+| `probes/dub-health.test.ts` | truapi-host attests a fresh account and the backend's search lists it (gates everything else) |
 | `probes/ring-health.test.ts` | People-chain ring-builder produced rebuilds in last 200 blocks |
 
-The IB-health probe runs first; if it fails, dependent suites short-circuit via the cascade marker in `src/lib/attested-fixture.ts`. Same shape for ring failures in `src/lib/ring.ts`.
+The DUB health probe runs first; if it fails, dependent suites short-circuit via the cascade marker in `src/lib/attested-fixture.ts`. Same shape for ring failures in `src/lib/ring.ts`.
 
 ## Reporting
 
