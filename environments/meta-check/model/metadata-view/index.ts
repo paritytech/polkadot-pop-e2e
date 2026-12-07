@@ -2,7 +2,7 @@
 // compares them. A runtime (A, A') and an SDK descriptor (D) are both read through it:
 // D is metadata too.
 
-import { getLookupFn, type LookupEntry, type Var } from "@polkadot-api/metadata-builders";
+import { getDynamicBuilder, getLookupFn, type LookupEntry, type Var } from "@polkadot-api/metadata-builders";
 import {
   enumValueEntryPointNode,
   mapLookupToTypedef,
@@ -26,6 +26,7 @@ export default class MetadataView {
   readonly metadata: Metadata;
   readonly pipelines: Pipelines;
   readonly #lookup: ReturnType<typeof getLookupFn>;
+  #builder: ReturnType<typeof getDynamicBuilder> | undefined;
   readonly #entries = new Map<Selector, Entry>();
   readonly #nodes = new Map<number, TypedefNode>();
   readonly #pallets: ReadonlySet<string>;
@@ -74,6 +75,20 @@ export default class MetadataView {
       entry = this.#lookup(entry.id);
     }
     return entry;
+  }
+
+  /**
+   * Whether polkadot-api can encode the type with no value given. That is how it fills an
+   * extension it doesn't know: a void, an Option or an empty struct, but also `false` or `0`.
+   */
+  encodesWithoutValue(id: number): boolean {
+    this.#builder ??= getDynamicBuilder(this.#lookup);
+    try {
+      this.#builder.buildDefinition(id).enc(undefined);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The type behind a type id in an entry's shape. Resolved on first use. */

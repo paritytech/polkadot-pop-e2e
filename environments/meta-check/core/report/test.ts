@@ -661,16 +661,17 @@ describe("assembleReport on the fixtures", { skip }, () => {
   // Demo 2: an SDK whose descriptors still match v0.3.1.
   it("breaks SDK 0.28.0 on People: a new Partial (Rule 2) and the extension move (Rule 3)", async () => {
     const r = await fixtureReport("0.28.0");
-    assert.deepEqual(breaking(r), ["tx:Sudo.sudo Identical->Partial input.call", "pipeline v0 Identical->Incompatible"]);
+    assert.deepEqual(breaking(r), ["tx:Sudo.sudo Identical->Partial input.call", "pipeline v0 Identical->Partial"]);
+    // v0 drops extensions the SDK signs with: Partial, as the SDK may still pass values for them.
     // v1 only exists on the candidate: the old SDK never signs with it.
-    assert.deepEqual(pipelines(r), ["v0 breaking Identical->Incompatible", "v1 ok Missing->Present"]);
+    assert.deepEqual(pipelines(r), ["v0 breaking Identical->Partial", "v1 ok Missing->Present"]);
   });
 
   it("breaks SDK 0.28.0 on Asset Hub: a runtime API result that no longer always decodes", async () => {
     assert.deepEqual(breaking(await fixtureReport("0.28.0", { chain: "assetHub" })), [
       "apis:ReviveApi.call Identical->Partial output.result",
       "tx:Sudo.sudo Identical->Partial input.call",
-      "pipeline v0 Identical->Incompatible",
+      "pipeline v0 Identical->Partial",
     ]);
   });
 

@@ -3,12 +3,69 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { metadata } from "@polkadot-api/substrate-bindings";
 import SdkDescriptor from "../../inputs/descriptor/index.ts";
 import buildRequirements from "../requirements/index.ts";
 import type { Requirements } from "../requirements/types.ts";
 import Runtime from "../../inputs/runtime/index.ts";
 import RuntimeAccesses from "../../inputs/runtime-access/index.ts";
+import MetadataView from "../../model/metadata-view/index.ts";
+import { pipelineLevel } from "./grade.ts";
 import check from "./index.ts";
+
+// ── Hand-encoded metadata: one v0 pipeline and the types its extensions use ──
+
+type V14 = Extract<Parameters<typeof metadata.enc>[0]["metadata"], { tag: "v14" }>["value"];
+type Def = V14["lookup"][number]["def"];
+
+// Type ids. A compact needs a value; the others encode without one.
+const [COMPACT, NONE, FLAG, U32, STR] = [0, 1, 2, 3, 4];
+const DEFS: Def[] = [
+  { tag: "compact", value: U32 },
+  { tag: "tuple", value: [] },
+  { tag: "primitive", value: { tag: "bool", value: undefined } },
+  { tag: "primitive", value: { tag: "u32", value: undefined } },
+  { tag: "primitive", value: { tag: "str", value: undefined } },
+];
+const LOOKUP = DEFS.map((def, id) => ({ id, path: [], params: [], def, docs: [] }));
+
+/** An extension: its name, then the types of its explicit and implicit values. */
+type Extension = [identifier: string, type?: number, additionalSigned?: number];
+
+/** Metadata whose v0 pipeline is `extensions`. By default an extension needs a value. */
+const view = (...extensions: Extension[]) => {
+  const signedExtensions = extensions.map(([identifier, type = COMPACT, additionalSigned = NONE]) => ({ identifier, type, additionalSigned }));
+  const value: V14 = { lookup: LOOKUP, pallets: [], extrinsic: { type: NONE, version: 4, signedExtensions }, type: NONE, apis: [] };
+  return new MetadataView(metadata.enc({ magicNumber: 0x6174656d, metadata: { tag: "v14", value } }));
+};
+
+describe("pipelineLevel", () => {
+  const level = (descriptor: MetadataView, runtime: MetadataView) => pipelineLevel(0, descriptor, runtime, new Map());
+
+  it("leaves the order out, as polkadot-api takes it from the runtime", () => {
+    assert.deepEqual(level(view(["A"], ["B"]), view(["A"], ["B"])), { level: "Identical", retyped: [] });
+    assert.deepEqual(level(view(["A"], ["B"]), view(["B"], ["A"])), { level: "BackwardsCompatible", retyped: [] });
+  });
+
+  it("takes an added extension polkadot-api fills: a built-in one, or one whose values encode without a value", () => {
+    for (const added of [["CheckMetadataHash"], ["Empty", NONE], ["Flag", FLAG, NONE], ["Count", U32, U32]] satisfies Extension[]) {
+      assert.equal(level(view(["A"]), view(["A"], added)).level, "BackwardsCompatible", added[0]);
+    }
+  });
+
+  it("calls an added extension Incompatible when either of its values needs one", () => {
+    assert.equal(level(view(["A"]), view(["A"], ["Proof"])).level, "Incompatible");
+    assert.equal(level(view(["A"]), view(["A"], ["Proof", NONE, COMPACT])).level, "Incompatible");
+  });
+
+  it("calls a dropped extension Partial, as the SDK may still pass a value for it", () => {
+    assert.equal(level(view(["A"], ["B"]), view(["A"])).level, "Partial");
+  });
+
+  it("grades the types of an extension both have, wherever the runtime puts it", () => {
+    assert.deepEqual(level(view(["A", U32], ["B"]), view(["B"], ["A", STR])), { level: "Incompatible", retyped: ["A"] });
+  });
+});
 
 // People fixtures for SDK 0.42.0. Upgrade comparisons are in core/report/test.ts.
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures");
@@ -34,7 +91,8 @@ describe("check on the fixtures", { skip }, () => {
       r.entries.filter((e) => e.level === "Missing").map((e) => e.requirement.selector),
       ["constants:Score.Suffix"],
     );
-    // D signs with v1, which v0.3.1 does not have yet.
+    // D signs with v1, which v0.3.1 does not have yet. Its v0 adds VerifyMultiSignature,
+    // which polkadot-api does not fill.
     assert.deepEqual(
       r.pipelines.map((p) => `v${p.version} ${p.level} ${p.actual === null ? "absent" : "present"}`),
       ["v0 Incompatible present", "v1 Missing absent"],

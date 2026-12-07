@@ -56,11 +56,25 @@ const encodes = (typeId: number): EntryPoint => ({
   values: voidEntryPointNode,
 });
 
+// Extensions polkadot-api fills by itself: CheckNonce, and the rest in
+// @polkadot-api/signers-common's common enhancer.
+const FILLED: ReadonlySet<string> = new Set([
+  "ChargeAssetTxPayment",
+  "ChargeTransactionPayment",
+  "CheckGenesis",
+  "CheckMetadataHash",
+  "CheckMortality",
+  "CheckNonce",
+  "CheckSpecVersion",
+  "CheckTxVersion",
+]);
+
 /**
- * D's pipeline for one extension version against a runtime's. The signer must build
- * exactly D's list in D's order, so any added, removed or reordered extension is
- * Incompatible; with the same list, each extension's types are graded like a call's
- * arguments. `retyped` names the extensions whose types are not Identical.
+ * D's pipeline for one extension version against a runtime's. polkadot-api takes the
+ * order from the runtime and finds each extension by name, so the order is not graded.
+ * An extension D lacks is Incompatible unless polkadot-api fills it, and one the runtime
+ * dropped is Partial. Each extension on both is graded like a call's arguments.
+ * `retyped` names the extensions whose types are not Identical.
  */
 export function pipelineLevel(
   version: number,
@@ -72,19 +86,28 @@ export function pipelineLevel(
   const actual = runtime.metadata.extrinsic.extensionsByVersion[version];
   if (!expected) return { level: actual ? "Present" : "Missing", retyped: [] };
   if (!actual) return { level: "Missing", retyped: [] };
-  const ids = (list: Extension[]) => list.map((extension) => extension.identifier).join();
-  if (ids(expected) !== ids(actual)) return { level: "Incompatible", retyped: [] };
+  const ids = (list: Extension[]) => list.map((extension) => extension.identifier);
+  const [expectedIds, actualIds] = [ids(expected), ids(actual)];
 
-  let level: Level = "Identical";
+  let level: Level = expectedIds.join() === actualIds.join() ? "Identical" : "BackwardsCompatible";
+  // The SDK may still pass a value for it, which the host signer refuses when no version takes it.
+  if (expectedIds.some((id) => !actualIds.includes(id))) level = worse(level, "Partial");
+  const filled = (extension: Extension) =>
+    FILLED.has(extension.identifier) ||
+    (runtime.encodesWithoutValue(extension.type) && runtime.encodesWithoutValue(extension.additionalSigned));
+  if (!actual.every((extension) => expectedIds.includes(extension.identifier) || filled(extension))) {
+    level = "Incompatible";
+  }
+
+  const grade = (from: number, to: number) =>
+    LEVEL[entryPointsAreCompatible(encodes(from), nodes(descriptor), encodes(to), nodes(runtime), cache).args.level];
   const retyped: string[] = [];
-  expected.forEach((extension, index) => {
-    const other = actual[index];
-    if (!other) return;
-    const grade = (from: number, to: number) =>
-      LEVEL[entryPointsAreCompatible(encodes(from), nodes(descriptor), encodes(to), nodes(runtime), cache).args.level];
+  for (const extension of expected) {
+    const other = actual.find((candidate) => candidate.identifier === extension.identifier);
+    if (!other) continue;
     const extensionLevel = worse(grade(extension.type, other.type), grade(extension.additionalSigned, other.additionalSigned));
     if (extensionLevel !== "Identical") retyped.push(extension.identifier);
     level = worse(level, extensionLevel);
-  });
+  }
   return { level, retyped };
 }

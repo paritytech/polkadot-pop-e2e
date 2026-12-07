@@ -113,12 +113,15 @@ On chains with a `tx:` requirement, the tool makes two comparisons for each exte
 
 The report counts the two results separately, and they can disagree: a version can be compatible with the SDK and still violate the version lock.
 
-**SDK compatibility.** `check` grades each version against the SDK descriptor's, as it grades an entry:
+**SDK compatibility.** `check` grades each version against the SDK descriptor's, as it grades an entry. polkadot-api reads a version's extensions from the runtime and fills each one by name, so the order is not graded:
 
 - `Missing`: the runtime lacks a version the SDK expects.
 - `Present`: only the runtime has the version, so there is nothing to compare.
-- `Incompatible`: the extension identifiers differ, or are in a different order.
-- Otherwise: the weakest input grade across the extensions' types (`type` and `additionalSigned`).
+- `Incompatible`: the runtime adds an extension polkadot-api cannot fill. It fills the built-in ones, such as `CheckNonce` and `CheckMetadataHash`, and any extension whose values encode without a value given: a void, an `Option`, but also a `bool` as `false`.
+- `Partial`: the runtime drops an extension the SDK signs with. The SDK may still pass a value for it.
+- Otherwise: the weakest input grade across the extensions' types (`type` and `additionalSigned`). A reordered or filled extension makes it at most `BackwardsCompatible`.
+
+A reorder is still a version-lock violation, below.
 
 **Version lock.** Existing versions must stay unchanged so clients can continue using them. If the format needs to change, publish a new version alongside the old one.
 
