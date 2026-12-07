@@ -1,0 +1,5 @@
+# actionlint doesn't define the job.workflow_* properties yet (rhysd/actionlint#705).
+paths:
+  .github/workflows/chain-tests.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined'

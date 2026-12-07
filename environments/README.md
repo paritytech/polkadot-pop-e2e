@@ -51,6 +51,7 @@ The engine's own pins are its business (per-network `networks/<name>.json`; `con
 
 - **PR touching `environments/**`** — the normal path; review the pin bump, CI gates it.
 - **Actions → Release Gate → Run workflow** — ad-hoc runs; one field per pin, two client fields for product-sdk and truapi builds, plus an advanced overlay whose `ppn_ref` key picks the engine ref (defaults to the previewnet-engine release in [`engine-ref`](./engine-ref)). A future UI needs nothing more than these two: render the manifest, write the PR or fire the dispatch.
+- **`.github/workflows/chain-tests.yml`**: only the suite, against the live network or a stack the caller started. The workflow describes its inputs. CI's live suite calls it, and so does testenv's fork gate with each fork it starts on env-manager. A stack whose id doesn't end in `-fork`, such as the live network, requires the `TEST_MNEMONIC` secret.
 - **Locally** — resolve, then drive the engine by hand:
 
   ```bash
