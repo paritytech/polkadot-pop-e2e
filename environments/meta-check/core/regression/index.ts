@@ -3,7 +3,7 @@
 // levels only; where the runtime's types changed is diff's. The version lock is the one
 // rule here about the runtimes themselves: it reads diff's change, not a level.
 
-import { SIGNS_WITH_HIGHEST } from "../check/index.ts";
+import { SIGNS_WITH_HIGHEST } from "../check/pipeline.ts";
 import type { RuntimeCheck } from "../check/types.ts";
 import type { PipelineChange } from "../diff/types.ts";
 import { RANK } from "../level.ts";

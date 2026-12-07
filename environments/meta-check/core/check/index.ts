@@ -5,12 +5,9 @@
 import type { CompatibilityCache } from "@polkadot-api/metadata-compatibility";
 import type { Requirements } from "../requirements/types.ts";
 import type Runtime from "../../inputs/runtime/index.ts";
-import { entryLevel, pipelineLevel } from "./grade.ts";
+import { entryLevel } from "./entry.ts";
+import { pipelineLevel, SIGNS_WITH_HIGHEST } from "./pipeline.ts";
 import type { EntryCheck, PipelineCheck, RuntimeCheck } from "./types.ts";
-import type { ChainKey } from "../../model/types.ts";
-
-// individuality signs with the runtime's highest extension version.
-export const SIGNS_WITH_HIGHEST: ReadonlySet<ChainKey> = new Set(["individuality"]);
 
 export default function check(requirements: Requirements, runtime: Runtime): RuntimeCheck {
   const { descriptor } = requirements;

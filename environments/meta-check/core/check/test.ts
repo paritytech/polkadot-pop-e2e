@@ -10,7 +10,7 @@ import type { Requirements } from "../requirements/types.ts";
 import Runtime from "../../inputs/runtime/index.ts";
 import RuntimeAccesses from "../../inputs/runtime-access/index.ts";
 import MetadataView from "../../model/metadata-view/index.ts";
-import { pipelineLevel } from "./grade.ts";
+import { pipelineLevel } from "./pipeline.ts";
 import check from "./index.ts";
 
 // ── Hand-encoded metadata: one v0 pipeline and the types its extensions use ──

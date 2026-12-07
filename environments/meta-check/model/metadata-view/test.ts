@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { metadata } from "@polkadot-api/substrate-bindings";
-import { entryLevel } from "../../core/check/grade.ts";
+import { entryLevel } from "../../core/check/entry.ts";
 import type { Requirement } from "../../core/requirements/types.ts";
 import type { Selector } from "../types.ts";
 import MetadataView from "./index.ts";

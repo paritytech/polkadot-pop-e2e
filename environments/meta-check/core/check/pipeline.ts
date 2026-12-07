@@ -1,53 +1,16 @@
-// How well a runtime fits what D expects, the way polkadot-api decides it at runtime:
-// per entry (Rules 1 and 2) and per extension pipeline (Rule 3).
+// How well a runtime's extension pipeline fits what D expects, the way polkadot-api decides it at runtime (Rule 3).
 
 import {
-  CompatibilityLevel,
   entryPointsAreCompatible,
   voidEntryPointNode,
   type CompatibilityCache,
   type EntryPoint,
 } from "@polkadot-api/metadata-compatibility";
-import { worse } from "../level.ts";
+import { LEVEL, worse } from "../level.ts";
 import type MetadataView from "../../model/metadata-view/index.ts";
-import type { Requirement } from "../requirements/types.ts";
-import type { Level } from "../../model/types.ts";
-
-const LEVEL: Record<CompatibilityLevel, Level> = {
-  [CompatibilityLevel.Incompatible]: "Incompatible",
-  [CompatibilityLevel.Partial]: "Partial",
-  [CompatibilityLevel.BackwardsCompatible]: "BackwardsCompatible",
-  [CompatibilityLevel.Identical]: "Identical",
-};
+import type { ChainKey, Level } from "../../model/types.ts";
 
 const nodes = (view: MetadataView) => (id: number) => view.node(id);
-
-/**
- * D's expectation for one requirement against a runtime. The side graded follows who
- * encodes: the SDK encodes a call's arguments, decodes an event's or a constant's
- * value, and does both for storage and runtime calls.
- */
-export function entryLevel(
-  requirement: Requirement,
-  descriptor: MetadataView,
-  runtime: MetadataView,
-  cache: CompatibilityCache,
-): Level {
-  const actual = runtime.entry(requirement.selector);
-  if (!actual) return "Missing";
-  // polkadot-api rejects any read D lacks; a call only checks its args against the runtime.
-  if (!requirement.expected) return requirement.direction === "encode" ? "Present" : "Incompatible";
-  const { args, values } = entryPointsAreCompatible(
-    requirement.expected.shape,
-    nodes(descriptor),
-    actual.shape,
-    nodes(runtime),
-    cache,
-  );
-  if (requirement.direction === "encode") return LEVEL[args.level];
-  if (requirement.direction === "decode") return LEVEL[values.level];
-  return worse(LEVEL[args.level], LEVEL[values.level]);
-}
 
 type Extension = MetadataView["metadata"]["extrinsic"]["extensionsByVersion"][number][number];
 
@@ -69,6 +32,9 @@ const FILLED: ReadonlySet<string> = new Set([
   "CheckSpecVersion",
   "CheckTxVersion",
 ]);
+
+// individuality signs with the runtime's highest extension version.
+export const SIGNS_WITH_HIGHEST: ReadonlySet<ChainKey> = new Set(["individuality"]);
 
 const highest = (view: MetadataView) => Math.max(...Object.keys(view.pipelines).map(Number));
 
