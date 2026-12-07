@@ -70,25 +70,39 @@ const FILLED: ReadonlySet<string> = new Set([
   "CheckTxVersion",
 ]);
 
+const highest = (view: MetadataView) => Math.max(...Object.keys(view.pipelines).map(Number));
+
+// D's list for a version. Where the SDK signs with the runtime's highest version and D lacks it, that's D's highest.
+// Not modelled: an SDK that refuses any version but v0, as 0.28.0 does.
+function expectedList(version: number, descriptor: MetadataView, runtime: MetadataView, signsWithHighest: boolean) {
+  const lists = descriptor.metadata.extrinsic.extensionsByVersion;
+  if (lists[version] || !signsWithHighest) return lists[version];
+  const pastD = version === highest(runtime) && version > highest(descriptor);
+  return pastD ? lists[highest(descriptor)] : undefined;
+}
+
 /**
  * D's pipeline for one extension version against a runtime's. polkadot-api takes the
  * order from the runtime and finds each extension by name, so the order is not graded.
  * An extension D lacks is Incompatible unless polkadot-api fills it, and one the runtime
  * dropped is Partial. Each extension on both is graded like a call's arguments.
  * `retyped` names the extensions whose types are not Identical.
+ * `expected`: the identifiers of D's list it was graded against; null when there is none.
  */
 export function pipelineLevel(
   version: number,
   descriptor: MetadataView,
   runtime: MetadataView,
   cache: CompatibilityCache,
-): { level: Level; retyped: string[] } {
-  const expected = descriptor.metadata.extrinsic.extensionsByVersion[version];
+  signsWithHighest = false,
+): { level: Level; retyped: string[]; expected: string[] | null } {
+  const expected = expectedList(version, descriptor, runtime, signsWithHighest);
   const actual = runtime.metadata.extrinsic.extensionsByVersion[version];
-  if (!expected) return { level: actual ? "Present" : "Missing", retyped: [] };
-  if (!actual) return { level: "Missing", retyped: [] };
+  if (!expected) return { level: actual ? "Present" : "Missing", retyped: [], expected: null };
   const ids = (list: Extension[]) => list.map((extension) => extension.identifier);
-  const [expectedIds, actualIds] = [ids(expected), ids(actual)];
+  const expectedIds = ids(expected);
+  if (!actual) return { level: "Missing", retyped: [], expected: expectedIds };
+  const actualIds = ids(actual);
 
   let level: Level = expectedIds.join() === actualIds.join() ? "Identical" : "BackwardsCompatible";
   // The SDK may still pass a value for it, which the host signer refuses when no version takes it.
@@ -110,5 +124,5 @@ export function pipelineLevel(
     if (extensionLevel !== "Identical") retyped.push(extension.identifier);
     level = worse(level, extensionLevel);
   }
-  return { level, retyped };
+  return { level, retyped, expected: expectedIds };
 }

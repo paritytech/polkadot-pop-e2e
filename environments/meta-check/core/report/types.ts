@@ -11,7 +11,7 @@ export interface EntryFinding extends EntryVerdict {
 
 /** A pipeline's compatibility verdict, extension lists, and runtime changes. */
 export interface PipelineFinding extends PipelineVerdict {
-  /** SDK's expected pipeline; null if the descriptor has no such version. */
+  /** SDK's expected pipeline; null if the descriptor has none. On People, a new highest version gets D's highest. */
   expected: readonly string[] | null;
   /** Null if the live runtime has no such version. */
   live: readonly string[] | null;

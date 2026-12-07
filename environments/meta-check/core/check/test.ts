@@ -40,7 +40,10 @@ const view = (...extensions: Extension[]) => {
 };
 
 describe("pipelineLevel", () => {
-  const level = (descriptor: MetadataView, runtime: MetadataView) => pipelineLevel(0, descriptor, runtime, new Map());
+  const level = (descriptor: MetadataView, runtime: MetadataView) => {
+    const { level, retyped } = pipelineLevel(0, descriptor, runtime, new Map());
+    return { level, retyped };
+  };
 
   it("leaves the order out, as polkadot-api takes it from the runtime", () => {
     assert.deepEqual(level(view(["A"], ["B"]), view(["A"], ["B"])), { level: "Identical", retyped: [] });
@@ -113,6 +116,17 @@ describe("check on the fixtures", { skip }, () => {
       check(requirements, people("0.3.4")).entries.map((e) => `${e.requirement.selector} ${e.level}`),
       ["constants:System.BlockHashCount Incompatible", "query:Game.Players Incompatible", "tx:System.remark Present"],
     );
+  });
+
+  it("grades People's highest version against D's highest when D lacks it", async () => {
+    // SDK 0.28.0's D has only v0. People 0.3.4's v1 is that list plus CheckMetadataHash, which polkadot-api fills.
+    const old = path.join(FIXTURES, "product-sdk-0.28.0", "product-sdk", "packages", "descriptors", "chains", "paseo-individuality");
+    const descriptor = await SdkDescriptor.load(old);
+    const runtime = people("0.3.4");
+    const grade = (signsWithHighest: boolean) => pipelineLevel(1, descriptor, runtime, new Map(), signsWithHighest);
+    assert.deepEqual(grade(true), { level: "BackwardsCompatible", retyped: [], expected: descriptor.pipelines[0] });
+    // Other chains sign with v0 or the lowest version that fits: nothing to compare.
+    assert.deepEqual(grade(false), { level: "Present", retyped: [], expected: null });
   });
 
   it("skips the pipelines on a chain the SDK uses no transactions on", async () => {

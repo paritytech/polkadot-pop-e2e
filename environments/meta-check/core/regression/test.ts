@@ -121,7 +121,7 @@ describe("regression", () => {
     const adds = (level: Level) => runtimeCheck(2, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, level)]);
     assert.deepEqual(versions(onLive, adds("Identical")), ["v0 Identical->Identical ok", "v1 Missing->Identical ok"]);
     assert.deepEqual(versions(onLive, adds("Partial")), ["v0 Identical->Identical ok", "v1 Missing->Partial breaking"]);
-    // D lacks it: nothing shows the SDK can sign with it.
+    // check found no list of D's to grade it against: breaking by default.
     const lacks = runtimeCheck(2, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, "Present", { expected: null })]);
     assert.deepEqual(versions(runtimeCheck(1, [], [pipelineCheck(0, "Identical")]), lacks), [
       "v0 Identical->Identical ok",

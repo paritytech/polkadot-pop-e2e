@@ -7,6 +7,10 @@ import type { Requirements } from "../requirements/types.ts";
 import type Runtime from "../../inputs/runtime/index.ts";
 import { entryLevel, pipelineLevel } from "./grade.ts";
 import type { EntryCheck, PipelineCheck, RuntimeCheck } from "./types.ts";
+import type { ChainKey } from "../../model/types.ts";
+
+// individuality signs with the runtime's highest extension version.
+export const SIGNS_WITH_HIGHEST: ReadonlySet<ChainKey> = new Set(["individuality"]);
 
 export default function check(requirements: Requirements, runtime: Runtime): RuntimeCheck {
   const { descriptor } = requirements;
@@ -22,14 +26,9 @@ export default function check(requirements: Requirements, runtime: Runtime): Run
   ].sort((a, b) => a - b);
   const pipelines = requirements.usesTransactions
     ? versions.map((version): PipelineCheck => {
-        const { level, retyped } = pipelineLevel(version, descriptor, runtime, cache);
-        return {
-          version,
-          expected: descriptor.pipelines[version] ?? null,
-          actual: runtime.pipelines[version] ?? null,
-          level,
-          retyped,
-        };
+        const signsWithHighest = SIGNS_WITH_HIGHEST.has(requirements.chain);
+        const { level, retyped, expected } = pipelineLevel(version, descriptor, runtime, cache, signsWithHighest);
+        return { version, expected, actual: runtime.pipelines[version] ?? null, level, retyped };
       })
     : [];
 

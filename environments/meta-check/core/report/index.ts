@@ -28,8 +28,8 @@ export function assembleReport(onLive: RuntimeCheck, onCandidate: RuntimeCheck, 
     const candidatePipeline = onCandidate.pipelines.find((pipeline) => pipeline.version === version);
     return {
       version,
-      // Both checks graded the same D, so either one has D's list.
-      expected: (livePipeline ?? candidatePipeline)?.expected ?? null,
+      // The list the candidate was graded against; live's when the candidate has no check of this version.
+      expected: (candidatePipeline ?? livePipeline)?.expected ?? null,
       live: livePipeline?.actual ?? null,
       candidate: candidatePipeline?.actual ?? null,
       before,

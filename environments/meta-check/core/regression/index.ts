@@ -3,6 +3,7 @@
 // levels only; where the runtime's types changed is diff's. The version lock is the one
 // rule here about the runtimes themselves: it reads diff's change, not a level.
 
+import { SIGNS_WITH_HIGHEST } from "../check/index.ts";
 import type { RuntimeCheck } from "../check/types.ts";
 import type { PipelineChange } from "../diff/types.ts";
 import { RANK } from "../level.ts";
@@ -45,10 +46,9 @@ export default function regression(onLive: RuntimeCheck, onCandidate: RuntimeChe
   const versions = [...new Set([...onLive.pipelines, ...onCandidate.pipelines].map((pipeline) => pipeline.version))];
   // On People, person-origin transactions sign with the runtime's highest version, D's or not: encodingPipelineVersion in
   // fixtures/product-sdk-0.42.0/product-sdk/packages/individuality/src/as-person-codec.ts returns Math.max(...declared).
-  const highest =
-    onLive.chain === "individuality"
-      ? Math.max(...onCandidate.pipelines.filter((pipeline) => pipeline.actual).map((pipeline) => pipeline.version))
-      : null;
+  const highest = SIGNS_WITH_HIGHEST.has(onLive.chain)
+    ? Math.max(...onCandidate.pipelines.filter((pipeline) => pipeline.actual).map((pipeline) => pipeline.version))
+    : null;
   const pipelines = versions
     .sort((a, b) => a - b)
     .map((version): PipelineVerdict => {
@@ -59,6 +59,7 @@ export default function regression(onLive: RuntimeCheck, onCandidate: RuntimeChe
       const before = livePipeline?.level ?? "Missing";
       const after = candidatePipeline?.level ?? "Missing";
       // The candidate's new highest version: person-origin transactions use it from the upgrade on.
+      // Breaking unless check found a list of D's to grade it against, and it fits.
       if (version === highest && !livePipeline?.actual) {
         const fits = Boolean(candidatePipeline?.expected) && RANK[after] >= RANK.BackwardsCompatible;
         return { version, before, after, verdict: fits ? "ok" : "breaking" };

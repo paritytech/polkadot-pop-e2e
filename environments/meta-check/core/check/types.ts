@@ -10,7 +10,7 @@ export interface EntryCheck {
 /** One extension version graded against one runtime. */
 export interface PipelineCheck {
   version: number;
-  /** Descriptor's pipeline; null when it has no such version. */
+  /** Descriptor's pipeline; null when it has none. On People, a new highest version gets D's highest. */
   expected: readonly string[] | null;
   /** The runtime's pipeline; null when it has no such version. */
   actual: readonly string[] | null;
