@@ -102,9 +102,9 @@ const extensions = (ids: string[]): string => (ids.length > 0 ? names(ids) : "no
 
 /** What the candidate's pipeline does differently from what the SDK signs with. */
 function pipelineDifference(pipeline: PipelineFinding): string[] {
-  const { version, candidate } = pipeline;
-  const expected = pipeline.expected ?? [];
+  const { version, candidate, expected } = pipeline;
   if (!candidate) return [`The candidate has no v${version}.`];
+  if (!expected) return [`The SDK's descriptor has no v${version}.`];
   const { added, removed, reordered } = listChange(expected, candidate);
   return [
     ...(removed.length > 0 ? [`Candidate lacks what the SDK signs with: ${counted(removed, expected, candidate)}`] : []),
@@ -144,8 +144,11 @@ function inPlaceChanges(change: PipelineChange): string[] {
 }
 
 function breakingPipeline(pipeline: PipelineFinding): string[] {
+  // A version live lacks breaks only as the candidate's new highest; see regression.
+  const takesOver = pipeline.live === null && pipeline.candidate !== null;
   // Two trailing spaces: a line break inside the paragraph.
   const difference = [
+    ...(takesOver ? ["New in the candidate and its highest: person-origin transactions sign with it from the upgrade on."] : []),
     ...pipelineDifference(pipeline),
     ...(violatesVersionLock(pipeline.change) ? ["Changed in place between live and candidate: a version-lock violation."] : []),
   ].map((line) => `${line}  `);

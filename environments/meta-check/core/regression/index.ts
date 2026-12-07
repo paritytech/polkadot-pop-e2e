@@ -42,6 +42,12 @@ export default function regression(onLive: RuntimeCheck, onCandidate: RuntimeChe
   });
 
   const versions = [...new Set([...onLive.pipelines, ...onCandidate.pipelines].map((pipeline) => pipeline.version))];
+  // On People, person-origin transactions sign with the runtime's highest version, D's or not: encodingPipelineVersion in
+  // fixtures/product-sdk-0.42.0/product-sdk/packages/individuality/src/as-person-codec.ts returns Math.max(...declared).
+  const highest =
+    onLive.chain === "individuality"
+      ? Math.max(...onCandidate.pipelines.filter((pipeline) => pipeline.actual).map((pipeline) => pipeline.version))
+      : null;
   const pipelines = versions
     .sort((a, b) => a - b)
     .map((version): PipelineVerdict => {
@@ -51,7 +57,12 @@ export default function regression(onLive: RuntimeCheck, onCandidate: RuntimeChe
       // is on neither: Missing there, as pipelineLevel grades it.
       const before = livePipeline?.level ?? "Missing";
       const after = candidatePipeline?.level ?? "Missing";
-      // A version D does not have is one the SDK never signs with: nothing to break.
+      // The candidate's new highest version: person-origin transactions use it from the upgrade on.
+      if (version === highest && !livePipeline?.actual) {
+        const fits = Boolean(candidatePipeline?.expected) && RANK[after] >= RANK.BackwardsCompatible;
+        return { version, before, after, verdict: fits ? "ok" : "breaking" };
+      }
+      // Any other version D lacks: nothing this upgrade breaks.
       const signed = [livePipeline, candidatePipeline].some((pipeline) => pipeline?.expected);
       return { version, before, after, verdict: signed ? verdict(before, after) : "ok" };
     });

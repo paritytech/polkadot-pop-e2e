@@ -415,6 +415,21 @@ describe("renderMarkdown", () => {
     assert.ok(markdown.includes("The candidate has no v0."));
   });
 
+  it("says why a version new in the candidate breaks, and when D lacks it", () => {
+    const added = { version: 1, live: null, before: "Missing", verdict: "breaking" } as const;
+    const lacks = renderMarkdown(run(report({ pipelines: [pipeline({ ...added, expected: null, after: "Present" })] })));
+    const block = lacks.split("\n").slice(lacks.split("\n").indexOf("**Transaction extensions v1: breaking** (Missing → Present)  "));
+    assert.deepEqual(block.slice(1, 3), [
+      "New in the candidate and its highest: person-origin transactions sign with it from the upgrade on.  ",
+      "The SDK's descriptor has no v1.  ",
+    ]);
+    const misfits = renderMarkdown(
+      run(report({ pipelines: [pipeline({ ...added, after: "Partial", candidate: ["A", "B"] })] })),
+    );
+    assert.ok(misfits.includes("New in the candidate and its highest: person-origin transactions sign with it from the upgrade on.  "));
+    assert.ok(misfits.includes("Candidate lacks what the SDK signs with: `C`"));
+  });
+
   it("says when no runtime was upgraded", () => {
     assert.equal(renderMarkdown({ reports: [], unplaced: [], failed: [] }), "### ⚪ Metadata check: no runtime upgraded in this run");
   });
@@ -552,7 +567,8 @@ describe("assembleReport", () => {
     // Lists from each side, D's from either, what the candidate retyped, and what changed.
     assert.deepEqual(r.pipelines, [
       pipeline({ after: "BackwardsCompatible", expected: ["A"], live: ["A"], candidate: ["A"], retypedFromSdk: ["A"] }),
-      pipeline({ version: 1, before: "Missing", after: "Present", expected: null, live: null, candidate: ["A", "B"], change: added }),
+      // New on People, the candidate's highest, and D lacks it: breaking.
+      pipeline({ version: 1, before: "Missing", after: "Present", verdict: "breaking", expected: null, live: null, candidate: ["A", "B"], change: added }),
     ]);
   });
 
@@ -661,10 +677,14 @@ describe("assembleReport on the fixtures", { skip }, () => {
   // Demo 2: an SDK whose descriptors still match v0.3.1.
   it("breaks SDK 0.28.0 on People: a new Partial (Rule 2) and the extension move (Rule 3)", async () => {
     const r = await fixtureReport("0.28.0");
-    assert.deepEqual(breaking(r), ["tx:Sudo.sudo Identical->Partial input.call", "pipeline v0 Identical->Partial"]);
+    assert.deepEqual(breaking(r), [
+      "tx:Sudo.sudo Identical->Partial input.call",
+      "pipeline v0 Identical->Partial",
+      "pipeline v1 Missing->Present",
+    ]);
     // v0 drops extensions the SDK signs with: Partial, as the SDK may still pass values for them.
-    // v1 only exists on the candidate: the old SDK never signs with it.
-    assert.deepEqual(pipelines(r), ["v0 breaking Identical->Partial", "v1 ok Missing->Present"]);
+    // v1 is the candidate's new highest, which person-origin transactions sign with, and this SDK's D lacks it.
+    assert.deepEqual(pipelines(r), ["v0 breaking Identical->Partial", "v1 breaking Missing->Present"]);
   });
 
   it("breaks SDK 0.28.0 on Asset Hub: a runtime API result that no longer always decodes", async () => {

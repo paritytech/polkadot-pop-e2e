@@ -106,10 +106,46 @@ describe("regression", () => {
   });
 
   it("grades a version only one runtime has as Missing on the other", () => {
-    // The candidate drops v0, which D signs with, and adds v1, which D does not.
+    // The candidate drops v0, which D signs with, and adds v1, which D lacks and hosts now sign with.
     const onLive = runtimeCheck(1, [], [pipelineCheck(0, "Identical")]);
     const onCandidate = runtimeCheck(2, [], [pipelineCheck(1, "Present", { expected: null, actual: ["C"] })]);
-    assert.deepEqual(versions(onLive, onCandidate), ["v0 Identical->Missing breaking", "v1 Missing->Present ok"]);
+    assert.deepEqual(versions(onLive, onCandidate), ["v0 Identical->Missing breaking", "v1 Missing->Present breaking"]);
+  });
+
+  it("holds People's new highest version to D: person-origin transactions sign with it", () => {
+    const onLive = runtimeCheck(1, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, "Missing", { actual: null })]);
+    const adds = (level: Level) => runtimeCheck(2, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, level)]);
+    assert.deepEqual(versions(onLive, adds("Identical")), ["v0 Identical->Identical ok", "v1 Missing->Identical ok"]);
+    assert.deepEqual(versions(onLive, adds("Partial")), ["v0 Identical->Identical ok", "v1 Missing->Partial breaking"]);
+    // D lacks it: nothing shows the SDK can sign with it.
+    const lacks = runtimeCheck(2, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, "Present", { expected: null })]);
+    assert.deepEqual(versions(runtimeCheck(1, [], [pipelineCheck(0, "Identical")]), lacks), [
+      "v0 Identical->Identical ok",
+      "v1 Missing->Present breaking",
+    ]);
+  });
+
+  it("lets a new highest version D lacks pass on other chains: they sign with v0 or the lowest that fits", () => {
+    const onAssetHub = (check: RuntimeCheck): RuntimeCheck => ({ ...check, chain: "assetHub" });
+    const onLive = onAssetHub(runtimeCheck(1, [], [pipelineCheck(0, "Identical")]));
+    const onCandidate = onAssetHub(
+      runtimeCheck(2, [], [pipelineCheck(0, "Identical"), pipelineCheck(1, "Present", { expected: null })]),
+    );
+    assert.deepEqual(versions(onLive, onCandidate), ["v0 Identical->Identical ok", "v1 Missing->Present ok"]);
+  });
+
+  it("lets a new version below the highest pass when D lacks it", () => {
+    const onLive = runtimeCheck(1, [], [pipelineCheck(0, "Identical"), pipelineCheck(2, "Missing", { actual: null })]);
+    const onCandidate = runtimeCheck(2, [], [
+      pipelineCheck(0, "Identical"),
+      pipelineCheck(1, "Present", { expected: null }),
+      pipelineCheck(2, "Identical"),
+    ]);
+    assert.deepEqual(versions(onLive, onCandidate), [
+      "v0 Identical->Identical ok",
+      "v1 Missing->Present ok",
+      "v2 Missing->Identical ok",
+    ]);
   });
 
   it("lets a version D does not sign with disappear", () => {
