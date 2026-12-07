@@ -8,6 +8,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "allowJs": true,
     "resolveJsonModule": true,
     "types": [
@@ -15,7 +16,8 @@
     ]
   },
   "include": [
-    "meta-check/**/*.ts"
+    "meta-check/**/*.ts",
+    "sum-reports.ts"
   ],
   "exclude": [
     "meta-check/fixtures"

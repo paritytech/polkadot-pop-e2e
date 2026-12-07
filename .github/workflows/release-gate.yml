@@ -165,19 +165,25 @@ on:
     outputs:
       runtime_diff_breaking:
         description: >
-          Breaking changes, summed over every candidate's runtime diff. Counted: breaking
-          entries, SDK surfaces the candidate no longer has, and, on chains with an SDK
-          descriptor, breaking transaction-extension versions and removed extrinsic
-          versions. Failing-test links are not counted. Every candidate is summed,
-          including non-gating cross-term candidates, so one change can count more than
-          once. Never fails the gate.
+          Changes that break product-sdk, summed over every candidate's metadata check.
+          Counted: each runtime entry and each transaction-extension version the SDK uses
+          that the check grades breaking. Every candidate is summed, including non-gating
+          cross-term candidates, so one change can count more than once. Never fails the
+          gate.
         value: ${{ jobs.runtime-diff-summary.outputs.breaking }}
+      runtime_diff_lock_violations:
+        description: >
+          Transaction-extension versions the candidate changed in place, summed over
+          every candidate's metadata check. Counted whether or not the change breaks
+          product-sdk, so a version can count here and in runtime_diff_breaking. Never
+          fails the gate.
+        value: ${{ jobs.runtime-diff-summary.outputs.lock_violations }}
       runtime_diff_unknown:
         description: >
-          Runtime diffs that could not be checked, summed over every candidate. Counted:
-          a diff that was not captured, a chain that could not be diffed, every chain
-          when the SDK could not be read, a planned candidate that uploaded no diff, and
-          one for a plan that failed. Never fails the gate.
+          Metadata checks that could not be made, summed over every candidate. Counted:
+          a candidate whose runtimes were not captured or whose report did not finish, a
+          chain that could not be checked, a planned candidate that uploaded no check,
+          and one for a plan that failed. Never fails the gate.
         value: ${{ jobs.runtime-diff-summary.outputs.unknown }}
 
   # One field per override, mirroring the "Release gate request" issue form — the
@@ -935,8 +941,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Sums every candidate's runtime diff, whatever the tests did, as outputs. Never gates.
-  # Runs after the gate, so a failed candidate's diff still counts; skipped only on cancel.
+  # Sums every candidate's metadata check, whatever the tests did, as outputs. Never gates.
+  # Runs after the gate, so a failed candidate's check still counts; skipped only on cancel.
   runtime-diff-summary:
     needs: [plan, gate]
     if: ${{ !cancelled() }}
@@ -947,6 +953,7 @@ jobs:
       contents: read
     outputs:
       breaking: ${{ steps.sum.outputs.breaking }}
+      lock_violations: ${{ steps.sum.outputs.lock_violations }}
       unknown: ${{ steps.sum.outputs.unknown }}
     steps:
       # The gate's own code, so the summing script matches the gate.
@@ -955,23 +962,24 @@ jobs:
         with:
           repository: paritytech/polkadot-pop-e2e
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
-          sparse-checkout: environments/runtime-diff
+          sparse-checkout: environments/sum-reports.ts
+          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
       # Each candidate's artifact is in its own directory. See the sum step for unknowns.
-      - name: Download the runtime diffs
+      - name: Download the metadata checks
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          pattern: release-gate-runtime-diff-*
-          path: runtime-diffs
+          pattern: release-gate-meta-check-*
+          path: meta-checks
 
-      # The script writes breaking= and unknown= to GITHUB_OUTPUT. The planned count is
-      # the plan's matrix (one entry per candidate). No matrix means plan failed, so one unknown.
-      - name: Sum the runtime diffs
+      # The script writes breaking=, lock_violations= and unknown= to GITHUB_OUTPUT. The planned
+      # count is the plan's matrix (one entry per candidate). No matrix means plan failed, so one unknown.
+      - name: Sum the metadata checks
         id: sum
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
@@ -991,4 +999,4 @@ jobs:
               console.log(n);
             ')
           fi
-          node environments/runtime-diff/sum-reports.mjs runtime-diffs --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+          node environments/sum-reports.ts meta-checks --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"

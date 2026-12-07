@@ -15,10 +15,12 @@
 //   the version and it differs (`change.status` is `changed`), whatever its `verdict`.
 // - `extrinsicVersions`: the versions A and A' accept when they differ, ungraded; else null.
 // Empty `pipelines` and a null `extrinsicVersions` also mean the SDK uses no transactions there.
+// `summary` has the run's totals, which the gate adds up over every candidate (summary.ts).
 
 import type { EntryChange, PipelineChange, TypeChange } from "../diff/types.ts";
 import { violatesVersionLock } from "../regression/index.ts";
 import type { RuntimeAccess } from "../../inputs/runtime-access/types.ts";
+import summarize from "./summary.ts";
 import type { Run } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
@@ -53,6 +55,7 @@ const pipelineChange = (change: PipelineChange | null) =>
 export default function toJson(run: Run) {
   return {
     schemaVersion: SCHEMA_VERSION,
+    summary: summarize(run),
     chains: run.reports.map((report) => ({
       chain: report.chain,
       descriptor: report.descriptor,

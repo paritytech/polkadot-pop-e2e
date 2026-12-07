@@ -177,7 +177,7 @@ For each chain, the CLI runs `check` against live and candidate, runs `diff` bet
 The CLI collects the chain reports into a `Run`, along with SDK accesses that couldn't be assigned to a chain being checked and any chains it failed to check. It writes two views:
 
 - **`report.md`** highlights SDK regressions and version-lock violations. Pre-existing issues and the live-to-candidate diff are in collapsible sections.
-- **`report.json`** contains the grades, verdicts, diff details, and SDK source locations. Each extension pipeline has a separate `lockViolation` flag.
+- **`report.json`** contains the grades, verdicts, diff details, and SDK source locations. Each extension pipeline has a separate `lockViolation` flag. Its `summary` has the run's totals: breaking findings, version-lock violations, and chains that could not be checked.
 
 A breaking verdict or version-lock violation does not by itself make the CLI exit nonzero.
 
