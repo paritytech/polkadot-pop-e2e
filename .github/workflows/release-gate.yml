@@ -356,7 +356,7 @@ jobs:
       # back EMPTY in the github context (measured 2026-08-28) — they exist only
       # in OIDC claims. So a caller pinning @v1 runs main's logic; that is a real
       # limitation, not an oversight.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           # Use the PR commit: a fork's branch name does not exist in this repo.
@@ -365,9 +365,9 @@ jobs:
           # the caller's PR, not a change to the gate.
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # Fold the dispatch form's fields into the one sparse overlay the resolver
       # takes, and lift `ppn_ref` and the client builds back out of it. The pin
@@ -534,7 +534,7 @@ jobs:
       # in OIDC claims. So a caller pinning @v1 runs main's logic; that is a real
       # limitation, not an oversight.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           # Use the PR commit: a fork's branch name does not exist in this repo.
@@ -561,17 +561,17 @@ jobs:
       # relative path, so the `file:` pins in the candidate manifest resolve.
 
       - name: Checkout the engine (previewnet-engine)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/previewnet-engine
           ref: ${{ needs.plan.outputs.ppn_ref }}
           path: ppn
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
 
       - name: Install make and jq
@@ -588,7 +588,7 @@ jobs:
 
       - name: Download the requested product-sdk build
         if: needs.plan.outputs.product_sdk_artifact != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.plan.outputs.product_sdk_artifact }}
           path: ${{ runner.temp }}/product-sdk-build
@@ -630,7 +630,7 @@ jobs:
 
       - name: Download the supplied build artifacts
         if: steps.supplied.outputs.pattern != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: ${{ steps.supplied.outputs.pattern }}
           path: incoming
@@ -902,7 +902,7 @@ jobs:
 
       - name: Upload the runtime diff
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-runtime-diff-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: runtime-diff/
@@ -911,7 +911,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-test-results-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: packages/chain-tests/test-results/
@@ -924,7 +924,7 @@ jobs:
 
       - name: Upload fork logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-fork-logs-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: |
@@ -949,20 +949,20 @@ jobs:
     steps:
       # The gate's own code, so the summing script matches the gate.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
           sparse-checkout: environments/runtime-diff
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # Each candidate's artifact is in its own directory. See the sum step for unknowns.
       - name: Download the runtime diffs
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-gate-runtime-diff-*
           path: runtime-diffs

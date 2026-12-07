@@ -19,11 +19,11 @@ jobs:
     if: contains(github.event.issue.labels.*.name, 'release-gate')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # One field per override (environments/gate-form.mjs assembles the overlay —
       # requesters never write the JSON shape; the advanced textarea still can).
