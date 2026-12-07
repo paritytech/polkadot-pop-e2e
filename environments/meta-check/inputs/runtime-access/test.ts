@@ -127,6 +127,18 @@ describe("readsIn", () => {
     ]);
   });
 
+  it("reads through `this`, as a class that keeps its client on a field does", () => {
+    assert.deepEqual(
+      reads(`
+        class Bulletin {
+          store(data) { return this.api.tx.TransactionStorage.store({ data }); }
+          renew(x) { const renewal = this.api.tx.DataRenewal; return renewal.renew(x); }
+        }
+      `),
+      ["tx:TransactionStorage.store - 3", "tx:DataRenewal.renew - 4"],
+    );
+  });
+
   it("skips comments, strings and in-source tests", () => {
     assert.deepEqual(
       reads(`
