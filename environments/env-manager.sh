@@ -13,10 +13,17 @@ set -euo pipefail
 
 api="${ENV_MANAGER_URL:-https://env-manager.netbird.parity.io}/api/v1"
 owner="github:${GITHUB_REPOSITORY:-local}/${GITHUB_WORKFLOW:-}#${GITHUB_RUN_ID:-0}"
+# Prints the last attempt's body only: with -o, curl truncates the file before a retry,
+# where on stdout it would append the retry's body to the failed attempt's.
 em() {
-  curl -sS --fail-with-body --max-time 60 --retry 3 \
+  local out status=0
+  out=$(mktemp)
+  curl -sS --fail-with-body --max-time 60 --retry 3 -o "$out" \
     -H "X-API-Key: $ENV_MANAGER_API_KEY" -H "X-EM-Owner: $owner" \
-    -H 'Content-Type: application/json' "$@"
+    -H 'Content-Type: application/json' "$@" || status=$?
+  cat "$out"
+  rm -f "$out"
+  return "$status"
 }
 
 case "${1:-}" in
@@ -25,8 +32,9 @@ case "${1:-}" in
     [ -z "${3:-}" ] || definition=$(yq -o=json "$3")
     description="$owner $2 attempt ${GITHUB_RUN_ATTEMPT:-1}"
     # A fresh bite: a published one can predate a runtime upgrade on the live network.
-    # The key makes a retried POST return the instance an earlier attempt created.
-    response=$(em -X POST "$api/instance/$2" -H "Idempotency-Key: $(uuidgen)" \
+    # The Idempotency-Key makes a retried POST return the instance an earlier attempt created.
+    key=$(uuidgen)
+    response=$(em -X POST "$api/instance/$2" -H "Idempotency-Key: $key" \
       -d "$(jq -n --arg description "$description" --argjson definition "$definition" \
         '{description: $description, bite: "fresh", definition: $definition}')") ||
       { echo "::error::env-manager rejected the spawn of $2: $response" >&2; exit 1; }
