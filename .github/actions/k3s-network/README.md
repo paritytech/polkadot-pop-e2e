@@ -16,7 +16,7 @@ jobs:
   e2e:
     runs-on: parity-large          # needs sudo; Linux x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/k3s-network
         # from another repo:
@@ -34,7 +34,7 @@ jobs:
 
       - uses: ./.github/actions/k3s-network/collect-logs
         if: always()
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: network-logs, path: logs }
 ```

@@ -9,6 +9,11 @@ updates:
     cooldown:
       default-days: 1
     versioning-strategy: increase
+    # @types/node stays on the Node.js major in .nvmrc.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
     # Groups take a dependency in the order listed. Majors outside @parity/*
     # get a PR each, so one breaking bump can't hold back the rest.
     groups:

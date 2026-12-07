@@ -32,7 +32,7 @@ jobs:
     runs-on: parity-large
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start the network on dedicated cores
         uses: ./.github/actions/k3s-network
@@ -51,7 +51,7 @@ jobs:
         if: always()
         uses: ./.github/actions/k3s-network/collect-logs
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: k3s-cpu-spike-logs

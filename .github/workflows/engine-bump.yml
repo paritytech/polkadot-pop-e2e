@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Point the gate at the latest engine release
         id: bump
@@ -29,7 +29,7 @@ jobs:
           echo "$latest" > environments/engine-ref
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
-      - uses: peter-evans/create-pull-request@v7
+      - uses: peter-evans/create-pull-request@v8
         with:
           # PRs opened with the default token trigger no workflows, so the gate would not run.
           token: ${{ secrets.GH_PAT_REFRESH || github.token }}
