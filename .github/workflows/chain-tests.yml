@@ -1,0 +1,96 @@
+name: Chain tests
+
+# Runs packages/chain-tests against the live network or a stack of it that the caller
+# starts and stops.
+
+on:
+  workflow_call:
+    inputs:
+      network:
+        description: >
+          The network under test: a manifest under environments/networks/, such as
+          previewnet, paseo-next-v2 or westend.
+        type: string
+        required: true
+      stack_url:
+        description: >
+          URL of the Trinity stack descriptor of the deployment to test, such as a
+          fork of `network`. Empty tests the live network.
+        type: string
+        required: false
+        default: ""
+      tests:
+        description: >
+          chain-tests scripts to run, separated by spaces, such as
+          `test:network-health`. Empty runs the network manifest's `tests`.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      TEST_MNEMONIC:
+        description: >
+          The funded test account, required on the live network. On a stack whose
+          id ends in -fork the suite signs with //Alice instead.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: chain-tests (${{ inputs.network }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NETWORK: ${{ inputs.network }}
+      # The suite reads the stack's endpoints and services from this descriptor,
+      # and checks it is a stack of NETWORK. Empty means the live network.
+      STACK: ${{ inputs.stack_url }}
+      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
+    steps:
+      # A reusable workflow's checkout takes the caller's repository by default,
+      # so a call from another repo sets this repository and its commit.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: "pnpm"
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/install-truapi-host
+
+      - name: Check the stack serves its descriptor
+        if: inputs.stack_url != ''
+        run: |
+          curl -sS --fail --max-time 5 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$STACK" \
+            || { echo "::error::no Trinity stack descriptor at $STACK"; exit 1; }
+
+      # Idempotent: skips when the counters are already on chain.
+      - name: Deploy counter contract
+        run: pnpm --filter @pop-e2e/chain-tests deploy-counter
+
+      - name: Run the chain-tests
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TESTS" ]; then
+            TESTS=$(node environments/resolve.mjs tests "environments/networks/$NETWORK.json")
+          fi
+          # shellcheck disable=SC2086 # TESTS is deliberately several words
+          environments/run-chain-tests.sh packages/chain-tests/test-results $TESTS
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chain-tests-results-${{ inputs.network }}-${{ github.run_attempt }}
+          path: packages/chain-tests/test-results/
+          if-no-files-found: warn

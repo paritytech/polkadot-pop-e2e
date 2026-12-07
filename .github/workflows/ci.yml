@@ -1,9 +1,9 @@
 name: CI
 
 # `check` is offline: no chain, no RPC, no secrets. `live` runs the suite
-# against live previewnet, signing with the funded `TEST_MNEMONIC` account, so
-# PRs from forks fail it for lack of the secret. The forked runs are the
-# Release Gate's, which runs on every PR.
+# (chain-tests.yml) against live previewnet, signing with the funded
+# `TEST_MNEMONIC` account, so PRs from forks fail it for lack of the secret. The
+# forked runs are the Release Gate's, which runs on every PR.
 #
 # `check` exists because the environments tests previously ran in no workflow at
 # all, which is how three of them sat red on main for two days after the
@@ -71,39 +71,12 @@ jobs:
 
   live:
     # The suite against the real chain. Outages on previewnet show up here,
-    # not in the gate.
+    # not in the gate. Its check is `live suite (previewnet) / chain-tests (previewnet)`.
     name: live suite (previewnet)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      NETWORK: previewnet
-      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: "pnpm"
-
-      - run: pnpm install --frozen-lockfile
-
-      - uses: ./.github/actions/install-truapi-host
-
-      # Idempotent: skips when the counters are already on chain.
-      - name: Deploy counter contract
-        run: pnpm --filter @pop-e2e/chain-tests deploy-counter
-
+    uses: ./.github/workflows/chain-tests.yml
+    with:
+      network: previewnet
       # ring-health verdicts belong to the ring-health probe, not a PR check.
-      - name: Network health suite
-        run: pnpm --filter @pop-e2e/chain-tests test:network-health
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: live-test-results
-          path: packages/chain-tests/test-results/
-          if-no-files-found: warn
+      tests: test:network-health
+    secrets:
+      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
