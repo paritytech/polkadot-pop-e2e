@@ -58,6 +58,7 @@ export type Direction = "encode" | "decode" | "both";
 /**
  * PAPI compatibility level, or:
  * - Missing: the runtime lacks the entry.
- * - Present: the entry exists, but the descriptor has no type to compare against.
+ * - Present: the runtime has a call or extension version D lacks, so there is nothing to compare.
+ *   Any other entry D lacks is Incompatible: polkadot-api rejects the read.
  */
 export type Level = keyof typeof CompatibilityLevel | "Missing" | "Present";
