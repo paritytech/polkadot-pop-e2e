@@ -61,6 +61,8 @@ function fullPath(checker: ts.TypeChecker, expression: ts.Expression, aliasDepth
   if (ts.isIdentifier(expression)) {
     return aliasedPath(checker, expression, aliasDepth) ?? [{ name: expression.text, optional: false }];
   }
+  // A class that keeps its client on a field: bulletin-sdk's `this.api.tx.TransactionStorage.store`.
+  if (expression.kind === ts.SyntaxKind.ThisKeyword) return [{ name: "this", optional: false }];
   return null;
 }
 
