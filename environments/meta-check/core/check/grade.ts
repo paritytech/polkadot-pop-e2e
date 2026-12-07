@@ -35,7 +35,8 @@ export function entryLevel(
 ): Level {
   const actual = runtime.entry(requirement.selector);
   if (!actual) return "Missing";
-  if (!requirement.expected) return "Present";
+  // polkadot-api rejects any read D lacks; a call only checks its args against the runtime.
+  if (!requirement.expected) return requirement.direction === "encode" ? "Present" : "Incompatible";
   const { args, values } = entryPointsAreCompatible(
     requirement.expected.shape,
     nodes(descriptor),

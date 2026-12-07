@@ -81,7 +81,7 @@ describe("buildRequirements", { skip }, () => {
     assert.deepEqual(entries[0]?.accesses.map((access) => access.line), [1, 3]);
   });
 
-  it("has no expected type for an entry the descriptor lacks: its name is all that is checked", async () => {
+  it("has no expected type for an entry the descriptor lacks", async () => {
     const set = buildRequirements(await paseo(), accessesOf(`chain.individuality.query.Game.NoSuchEntry;`));
     const [requirement] = set.chains[0]?.entries ?? [];
     assert.equal(requirement?.selector, "query:Game.NoSuchEntry");
@@ -125,7 +125,7 @@ describe("buildRequirements", { skip }, () => {
     const people = set.chains[0]?.entries ?? [];
     // Read with `?.`, which guards nothing: the typed API is a Proxy.
     assert.equal(people.find((e) => e.selector === "query:NetworkSuffix.NetworkSuffix")?.optional, true);
-    // Read by the SDK, but not in its own descriptor: the issue's example of a surface to check by name.
+    // Read by the SDK, but not in its own descriptor: polkadot-api rejects it on any runtime.
     assert.equal(people.find((e) => e.selector === "constants:Score.Suffix")?.expected, null);
   });
 });

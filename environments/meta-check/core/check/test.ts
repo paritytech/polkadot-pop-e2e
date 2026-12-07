@@ -99,6 +99,22 @@ describe("check on the fixtures", { skip }, () => {
     );
   });
 
+  it("grades an entry D lacks Incompatible, as polkadot-api rejects the read; a call is only Present", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-"));
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@x/app" }));
+    fs.writeFileSync(
+      path.join(dir, "src", "read.ts"),
+      "chain.individuality.query.Game.Players;\nchain.individuality.constants.System.BlockHashCount;\nchain.individuality.tx.System.remark(x);",
+    );
+    const requirements = await requirementsOf(RuntimeAccesses.scan(dir));
+    for (const requirement of requirements.entries) requirement.expected = null;
+    assert.deepEqual(
+      check(requirements, people("0.3.4")).entries.map((e) => `${e.requirement.selector} ${e.level}`),
+      ["constants:System.BlockHashCount Incompatible", "query:Game.Players Incompatible", "tx:System.remark Present"],
+    );
+  });
+
   it("skips the pipelines on a chain the SDK uses no transactions on", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-"));
     fs.mkdirSync(path.join(dir, "src"));

@@ -6,12 +6,12 @@ import type { RuntimeAccess } from "../../inputs/runtime-access/types.ts";
 export interface Requirement {
   selector: Selector;
   get direction(): Direction;
-  /** Expected entry from D; null means only existence is checked. */
+  /** D's entry for this selector: the types the SDK was built against. Null when D lacks it. */
   expected: Entry | null;
   accesses: RuntimeAccess[];
   /** Explicit chain access, or inferred from the descriptor's pallet/runtime API. */
   placedBy: "chain" | "pallet";
-  /** All accesses are optional; a missing entry is allowed. */
+  /** Every access is written with `?.`. Shown in the report only: `?.` guards nothing on polkadot-api's typed API. */
   get optional(): boolean;
 }
 
