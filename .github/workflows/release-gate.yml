@@ -714,7 +714,7 @@ jobs:
 
       - name: Checkout testenv's definition of the fork
         if: env.ENGINE == 'env-manager' && inputs.testenv_ref
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/testenv
           ref: ${{ inputs.testenv_ref }}
@@ -1021,7 +1021,7 @@ jobs:
 
       - name: Upload the env-manager fork's logs
         if: always() && env.EM_INSTANCE != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-fork-logs-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: em-fork-logs/
