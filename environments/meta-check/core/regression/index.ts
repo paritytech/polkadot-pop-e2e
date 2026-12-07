@@ -12,10 +12,11 @@ import type { EntryVerdict, PipelineVerdict, Regression, Verdict } from "./types
 /**
  * The Partial policy: the candidate breaks an entry when it fits worse than live did
  * and below BackwardsCompatible. An entry that already did not fit on live is
- * pre-existing: this upgrade did not cause it. An optional entry may be missing.
+ * pre-existing: this upgrade did not cause it. A read written with `?.` gets no pass:
+ * polkadot-api's typed API is a Proxy, so `api.query.X?.Y` is always defined, and a
+ * call to an entry the runtime lacks throws.
  */
-export function verdict(before: Level, after: Level, optional = false): Verdict {
-  if (optional && after === "Missing") return "ok";
+export function verdict(before: Level, after: Level): Verdict {
   if (RANK[after] >= RANK.BackwardsCompatible) return "ok";
   return RANK[after] < RANK[before] ? "breaking" : "pre-existing";
 }
@@ -38,7 +39,7 @@ export default function regression(onLive: RuntimeCheck, onCandidate: RuntimeChe
     const candidateEntry = onCandidate.entries[index];
     if (candidateEntry?.requirement.selector !== requirement.selector) throw mismatch();
     const after = candidateEntry.level;
-    return { requirement, before, after, verdict: verdict(before, after, requirement.optional) };
+    return { requirement, before, after, verdict: verdict(before, after) };
   });
 
   const versions = [...new Set([...onLive.pipelines, ...onCandidate.pipelines].map((pipeline) => pipeline.version))];

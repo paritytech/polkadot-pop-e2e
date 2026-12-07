@@ -756,7 +756,7 @@ describe("renderMarkdown on demo 1", { skip }, () => {
         "|  | `input.call.Parameters.set_parameter.key_value.LitePersonhood.MaxLitePeople` | — | `[Option<u32>; 1]` |",
         "</details>",
         "",
-        "<sub>D: `paseo-individuality` from `0x69e7…7871` · `?` optional read · `†` chain inferred from the pallet</sub>",
+        "<sub>D: `paseo-individuality` from `0x69e7…7871` · `?` read with `?.` · `†` chain inferred from the pallet</sub>",
       ].join("\n"),
     );
   });

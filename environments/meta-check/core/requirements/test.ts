@@ -123,7 +123,7 @@ describe("buildRequirements", { skip }, () => {
     );
     assert.deepEqual(set.unplaced, []);
     const people = set.chains[0]?.entries ?? [];
-    // Read with `?.`: the SDK works on runtimes without the NetworkSuffix pallet.
+    // Read with `?.`, which guards nothing: the typed API is a Proxy.
     assert.equal(people.find((e) => e.selector === "query:NetworkSuffix.NetworkSuffix")?.optional, true);
     // Read by the SDK, but not in its own descriptor: the issue's example of a surface to check by name.
     assert.equal(people.find((e) => e.selector === "constants:Score.Suffix")?.expected, null);

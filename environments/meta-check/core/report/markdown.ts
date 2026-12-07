@@ -347,6 +347,6 @@ export default function renderMarkdown(run: Run): string {
     "",
     ...run.reports.flatMap(chainSection),
     ...unplaced(run.unplaced),
-    `<sub>D: ${descriptors.join(", ")} · ${code("?")} optional read · ${code("†")} chain inferred from the pallet</sub>`,
+    `<sub>D: ${descriptors.join(", ")} · ${code("?")} read with ${code("?.")} · ${code("†")} chain inferred from the pallet</sub>`,
   ].join("\n");
 }

@@ -22,11 +22,6 @@ describe("verdict", () => {
   for (const [before, after, expected] of cases) {
     it(`${before} -> ${after} is ${expected}`, () => assert.equal(verdict(before, after), expected));
   }
-
-  it("lets an optional entry go missing", async () => {
-    assert.equal(verdict("Identical", "Missing", true), "ok");
-    assert.equal(verdict("Identical", "Incompatible", true), "breaking");
-  });
 });
 
 describe("violatesVersionLock", () => {
@@ -101,8 +96,17 @@ describe("regression", () => {
     );
     assert.deepEqual(
       entries.map((e) => `${e.requirement.selector} ${e.before}->${e.after} ${e.verdict}`),
-      ["constants:Score.Suffix Identical->Missing ok", "query:Game.Players Identical->Partial breaking"],
+      ["constants:Score.Suffix Identical->Missing breaking", "query:Game.Players Identical->Partial breaking"],
     );
+  });
+
+  it("gives a read written with ?. no pass: the typed API is a Proxy, so a missing entry throws", () => {
+    const { entries } = regression(
+      runtimeCheck(1, [{ requirement: suffix, level: "Identical" }]),
+      runtimeCheck(2, [{ requirement: suffix, level: "Missing" }]),
+    );
+    assert.equal(suffix.optional, true);
+    assert.equal(entries[0]?.verdict, "breaking");
   });
 
   it("grades a version only one runtime has as Missing on the other", () => {
