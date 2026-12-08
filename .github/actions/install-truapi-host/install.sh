@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Puts the truapi-host CLI released with the @parity/truapi that packages/chain-tests
-# pins on PATH. A script, not only the action, so the chain-tests action can run it
-# from a checkout that isn't the workspace.
+# Installs the truapi-host CLI of the @parity/truapi version that packages/chain-tests pins, and adds it to PATH.
+# The chain-tests action runs this script from its own checkout, which can be a subdirectory of the workspace.
 set -euo pipefail
 
 export TRUAPI_HOST_INSTALL_DIR="$RUNNER_TEMP/truapi-host"
