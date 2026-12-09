@@ -16,11 +16,9 @@ name: Release Gate
 # against the upgraded fork, found through the Trinity stack descriptor it serves (STACK).
 #
 # The engine is paritytech/previewnet-engine (`make start FORK=1`, `make runtime-upgrade`);
-# this workflow only composes it. See environments/README.md.
-#
-# With engine: env-manager, a dispatch or call spawns testenv's fork of each network
-# on env-manager and runs only the manifest's tests against it. Pull requests always use
-# previewnet-engine. See environments/README.md.
+# this workflow only composes it. With engine: env-manager, a dispatch or call spawns
+# testenv's fork of each network on env-manager and runs only the manifest's tests against
+# it; pull requests always use previewnet-engine. See environments/README.md.
 
 on:
   # Every PR, so the required `gate (<network> · target)` checks always report.
