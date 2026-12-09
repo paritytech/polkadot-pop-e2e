@@ -18,11 +18,9 @@ name: Release Gate
 # The engine is paritytech/previewnet-engine (`make start FORK=1`, `make runtime-upgrade`);
 # this workflow only composes it. See environments/README.md.
 #
-# `engine: env-manager` runs a dispatch or call on env-manager instead: each network's
-# fork comes from testenv's definition, not environments/networks/, with the pin fields
-# applied when the fork is prepared, so there is no candidate matrix, runtime upgrade
-# or runtime diff. Only the manifest's tests run against it. Pull requests always use
-# previewnet-engine.
+# With engine: env-manager, a dispatch or call spawns testenv's fork of each network
+# on env-manager and runs only the manifest's tests against it. Pull requests always use
+# previewnet-engine. See environments/README.md.
 
 on:
   # Every PR, so the required `gate (<network> · target)` checks always report.
@@ -50,8 +48,8 @@ on:
         description: >
           What runs each fork: `previewnet-engine` on the runner, or `env-manager`,
           which spawns testenv's fork of the network with the pin fields applied.
-          env-manager takes none of product_sdk, truapi or advanced, has no fork of
-          devnet, and runs on `ubuntu-latest` unless runs_on names another label.
+          env-manager rejects product_sdk, truapi and advanced, doesn't support
+          devnet, and runs on ubuntu-latest whatever runs_on is set to.
         type: string
         required: false
         default: previewnet-engine
@@ -235,7 +233,7 @@ on:
           - previewnet,paseo-next-v2
         default: previewnet
       engine:
-        description: What runs each fork (env-manager uses testenv's forks; see the file header)
+        description: What runs each fork; env-manager uses testenv's forks (environments/README.md)
         type: choice
         options:
           - previewnet-engine
@@ -374,6 +372,14 @@ jobs:
       product_sdk_artifact: ${{ steps.clients.outputs.product_sdk_artifact }}
       truapi: ${{ steps.clients.outputs.truapi }}
     steps:
+      # An unknown engine fails here instead of running previewnet-engine.
+      - name: Check the engine
+        if: inputs.engine && inputs.engine != 'previewnet-engine'
+        env:
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          echo "::error::engine is previewnet-engine or env-manager, not \"$ENGINE\""; exit 1
+
       # This workflow's OWN repo. A reusable workflow's `actions/checkout` takes
       # the CALLER's repository by default, so a call from elsewhere would check
       # that out and find none of the resolver, release map or manifests.
@@ -1047,7 +1053,7 @@ jobs:
               previewnet) fork=previewnet-fork ;;
               paseo-next-v2) fork=paseo-next-v2-fork ;;
               westend) fork=westend-stack-fork ;;
-              *) echo "::error::testenv has no fork of \"$net\"; use engine previewnet-engine"; exit 1 ;;
+              *) echo "::error::testenv doesn't have a fork of \"$net\"; use engine previewnet-engine"; exit 1 ;;
             esac
             matrix=$(jq -c --arg network "$net" --arg fork "$fork" '. + [{network: $network, fork: $fork}]' <<< "$matrix")
           done
@@ -1073,7 +1079,7 @@ jobs:
           repository: paritytech/polkadot-pop-e2e
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
 
-      # The action rejects a pin the fork has no use for, and `artifact:` pins.
+      # The action fails on artifact: pins and on a pin for anything the fork doesn't have.
       - name: Start the fork on env-manager
         id: fork
         uses: paritytech/testenv/.github/actions/env-manager@f08c29918b8caf7ba0ee700e7719a4b8b9dbe201 # main
@@ -1102,9 +1108,9 @@ jobs:
             echo "::error::the $FORK instance doesn't publish a stack descriptor"; exit 1
           fi
 
-      # Empty `tests`: the network manifest's tests. A -fork stack signs with //Alice,
-      # so no test mnemonic.
-      - uses: ./.github/actions/chain-tests
+      # A -fork stack signs with //Alice, so the step doesn't pass a test mnemonic.
+      - name: Run the manifest's chain-tests against the fork
+        uses: ./.github/actions/chain-tests
         timeout-minutes: 25
         with:
           network: ${{ matrix.network }}
