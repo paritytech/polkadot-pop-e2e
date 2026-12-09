@@ -18,13 +18,13 @@
 // The gate itself never uses these endpoints — its forks get state from the
 // engine's bite. The scan exists so the manifests (and the downgrade guard
 // that trusts them) stop rotting between human edits. It reads only public
-// RPCs and GitHub releases; GITHUB_TOKEN is needed for private pinned repos.
+// endpoints and GitHub releases; GITHUB_TOKEN is needed for private pinned repos.
 
 import fs from 'node:fs';
-import { CHAINS, SERVICES, findAsset, parseReleaseRef, runtimePlan, validateManifest } from './release-map.mjs';
-import { getRelease, listReleases, downloadAssetBytes } from './github.mjs';
+import { CHAINS, SERVICES, findAsset, runtimePlan, validateManifest } from './release-map.mjs';
+import { getCommitSha, getRelease, listReleases, downloadAssetBytes } from './github.mjs';
 import { runtimeSpecOf } from './wasm-spec.mjs';
-import { scanNodes, renderNodeSummary, sdkTagLoader } from './node-scan.mjs';
+import { parseCommit, scanNodes, renderNodeSummary, sdkTagLoader } from './node-scan.mjs';
 
 const CODE_KEY = '0x3a636f6465'; // ":code"
 const RPC_TIMEOUT_MS = 20_000;
@@ -183,39 +183,63 @@ export function applyDrift(manifest, results) {
   return changed;
 }
 
-/** `[major, minor, patch]` of a `v1.2.3-…` tag, or null. */
-const versionOf = (tag) => tag?.match(/^v?(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) ?? null;
-const compareVersions = (left, right) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+/** The `version` field of a service's `GET /health` response. */
+async function readHealthVersion(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const version = (await res.json())?.version;
+  if (typeof version !== 'string') throw new Error('the response has no version');
+  return version;
+}
 
-/**
- * The new pin of each manifest service with a SERVICES `pairing` whose pin differs from the
- * one its chain's runtime pin selects, and a summary line per such service, including one
- * whose recent releases don't qualify.
- */
-export async function resolveServicePins(manifest, io = { listReleases }) {
-  const pins = {};
-  const lines = [];
-  for (const [name, { pairing, repos }] of Object.entries(SERVICES[manifest.network] ?? {})) {
-    const currentPin = manifest.services?.[name];
-    const runtime = pairing && manifest.chains[pairing.chain]?.runtime;
-    const ceiling = runtime && versionOf(parseReleaseRef(runtime).tag);
-    if (!currentPin || !ceiling) continue;
-    let best = null;
-    for (const repo of repos) {
-      for (const release of await io.listReleases(repo, RELEASE_WALK)) {
-        const version = versionOf(release.tag_name);
-        if (!version || compareVersions(version, ceiling) > 0 || !findAsset(release, pairing.asset)) continue;
-        if (!best || compareVersions(version, best.version) > 0) best = { version, pin: `${repo}@${release.tag_name}` };
-      }
-    }
-    if (!best) {
-      lines.push(`  ! ${name}: the recent releases up to ${pairing.chain}'s version don't carry ${pairing.asset}, left at ${currentPin}`);
-    } else if (best.pin !== currentPin) {
-      lines.push(`  ↻ ${name}: ${currentPin} → ${best.pin} (highest release up to ${pairing.chain}'s version)`);
-      pins[name] = best.pin;
+async function releaseAtCommit(repos, asset, commit, io) {
+  for (const repo of repos) {
+    for (const release of await io.listReleases(repo, RELEASE_WALK)) {
+      if (!findAsset(release, asset)) continue;
+      if ((await io.getCommitSha(repo, release.tag_name)).startsWith(commit)) return `${repo}@${release.tag_name}`;
     }
   }
-  return { pins, lines };
+  return null;
+}
+
+/**
+ * One summary line per manifest service with a SERVICES `liveBuild`, and in `pins` the release
+ * of the live build when the manifest pins another one. The pin stays when the live version
+ * ends in no commit, when no recent release is at that commit, and when the read fails;
+ * `hasReadFailure` is true in the last case.
+ */
+export async function resolveServicePins(
+  manifest,
+  io = { readVersion: (url) => readWithRetry(url, readHealthVersion), listReleases, getCommitSha }
+) {
+  const pins = {};
+  const lines = [];
+  let hasReadFailure = false;
+  for (const [name, { liveBuild, repos }] of Object.entries(SERVICES[manifest.network] ?? {})) {
+    const currentPin = manifest.services?.[name];
+    if (!liveBuild || !currentPin) continue;
+    let version;
+    try {
+      version = await io.readVersion(liveBuild.healthUrl);
+    } catch (err) {
+      hasReadFailure = true;
+      lines.push(`  ? ${name}: GET ${liveBuild.healthUrl} fails: ${err.message}; the pin stays at ${currentPin}`);
+      continue;
+    }
+    const commit = parseCommit(version);
+    const livePin = commit && (await releaseAtCommit(repos, liveBuild.asset, commit, io));
+    if (!commit) {
+      lines.push(`  - ${name}: live version "${version}" ends in no commit; the pin stays at ${currentPin}`);
+    } else if (!livePin) {
+      lines.push(`  ! ${name}: no recent release with ${liveBuild.asset} is at commit ${commit} (live: ${version}); the pin stays at ${currentPin}`);
+    } else if (livePin === currentPin) {
+      lines.push(`  ✓ ${name}: ${currentPin} (live: ${version})`);
+    } else {
+      lines.push(`  ↻ ${name}: ${currentPin} → ${livePin} (live: ${version})`);
+      pins[name] = livePin;
+    }
+  }
+  return { pins, lines, hasReadFailure };
 }
 
 export function renderSummary(network, results) {
@@ -262,6 +286,7 @@ if (isMain) {
     const changed = applyDrift(manifest, results);
     const services = await resolveServicePins(manifest);
     for (const line of services.lines) console.log(line);
+    if (services.hasReadFailure) hasReadFailure = true;
     Object.assign(manifest.services ?? {}, services.pins);
     changed.push(...Object.keys(services.pins));
     if (changed.length) {
