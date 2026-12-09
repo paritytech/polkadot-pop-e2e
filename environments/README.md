@@ -93,6 +93,10 @@ Failed jobs still show their failures and upload the usual test results and fork
 
 For PR-only advisory runs, pass `advisory: ${{ github.event_name == 'pull_request' }}`. The caller owns notifications and needs to grant write permissions only to its separate reporting workflow.
 
+## The env-manager engine
+
+A dispatch or call with `engine: env-manager` runs each network as testenv's fork of it on env-manager (previewnet-fork, paseo-next-v2-fork, westend-stack-fork; devnet has none), then the manifest's tests against it, in one `gate (<network> · env-manager)` job per network. The baseline is testenv's definition at the pinned action commit, not the manifest here. The pin fields pass through and are applied when the fork is prepared, so there is no runtime upgrade, cross-term candidate or runtime diff; on-chain upgrade parity is [testenv-manager#156](https://github.com/paritytech/testenv-manager/issues/156). `artifact:` pins, `product_sdk`, `truapi` and `advanced` fail the run. A caller passes the `ENV_MANAGER_API_KEY` secret. Pull requests always run previewnet-engine.
+
 ## Binary slots and chain pins
 
 Binaries are pinned **once per engine binary slot**; runtimes **per chain**:
