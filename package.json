@@ -29,9 +29,9 @@
     }
   },
   "devDependencies": {
-    "@polkadot-api/metadata-builders": "^0.15.2",
-    "@polkadot-api/metadata-compatibility": "^0.7.2",
-    "@polkadot-api/substrate-bindings": "^0.21.2",
+    "@polkadot-api/metadata-builders": "^0.15.3",
+    "@polkadot-api/metadata-compatibility": "^0.7.3",
+    "@polkadot-api/substrate-bindings": "^0.21.3",
     "@polkadot-api/wasm-executor": "^0.2.3",
     "@types/node": "^24.19.4",
     "fzstd": "^0.1.1",
