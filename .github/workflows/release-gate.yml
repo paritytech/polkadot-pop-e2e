@@ -18,7 +18,8 @@ name: Release Gate
 # The engine is paritytech/previewnet-engine (`make start FORK=1`, `make runtime-upgrade`);
 # this workflow only composes it. With engine: env-manager, a dispatch or call spawns
 # testenv's fork of each network on env-manager and runs only the manifest's tests against
-# it; pull requests always use previewnet-engine. See environments/README.md.
+# it. Pull requests run both engines; only the previewnet-engine checks are required.
+# See environments/README.md.
 
 on:
   # Every PR, so the required `gate (<network> · target)` checks always report.
@@ -1022,9 +1023,14 @@ jobs:
           fi
           node environments/runtime-diff/sum-reports.mjs runtime-diffs --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
 
-  # engine: env-manager. One fork per network, spawned from testenv's definition.
+  # engine: env-manager, and every pull request from this repository except Dependabot's,
+  # which doesn't get the secret. One fork per network, spawned from testenv's definition.
   env-manager-networks:
-    if: inputs.engine == 'env-manager'
+    if: >-
+      inputs.engine == 'env-manager'
+      || (github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     continue-on-error: ${{ inputs.advisory == true }}
     outputs:
