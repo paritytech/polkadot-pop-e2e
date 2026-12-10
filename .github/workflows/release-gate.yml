@@ -1084,9 +1084,10 @@ jobs:
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
 
       # The action fails on artifact: pins and on a pin for anything the fork doesn't have.
+      # testenv's main, where its baseline sync keeps the forks' definitions current.
       - name: Start the fork on env-manager
         id: fork
-        uses: paritytech/testenv/.github/actions/env-manager@f08c29918b8caf7ba0ee700e7719a4b8b9dbe201 # main
+        uses: paritytech/testenv/.github/actions/env-manager@main
         with:
           environment: ${{ matrix.fork }}
           binary_polkadot: ${{ inputs.binary_polkadot }}
