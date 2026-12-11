@@ -20,7 +20,7 @@ import { localAirdropVrfSigner } from "@parity/product-sdk-individuality/testing
 import { createPeopleClient, type PeopleApi } from "../lib/client.js";
 import { assertChainHealthy } from "../lib/chain-cascade.js";
 import { createTestAccount } from "../lib/signer.js";
-import { createFreshSr25519Account, fundAccount, READ_AT, type FreshAccount } from "../lib/fork-account.js";
+import { createFreshSr25519Account, fundAccount, type FreshAccount } from "../lib/fork-account.js";
 import {
   assertSudoKey,
   prepareGameWithDraw,
@@ -36,8 +36,11 @@ import { getNetworkConfig } from "../config/networks.js";
  * is stamped higher: PR builds and nightlies at 3006xxx, v0.3.7 at 3007000.
  */
 const V0_3_6_SPEC_VERSION = 3_006_000;
-/** Three of v0.3.6's play deposits, so a refusal after it cannot be a matter of balance. */
-const FUNDING_WITHOUT_DEPOSIT = 60_000_000_000n;
+/**
+ * Three of v0.3.6's play deposits (20_000_000_000 on paseo-next-v2): the sign-up's deposit and
+ * its fee there, and after v0.3.6 enough that a refusal cannot be a matter of balance.
+ */
+const PLAYER_FUNDING = 60_000_000_000n;
 
 describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().features.game)(
   "Game sign-up flow (fork)",
@@ -67,14 +70,8 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
       console.log(`[game-signup-flow] people spec_version ${specVersion}`);
 
       player = createFreshSr25519Account();
-      // Three play deposits: one for the sign-up, the rest for its fee. After v0.3.6 the
-      // runtime has no `Game.PlayDepositAmount` to read.
-      const funding =
-        specVersion > V0_3_6_SPEC_VERSION
-          ? FUNDING_WITHOUT_DEPOSIT
-          : 3n * (await peopleApi.query.Game.PlayDepositAmount.getValue(READ_AT));
-      await fundAccount(peopleApi, sudoSigner, player.address, funding);
-      console.log(`[game-signup-flow] ${player.address} funded ${funding} for game ${game.index}`);
+      await fundAccount(peopleApi, sudoSigner, player.address, PLAYER_FUNDING);
+      console.log(`[game-signup-flow] ${player.address} funded ${PLAYER_FUNDING} for game ${game.index}`);
     }, 900_000);
 
     afterAll(async () => {
