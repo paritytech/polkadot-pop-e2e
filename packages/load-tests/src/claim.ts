@@ -195,8 +195,12 @@ export async function claimCredits(
     let taken = 0;
     const signed = txs.map((own) => flat.slice(taken, (taken += own.length)));
     // `system_accountNextIndex` counts the pool's pending transactions, which a storage read doesn't.
+    // Spread over the reader clients: the burst reads every block on `client`.
+    let nonceReads = 0;
     const readNonce = (address: SS58String): Promise<number> =>
-      retry(3, 2_000, () => withTimeout(client._request<number, [string]>("system_accountNextIndex", [address]), 15_000, "nonce read"));
+      retry(3, 2_000, () =>
+        withTimeout(readers[nonceReads++ % readers.length].readerAssetHub.client._request<number, [string]>("system_accountNextIndex", [address]), 15_000, "nonce read"),
+      );
     const playerMs = new Histogram();
     // As the stash claims: one claim at a time, the next once the previous is in a block.
     const lanes = claimants.map(
