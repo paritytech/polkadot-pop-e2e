@@ -213,18 +213,14 @@ export async function claimCredits(
           const own = signed[index];
           let firstNonce = nonces[index].nonce;
           for (let next = 0; next < own.length; next++) {
-            if (await submit(own[next])) continue;
-            const nonce = await readNonce(player.address);
-            // A claim that failed in its block used its nonce, so the ones after it stay valid.
-            if (nonce === firstNonce + next + 1) continue;
-            // Signed again at the chain's nonce on the signing threads: signing on this thread stalls every lane.
-            firstNonce = nonce - next - 1;
-            const laterExtrinsics = await withTimeout(
-              Promise.all(own.slice(next + 1).map((_, offset) => pool.signOne(claimEntry(index, next + 1 + offset, firstNonce), "claim"))),
-              120_000,
-              "re-signing",
-            );
-            own.splice(next + 1, laterExtrinsics.length, ...laterExtrinsics);
+            // After a claim leaves its nonce unused, each later claim is signed at the chain's nonce
+            // just before it is sent, one signing job per player: signing them all at once, for
+            // thousands of players, queues more jobs than the threads finish in the time limit.
+            const extrinsic =
+              firstNonce === nonces[index].nonce ? own[next] : await withTimeout(pool.signOne(claimEntry(index, next, firstNonce), "claim"), 120_000, "re-signing");
+            if (await submit(extrinsic)) continue;
+            // The chain's next nonce counts every executed or waiting claim; a dropped one leaves its nonce unused.
+            firstNonce = (await readNonce(player.address)) - next - 1;
           }
           playerMs.add(Date.now() - started);
         },
