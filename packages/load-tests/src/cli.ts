@@ -2,11 +2,12 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 import { ChainStopped, runChain } from "./chain.js";
+import { claimCredits } from "./claim.js";
 import { readChainSeats } from "./chain-seats.js";
 import { derivePlayers, hostGhostPlayer, type Player } from "./keys.js";
 import { deriveLiteBot, LITE_FIRST_INDEX, provisionLitePeople, type LiteBot } from "./lite.js";
 import { PHASES, PROFILES, playMs, type Phase } from "./profile.js";
-import { chainMarkdown, DEFAULT_THRESHOLDS, writeSummary } from "./report.js";
+import { chainMarkdown, claimMarkdown, DEFAULT_THRESHOLDS, writeSummary } from "./report.js";
 import { BIND_MS, bindLiteBots, planGame, signUpLeadMs, unboundBots, waitForSignUp } from "./join.js";
 import { grantStatementAllowance } from "./root.js";
 import { SigningPool } from "./signing-pool.js";
@@ -30,6 +31,8 @@ Commands:
   host        Play one game per step with signalling ghosts inside truapi-host signing hosts
   chain       Play one game on chain, signing up and reporting with every player at once: on a
               fork a game this run schedules as root, else the closest scheduled game (or --game-at)
+  claim       Claim the credits that ended game --game awarded to --players (--lite) on Asset Hub,
+              one claim at a time per player, as after a chain run that skipped its claims
   summary     Merge the shard results in --out into summary.json and summary.md
   target      Print the play time of the game a chain run of --players (--lite, --game-at) would play,
               failing as the chain command fails on a game its binds and sign-ups can't make
@@ -155,6 +158,7 @@ const { positionals, values } = parseArgs({
     "rpc-limit": { type: "string" },
     "follow-game": { type: "boolean", default: false },
     "skip-claim": { type: "boolean", default: false },
+    game: { type: "string" },
     lite: { type: "boolean", default: false },
     draw: { type: "boolean", default: false },
     "lite-from": { type: "string", default: String(LITE_FIRST_INDEX) },
@@ -239,6 +243,11 @@ const CHAIN_JOB_START_MS = 300_000;
 function chainPlayers(target: Target): Player[] {
   const count = positiveInteger("players", values.players);
   return values.lite ? deriveLiteBots(target, firstOffsets(count)).map(({ player }) => player) : gamePlayers(target, count);
+}
+
+async function printSummary(text: string): Promise<void> {
+  console.log(text);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 }
 
 switch (values.help ? undefined : command) {
@@ -462,14 +471,26 @@ switch (values.help ? undefined : command) {
     });
     const text = chainMarkdown(result);
     await writeFile(`${outDir}/chain.n${result.players}.md`, text);
-    console.log(text);
-    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+    await printSummary(text);
+    break;
+  }
+  case "claim": {
+    const target = await resolveTarget(targetOptions);
+    const gameIndex = positiveInteger("game", values.game);
+    const players = chainPlayers(target);
+    const { client, appClient } = connectPeople(target);
+    const pool = SigningPool.open(target);
+    try {
+      const claim = await claimCredits(target, appClient, players, gameIndex, null, positiveInteger("connections", values.connections), pool);
+      await printSummary(claimMarkdown(claim, players.length, gameIndex, target.label));
+    } finally {
+      await pool.close();
+      client.destroy();
+    }
     break;
   }
   case "summary": {
-    const text = await writeSummary(outDir, DEFAULT_THRESHOLDS);
-    console.log(text);
-    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+    await printSummary(await writeSummary(outDir, DEFAULT_THRESHOLDS));
     break;
   }
   case "target": {

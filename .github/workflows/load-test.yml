@@ -1,5 +1,5 @@
 name: Load test
-run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.lite && ' · lite' || '' }}${{ inputs.video && ' · video' || '' }}${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.replay_at != '' && format(' · replay {0}', inputs.replay_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
+run-name: "${{ inputs.people_only && 'Lite people' || inputs.claim_game != '' && format('Load claims of game {0}', inputs.claim_game) || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.lite && ' · lite' || '' }}${{ inputs.video && ' · video' || '' }}${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.replay_at != '' && format(' · replay {0}', inputs.replay_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
 
 # Plays the closest scheduled Jollity game on a live network with N bots as regular players: they
 # sign up, exchange the app's pre-game messages through truapi-host, report and claim their NFTs.
@@ -69,6 +69,10 @@ on:
         description: "UTC time (ISO, e.g. 2026-11-25T12:15:00Z) at which the run starts its work; empty starts now. Small runners wait until then, at most about 23 hours; the target game is checked against the chain's schedule right away"
         type: string
         default: ""
+      claim_game:
+        description: "Index of an ended game, such as 429. The run only claims that game's credits for its bots (`load claim`) and doesn't play a game. Set players and lite as in that game's run"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -99,7 +103,7 @@ jobs:
   # 6 hours at most, so the wait runs as up to 4 legs one after another, about 23 hours in all.
   wait:
     name: wait for start_at (leg ${{ matrix.leg }})
-    if: ${{ !inputs.people_only }}
+    if: ${{ !inputs.people_only && inputs.claim_game == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -145,7 +149,7 @@ jobs:
   plan:
     name: plan
     needs: wait
-    if: ${{ !inputs.people_only }}
+    if: ${{ !inputs.people_only && inputs.claim_game == '' }}
     # The chain job's machine size: the plan estimates its signing lead per core.
     runs-on: ${{ inputs.replay_at == '' && 'parity-large' || 'ubuntu-latest' }}
     outputs:
@@ -312,7 +316,7 @@ jobs:
   summary:
     name: summary
     needs: [chain, messages]
-    if: ${{ always() && !inputs.people_only }}
+    if: ${{ always() && !inputs.people_only && inputs.claim_game == '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -368,3 +372,28 @@ jobs:
           pnpm --silent --filter @pop-e2e/load-tests load people --players "$PLAYERS" "${extra[@]}" 2>&1 | tee people.log || status=$?
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  claims:
+    name: claims · game ${{ inputs.claim_game }}
+    if: ${{ inputs.claim_game != '' }}
+    # Signing runs one thread per core.
+    runs-on: parity-large
+    timeout-minutes: 120
+    env:
+      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
+      CLAIM_GAME: ${{ inputs.claim_game }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - name: Claim the game's credits
+        run: |
+          set -euo pipefail
+          read -ra extra <<< "$ARGS"
+          claim=(--game "$CLAIM_GAME" --players "$PLAYERS")
+          if [ "$LITE" = true ]; then claim+=(--lite); fi
+          pnpm --silent --filter @pop-e2e/load-tests load claim "${claim[@]}" "${extra[@]}"

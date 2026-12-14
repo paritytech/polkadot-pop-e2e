@@ -100,14 +100,15 @@ async function readChestCollections(chain: ClaimsChain, target: Target): Promise
  * Waits for the credits game `gameIndex` awarded the players to arrive on Asset Hub, counted as
  * the app counts them, then has every player claim its own one at a time, each into the
  * collection the chest shows it in and to a fresh purse key, as the stash does after the game.
- * `sinceBlock` is the People block of the game's first report.
+ * `sinceBlock` is the People block of the game's first report while the game takes reports, or
+ * null for an ended game, whose credits all have roots.
  */
 export async function claimCredits(
   target: Target,
   people: AppPeopleClient,
   players: Player[],
   gameIndex: number,
-  sinceBlock: number,
+  sinceBlock: number | null,
   connections: number,
   pool: SigningPool,
 ): Promise<ClaimResult> {
@@ -127,7 +128,7 @@ export async function claimCredits(
       const read = getClaims(reader, { claimant: { tag: "Account", address: player.address }, individualityAt: "best", signal: AbortSignal.timeout(CREDITS_READ_MS) });
       const result = await withTimeout(read, CREDITS_READ_MS, `claims of ${player.address}`);
       if (!result.ok) throw new Error(`claims of ${player.address}: ${result.error.message}`);
-      const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || claim.awardBlock >= sinceBlock);
+      const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || (sinceBlock !== null && claim.awardBlock >= sinceBlock));
       const claims = runClaims.filter(
         (claim): claim is Claim & { hash: string } => claim.gameIndex === gameIndex && claim.state === "claimable" && claim.hash !== null,
       );
@@ -136,12 +137,14 @@ export async function claimCredits(
   const readPlayers = (selected: Player[]) => readInLanes(selected, readers, ({ reader }, player) => readCredits(reader, player));
   const countCredits = (reads: CreditsRead[]) => {
     const sum = (pick: (credits: GameCredits) => number) => reads.reduce((total, read) => total + pick(read.credits), 0);
-    return { awarded: sum((credits) => credits.total), claimable: sum((credits) => credits.claimable), pending: sum((credits) => credits.pending) };
+    // Credits claimed before this run, such as by an earlier `load claim`, don't count.
+    return { awarded: sum((credits) => credits.total - credits.claimed), claimable: sum((credits) => credits.claimable), pending: sum((credits) => credits.pending) };
   };
   const waiting = (reads: CreditsRead[]) => {
     const { awarded, claimable, pending } = countCredits(reads);
     console.log(`[claim] ${claimable}/${awarded} credits of ${reads.length} players claimable after ${Math.round((Date.now() - started) / 1000)} s`);
-    return (awarded === 0 || pending > 0) && Date.now() - started <= CLAIMABLE_WAIT_MS;
+    // An ended game's credits all have roots, so none arrive later.
+    return ((awarded === 0 && sinceBlock !== null) || pending > 0) && Date.now() - started <= CLAIMABLE_WAIT_MS;
   };
   try {
     // A game's credits get their roots together, so a few players show when every player's have.

@@ -26,6 +26,7 @@ import {
 import type { Keypair, Player } from "./keys.js";
 import { dispatchAsRoot, fundPlayers } from "./root.js";
 import { findBlockLimits, splitStates } from "./phases.js";
+import { claimFindings } from "./report.js";
 import { SigningPool } from "./signing-pool.js";
 import { bump } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
@@ -398,12 +399,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         // The credits arrive on Asset Hub while the game still takes reports.
         try {
           claim = await claimCredits(target, appClient, players, game.index, burst.firstBlock, run.connections, pool);
-          if (claim.claimable < claim.awarded) {
-            findings.push(`claim: ${claim.awarded - claim.claimable} of ${claim.awarded} credits not claimable after ${Math.round(claim.claimableAfterMs / 1000)} s`);
-          }
-          if (claim.collections.length === 0) findings.push("claim: no claimable collection on Asset Hub");
-          if (claim.burst && claim.claimed < claim.claimable) findings.push(`claim: ${claim.claimable - claim.claimed} of ${claim.claimable} credits not claimed on chain`);
-          for (const [failure, count] of Object.entries(claim.burst?.failures ?? {})) findings.push(`claim ${failure}: ${count}`);
+          findings.push(...claimFindings(claim));
         } catch (error) {
           findings.push(`claim: stopped on ${(error as Error).message}`);
         }
