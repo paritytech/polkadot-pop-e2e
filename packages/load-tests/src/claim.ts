@@ -4,12 +4,12 @@ import type { PeopleClient as AppPeopleClient } from "@individuality/people-chai
 import { gameCredits, type GameCredits } from "@individuality/game-outcome";
 import { claimsChain, type ClaimsChain } from "@individuality/game-outcome/chain";
 import { defaultCollectionFor } from "@jollity/collectables/src/picks";
-import { accountSigner, signEntry, submitLanes, summarizeBurst, type BurstSummary, type Lane } from "./burst.js";
+import { submitLanes, summarizeBurst, type BurstSummary, type Lane } from "./burst.js";
 import { Histogram, type QuantileSummary } from "./histogram.js";
 import { derivePlayer, type Keypair, type Player } from "./keys.js";
 import { requireFunder } from "./join.js";
 import { submitToBestBlock } from "./root.js";
-import type { SigningPool } from "./signing-pool.js";
+import type { SigningEntry, SigningPool } from "./signing-pool.js";
 import { APP_NETWORKS, connectAssetHub, connectPeople, type AssetHubApi, type Target } from "./target.js";
 import { readInLanes, retry, sleep, withTimeout } from "./time.js";
 
@@ -180,12 +180,16 @@ export async function claimCredits(
         }),
       ),
     );
-    const creators = claimants.map(({ player }) => accountSigner(player));
+    const claimEntry = (index: number, offset: number, firstNonce: number): SigningEntry => ({
+      player: claimants[index].player,
+      chain: "assetHub",
+      signer: "account",
+      tx: txs[index][offset],
+      nonce: firstNonce + offset,
+    });
     // Signed up front: one process signs for every player, which a phone does for itself only.
     const flat = await pool.sign(
-      claimants.flatMap(({ player }, index) =>
-        txs[index].map((tx, offset) => ({ player, chain: "assetHub" as const, signer: "account" as const, tx, nonce: nonces[index].nonce + offset })),
-      ),
+      txs.flatMap((claimTxs, index) => claimTxs.map((_, offset) => claimEntry(index, offset, nonces[index].nonce))),
       "claim",
     );
     let taken = 0;
@@ -200,13 +204,20 @@ export async function claimCredits(
         async (submit) => {
           const started = Date.now();
           const own = signed[index];
+          let firstNonce = nonces[index].nonce;
           for (let next = 0; next < own.length; next++) {
             if (await submit(own[next])) continue;
-            // A failed claim leaves the following ones at the wrong nonce: sign them again at the chain's.
             const nonce = await readNonce(player.address);
-            for (let later = next + 1; later < own.length; later++) {
-              own[later] = await withTimeout(signEntry({ creator: creators[index], tx: txs[index][later], nonce: nonce + later - next - 1 }), 30_000, "signing");
-            }
+            // A claim that failed in its block used its nonce, so the ones after it stay valid.
+            if (nonce === firstNonce + next + 1) continue;
+            // Signed again at the chain's nonce on the signing threads: signing on this thread stalls every lane.
+            firstNonce = nonce - next - 1;
+            const laterExtrinsics = await withTimeout(
+              Promise.all(own.slice(next + 1).map((_, offset) => pool.signOne(claimEntry(index, next + 1 + offset, firstNonce), "claim"))),
+              120_000,
+              "re-signing",
+            );
+            own.splice(next + 1, laterExtrinsics.length, ...laterExtrinsics);
           }
           playerMs.add(Date.now() - started);
         },
