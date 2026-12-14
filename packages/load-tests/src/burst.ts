@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { PolkadotClient, Transaction } from "polkadot-api";
 import { getTxCreator, getVerifyMultiSignatureTxCreator } from "polkadot-api/tx-creator";
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
@@ -134,7 +135,7 @@ export function submitBurst(
 
 /** How `submitLanes` reports its progress. */
 export interface LaneOptions {
-  /** Logs the counts under this label every 30 s while the lanes run. */
+  /** Logs the counts, the event loop's longest delay and the heap under this label every 30 s while the lanes run. */
   progress?: string;
 }
 
@@ -202,14 +203,21 @@ export async function submitLanes(
         })
         .catch((error: Error) => finish(`submit: ${error.message}`));
     });
-  const progressTimer = progress
+  const loopDelay = progress ? monitorEventLoopDelay() : undefined;
+  loopDelay?.enable();
+  const progressTimer = loopDelay
     ? setInterval(() => {
-        console.log(`[${progress}] ${burst.submitted} sent, ${burst.ok} in a block, ${total(burst.failures)} failed ${JSON.stringify(burst.failures)}`);
+        const heapMb = Math.round(process.memoryUsage().heapUsed / 1e6);
+        console.log(
+          `[${progress}] ${burst.submitted} sent, ${burst.ok} in a block, ${total(burst.failures)} failed ${JSON.stringify(burst.failures)}; event loop delay max ${Math.round(loopDelay.max / 1e6)} ms, heap ${heapMb} MB`,
+        );
+        loopDelay.reset();
       }, 30_000)
     : undefined;
   // A lane that throws, such as on a read after a failed transaction, sends nothing more.
   await Promise.all(lanes.map((lane) => lane(submit).catch((error: Error) => bump(burst.failures, `stopped: ${error.message}`))));
   clearInterval(progressTimer);
+  loopDelay?.disable();
   burst.durationMs = Date.now() - start;
   for (const connection of connections) connection.close();
   return burst;
