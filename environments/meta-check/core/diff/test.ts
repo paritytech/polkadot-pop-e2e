@@ -249,6 +249,15 @@ describe("compareTypes", () => {
     });
   });
 
+  it("stops at the call type when told to, for a call that takes a call", () => {
+    const [liveCall, candidateCall] = [enumOf("RuntimeCall", { go: [0, u16] }), enumOf("RuntimeCall", { go: [0, u32] })];
+    const sudo = (who: LookupEntry, call: LookupEntry) => struct("sudo_as", { who, call });
+    const compare = compareTypes(Object.assign(fake(), { callType: liveCall.id }), Object.assign(fake(), { callType: candidateCall.id }));
+    const [before, after] = [sudo(u16, liveCall), sudo(u32, candidateCall)];
+    assert.deepEqual(compare("input", before, after).map(line), ["input.who changed u16 -> u32", "input.call.go changed u16 -> u32"]);
+    assert.deepEqual(compare("input", before, after, true).map(line), ["input.who changed u16 -> u32"]);
+  });
+
   it(`stops past ${MAX_TYPE_CHANGES} changes, returning one more to say so`, () => {
     assert.equal(changes(big(0), big(MAX_TYPE_CHANGES)).length, MAX_TYPE_CHANGES);
     assert.equal(changes(big(0), big(MAX_TYPE_CHANGES + 1)).length, MAX_TYPE_CHANGES + 1);
@@ -302,6 +311,21 @@ describe("diff", () => {
       fake({ "apis:Api.get": { input: inputs(u32, u32), output: u32 } }),
     );
     assert.deepEqual(r.entries[0]?.types.map(line), ["input.1 changed u16 -> u32"]);
+  });
+
+  it("leaves a call passed inside a call out of the outer call's change: it is an entry of its own", () => {
+    const [liveCall, candidateCall] = [enumOf("RuntimeCall", { go: [0, u16] }), enumOf("RuntimeCall", { go: [0, u32] })];
+    const entries = (callType: LookupEntry) => ({ "tx:A.go": call(u16.id === callType.id ? u16 : callType), "tx:Sudo.sudo": call(struct("sudo", { call: callType })) });
+    const r = diff(
+      requirements(["event:Sudo.Sudid", "tx:Sudo.sudo"]),
+      Object.assign(fake({ ...entries(liveCall), "event:Sudo.Sudid": value(liveCall) }), { callType: liveCall.id }),
+      Object.assign(fake({ ...entries(candidateCall), "event:Sudo.Sudid": value(candidateCall) }), { callType: candidateCall.id }),
+    );
+    // What the SDK decodes can hold any call, so there the call type counts.
+    assert.deepEqual(
+      r.entries.map((e) => `${e.selector}: ${e.types.map(line).join(", ")}`),
+      ["event:Sudo.Sudid: output.go changed u16 -> u32"],
+    );
   });
 
   it("lists output changes even when the input has more than the limit", () => {
@@ -433,12 +457,10 @@ describe("diff on the fixtures", { skip }, () => {
         "apis:NftCreditsApi.nft_claim_credit_proofs changed 2",
         "query:Airdrop.Events changed 1",
         "query:NftCredits.NftClaimCreditAwards changed 1",
-        "tx:Sudo.sudo changed 6",
       ],
     );
     // PAPI lists no change for this key: its kind changed at the root.
     assert.deepEqual(changes(r, "query:NftCredits.NftClaimCreditAwards"), ["input changed u32 -> (u32, u32)"]);
-    assert.deepEqual(changes(r, "tx:Sudo.sudo")?.[0], "input.call.Score.force_set_attendance added - -> { who: AccountOrPerson<AccountId32>, attended: bool, game_index: u32 }");
   });
 
   it("says which entries one runtime lacks, and the fields only the candidate has", async () => {

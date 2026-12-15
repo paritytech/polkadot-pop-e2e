@@ -7,13 +7,13 @@
 //
 // It parses the file with TypeScript but checks no types: the program exists only so
 // the checker can say which declaration a local name refers to.
+//
+// A third step, in trace.ts, notes on each call the SDK builds which built calls it is given.
 
 import ts from "typescript";
 import { CHAIN_KEYS, KINDS } from "../../model/selector.ts";
+import { recordWraps, type Assignment } from "./trace.ts";
 import type { RuntimeAccess } from "./types.ts";
-
-/** An access before the folder scan adds the file path. */
-export type Read = Omit<RuntimeAccess, "file">;
 
 /** In `Game?.Players`, `Players` is marked optional. */
 interface PathPart {
@@ -26,21 +26,54 @@ type AccessPath = PathPart[];
 // Limit alias expansion so circular references cannot loop.
 const MAX_ALIAS_DEPTH = 10;
 
-export function readsIn(fileName: string, text: string): Read[] {
+// `list = [a]`, `list ??= [a]`: what a name is given after its declaration.
+const ASSIGNS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+]);
+
+/** `reportedAs`: the path the accesses carry, when it is not the one the file was read from. */
+export function readsIn(fileName: string, text: string, reportedAs = fileName): RuntimeAccess[] {
   const { program, file } = singleFileProgram(fileName, text);
   const checker = program.getTypeChecker();
-  const reads: Read[] = [];
+  const reads: RuntimeAccess[] = [];
+  // Collect references alongside calls so both exclude in-source tests.
+  const builders = new Map<ts.Node, RuntimeAccess>();
+  const references: ts.Expression[] = [];
+  const calls: ts.CallExpression[] = [];
+  const assignments: Assignment[] = [];
 
   const visit = (node: ts.Node): void => {
     if (isInSourceTest(node)) return;
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) references.push(node);
     if (ts.isPropertyAccessExpression(node) && !isInsideLongerAccess(node)) {
       const path = fullPath(checker, node);
-      const entry = path && findEntry(path);
-      if (entry) reads.push({ ...entry, line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1 });
+      const found = path && findEntry(path);
+      if (found) {
+        const { endsPath, ...entry } = found;
+        const read = { ...entry, file: reportedAs, line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1 };
+        reads.push(read);
+        if (endsPath && entry.selector.startsWith("tx:")) builders.set(node, read);
+      }
+    }
+    if (ts.isCallExpression(node)) calls.push(node);
+    if (ts.isBinaryExpression(node) && ASSIGNS.has(node.operatorToken.kind)) {
+      assignments.push({ target: node.left, source: node.right });
+    }
+    // A loop that declares its own variable is already traced through the declaration.
+    if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer)) {
+      assignments.push({ target: node.initializer, source: node.expression });
+    }
+    // In `({ call = fallback } = options)`, the default is another possible source.
+    if (ts.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer) {
+      assignments.push({ target: node.name, source: node.objectAssignmentInitializer });
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
+  recordWraps({ checker, builders, references, calls, assignments });
   return reads;
 }
 
@@ -109,9 +142,10 @@ function destructuredNames(element: ts.BindingElement): { from: ts.VariableDecla
 /**
  * Find the first PAPI-shaped access, such as `query.Game.Players`. The name just
  * before `query` gives the chain if it is a known key: `individuality.query` names
- * the chain, but `api.query` leaves it unknown.
+ * the chain, but `api.query` leaves it unknown. `endsPath`: nothing follows the entry, as
+ * in `api.tx.Sudo.sudo`, which a call then builds; not `query.Game.Players.getValue`.
  */
-function findEntry(path: AccessPath): Omit<Read, "line"> | null {
+function findEntry(path: AccessPath): (Pick<RuntimeAccess, "selector" | "chain" | "optional"> & { endsPath: boolean }) | null {
   for (let i = 0; i + 2 < path.length; i++) {
     const kind = KINDS.find((k) => k === path[i]?.name);
     const pallet = path[i + 1];
@@ -122,6 +156,7 @@ function findEntry(path: AccessPath): Omit<Read, "line"> | null {
       selector: `${kind}:${pallet.name}.${entry.name}`,
       chain: CHAIN_KEYS.find((key) => key === before) ?? null,
       optional: pallet.optional || entry.optional,
+      endsPath: i + 3 === path.length,
     };
   }
   return null;

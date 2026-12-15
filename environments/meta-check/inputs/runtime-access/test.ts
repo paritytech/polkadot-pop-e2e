@@ -397,3 +397,591 @@ describe("RuntimeAccesses on the fixture SDKs", { skip }, () => {
     );
   });
 });
+
+describe("readsIn: the calls a built call is given", () => {
+  /** Each field a built call reaches, as `outer@line field: inner@line, ...`, with `(not followed)` where the trace is not complete. */
+  const wraps = (source: string, file = "snippet.ts"): string[] =>
+    readsIn(file, source).flatMap((read) =>
+      Object.entries(read.wraps ?? {})
+        .filter(([, carried]) => carried.calls.length > 0)
+        .map(([field, { calls, complete }]) => {
+          const inner = calls.map((call) => `${call.selector}@${call.line}`).join(", ");
+          return `${read.selector}@${read.line} ${field}: ${inner}${complete ? "" : " (not followed)"}`;
+        }),
+    );
+  /** Whether each `Sudo.sudo` in the snippet had its `call` followed to the end. */
+  const followed = (source: string): boolean[] =>
+    readsIn("snippet.ts", source)
+      .filter((read) => read.selector === "tx:Sudo.sudo")
+      .map((read) => read.wraps?.["call"]?.complete ?? false);
+
+  it("finds a call passed in directly, through a name, or as `{ call }`", () => {
+    assert.deepEqual(
+      wraps(`
+        api.tx.Sudo.sudo({ call: api.tx.Coinage.transfer(x).decodedCall });
+        const inner = api.tx.System.remark(y);
+        api.tx.Sudo.sudo({ call: inner.decodedCall });
+        const call = chain.individuality.tx.Game.report(z).decodedCall;
+        chain.individuality.tx.Sudo.sudo({ call });
+      `),
+      ["tx:Sudo.sudo@2 call: tx:Coinage.transfer@2", "tx:Sudo.sudo@4 call: tx:System.remark@3", "tx:Sudo.sudo@6 call: tx:Game.report@5"],
+    );
+  });
+
+  it("follows a helper's parameter to what its callers pass: a method, as bulletin-sdk's maybeSudo, or a function", () => {
+    assert.deepEqual(
+      wraps(
+        `
+        class Client {
+          maybeSudo(tx, sudo) {
+            if (!sudo) return tx;
+            return this.api.tx.Sudo.sudo({ call: tx.decodedCall });
+          }
+          authorize(who) {
+            const authTx = this.api.tx.TransactionStorage.authorize_account({ who });
+            return this.maybeSudo(authTx, true);
+          }
+          refresh(who) {
+            return this.maybeSudo(this.api.tx.TransactionStorage.refresh_account_authorization({ who }), true);
+          }
+        }
+        function wrap(api, tx) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        wrap(api, api.tx.System.remark(x));
+      `,
+        "index.js",
+      ),
+      [
+        "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@8, tx:TransactionStorage.refresh_account_authorization@12",
+        "tx:Sudo.sudo@16 call: tx:System.remark@18",
+      ],
+    );
+  });
+
+  it("follows arrays, a list built up later, `?:`, and a call inside a call inside a call", () => {
+    assert.deepEqual(
+      wraps(`
+        const calls = [api.tx.Coinage.transfer(a)];
+        calls.push(api.tx.System.remark(b));
+        api.tx.Utility.batch({ calls: calls.map((tx) => tx.decodedCall) });
+        api.tx.Sudo.sudo({ call: (flag ? api.tx.Game.report(c) : api.tx.Game.claim_airdrop(d)).decodedCall });
+        api.tx.Sudo.sudo({ call: api.tx.Utility.batch_all({ calls: [api.tx.Score.reset(e).decodedCall] }).decodedCall });
+      `),
+      [
+        "tx:Utility.batch@4 calls: tx:Coinage.transfer@2, tx:System.remark@3",
+        "tx:Sudo.sudo@5 call: tx:Game.report@5, tx:Game.claim_airdrop@5",
+        "tx:Sudo.sudo@6 call: tx:Utility.batch_all@6",
+        "tx:Utility.batch_all@6 calls: tx:Score.reset@6",
+      ],
+    );
+  });
+
+  it("follows a call entry kept in a const, and an argument not written out field by field", () => {
+    assert.deepEqual(
+      wraps(`
+        const sudo = api.tx.Sudo.sudo;
+        sudo({ call: api.tx.System.remark(x).decodedCall });
+        const args = { call: api.tx.Coinage.transfer(y).decodedCall };
+        api.tx.Sudo.sudo(args);
+      `),
+      ["tx:Sudo.sudo@2 call: tx:System.remark@3", "tx:Sudo.sudo@5 *: tx:Coinage.transfer@4"],
+    );
+  });
+
+  it("says when it could not follow: another file's value, a helper with no caller here, or one also passed on as a value", () => {
+    assert.deepEqual(
+      followed(`
+        import { inner } from "./other";
+        api.tx.Sudo.sudo({ call: api.tx.System.remark(x).decodedCall });
+        api.tx.Sudo.sudo({ call: inner.decodedCall });
+        export function exported(api, tx) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        function passedOn(api, tx) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        passedOn(api, api.tx.System.remark(y));
+        list.map(passedOn);
+        api.tx.Sudo.sudo({ call: flag ? api.tx.System.remark(z).decodedCall : inner.decodedCall });
+      `),
+      [true, false, false, false, false],
+    );
+  });
+
+  it("marks a built call, and leaves an entry that is only referred to unmarked", () => {
+    const marked = (source: string) => readsIn("snippet.ts", source).map((read) => `${read.selector} ${read.wraps !== undefined}`);
+    assert.deepEqual(
+      marked(`
+        if (!api.tx.Sudo?.sudo) throw new Error("no sudo");
+        api.tx.System.remark({ remark: "plain" });
+        api.query.System.Number.getValue();
+      `),
+      ["tx:Sudo.sudo false", "tx:System.remark true", "query:System.Number false"],
+    );
+  });
+
+  it("follows a value taken out by destructuring, from a name or from a helper's parameter", () => {
+    assert.deepEqual(
+      wraps(`
+        const options = { call: api.tx.System.remark(x).decodedCall };
+        const { call } = options;
+        api.tx.Sudo.sudo({ call });
+        function wrap({ tx }) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        wrap({ tx: api.tx.Coinage.transfer(y) });
+      `),
+      ["tx:Sudo.sudo@4 call: tx:System.remark@2", "tx:Sudo.sudo@6 call: tx:Coinage.transfer@8"],
+    );
+  });
+
+  it("follows writes to a destructured variable", () => {
+    const source = (replacement: string) => `
+      import { other } from "./other";
+      const options = { call: api.tx.TransactionStorage.authorize_account(x).decodedCall };
+      let { call } = options;
+      call = ${replacement}.decodedCall;
+      api.tx.Sudo.sudo({ call });
+    `;
+    assert.deepEqual(wraps(source("api.tx.Coinage.transfer(y)")), [
+      "tx:Sudo.sudo@6 call: tx:TransactionStorage.authorize_account@3, tx:Coinage.transfer@5",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@6 call: tx:TransactionStorage.authorize_account@3 (not followed)",
+    ]);
+  });
+
+  it("follows writes to a parameter as well as the argument passed by the caller", () => {
+    const source = (replacement: string) => `
+      import { other } from "./other";
+      function wrap(tx) {
+        tx = ${replacement};
+        return api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+      wrap(api.tx.TransactionStorage.authorize_account(x));
+    `;
+    assert.deepEqual(wraps(source("api.tx.Coinage.transfer(y)")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@7, tx:Coinage.transfer@4",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@7 (not followed)",
+    ]);
+  });
+
+  it("follows a destructuring assignment to an existing variable", () => {
+    const source = (options: string) => `
+      import { other } from "./other";
+      let call = api.tx.TransactionStorage.authorize_account(x).decodedCall;
+      ({ call } = ${options});
+      api.tx.Sudo.sudo({ call });
+    `;
+    assert.deepEqual(wraps(source("{ call: api.tx.Coinage.transfer(y).decodedCall }")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@3, tx:Coinage.transfer@4",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@3 (not followed)",
+    ]);
+  });
+
+  it("includes the default value of a destructuring assignment", () => {
+    assert.deepEqual(
+      wraps(`
+        import { other } from "./other";
+        let call = api.tx.System.remark(x).decodedCall;
+        ({ call = other.decodedCall } = {});
+        api.tx.Sudo.sudo({ call });
+      `),
+      ["tx:Sudo.sudo@5 call: tx:System.remark@3 (not followed)"],
+    );
+  });
+
+  it("follows a for...of loop that writes to an existing variable", () => {
+    const source = (list: string) => `
+      import { other } from "./other";
+      let tx = api.tx.TransactionStorage.authorize_account(x);
+      for (tx of ${list}) {
+        api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+    `;
+    assert.deepEqual(wraps(source("[api.tx.Coinage.transfer(y)]")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@3, tx:Coinage.transfer@4",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@3 (not followed)",
+    ]);
+  });
+
+  it("matches the target of a nested pattern, ignoring property keys and shadowed names", () => {
+    assert.deepEqual(
+      wraps(`
+        import { other } from "./other";
+        let tx = api.tx.System.remark(x);
+        let unused;
+        ({ tx: unused } = other);
+        { let tx; ({ tx } = other); }
+        for (const tx of other) {}
+        for ({ items: [tx] } of [{ items: [api.tx.Coinage.transfer(y)] }]) {}
+        api.tx.Sudo.sudo({ call: tx.decodedCall });
+      `),
+      ["tx:Sudo.sudo@9 call: tx:System.remark@3, tx:Coinage.transfer@8"],
+    );
+  });
+
+  it("includes the default value of a destructured variable, parameter or loop variable", () => {
+    const source = (fallback: string) => `
+      import { other } from "./other";
+      const { call = ${fallback}.decodedCall } = flag ? { call: api.tx.System.remark(a).decodedCall } : {};
+      api.tx.Sudo.sudo({ call });
+      function wrap({ tx = ${fallback} }) {
+        return api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+      wrap({ tx: api.tx.Game.report(b) });
+      for (const { tx = ${fallback} } of [{ tx: api.tx.Score.reset(c) }, {}]) {
+        api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+    `;
+    assert.deepEqual(wraps(source("api.tx.Coinage.transfer(y)")), [
+      "tx:Sudo.sudo@4 call: tx:System.remark@3, tx:Coinage.transfer@3",
+      "tx:Sudo.sudo@6 call: tx:Game.report@8, tx:Coinage.transfer@5",
+      "tx:Sudo.sudo@10 call: tx:Score.reset@9, tx:Coinage.transfer@9",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@4 call: tx:System.remark@3 (not followed)",
+      "tx:Sudo.sudo@6 call: tx:Game.report@8 (not followed)",
+      "tx:Sudo.sudo@10 call: tx:Score.reset@9 (not followed)",
+    ]);
+  });
+
+  it("includes the default for an inline callback's parameter", () => {
+    const source = (fallback: string) => `
+      import { other } from "./other";
+      const txs = [api.tx.TransactionStorage.authorize_account(x), undefined];
+      txs.map((tx = ${fallback}) => api.tx.Sudo.sudo({ call: tx.decodedCall }));
+    `;
+    assert.deepEqual(wraps(source("api.tx.Coinage.transfer(y)")), [
+      "tx:Sudo.sudo@4 call: tx:TransactionStorage.authorize_account@3, tx:Coinage.transfer@4",
+    ]);
+    assert.deepEqual(wraps(source("other")), [
+      "tx:Sudo.sudo@4 call: tx:TransactionStorage.authorize_account@3 (not followed)",
+    ]);
+  });
+
+  it("gives up on a variable declared more than once", () => {
+    const sudo = (declarations: string) =>
+      followed(`
+        import { other } from "./other";
+        ${declarations}
+        api.tx.Sudo.sudo({ call: tx.decodedCall });
+      `);
+    assert.deepEqual(
+      [sudo("var tx = api.tx.System.remark(a);"), sudo("var tx = api.tx.System.remark(a); var tx = other;")],
+      [[true], [false]],
+    );
+  });
+
+  for (const change of ["var build = other", "build = other"]) {
+    it(`marks the builder or helper as unknown after ${change}`, () => {
+      const source = (initial: string) => `
+        import { other } from "./other";
+        const known = api.tx.System.remark(x);
+        var build = ${initial};
+        ${change};
+        api.tx.Sudo.sudo({ call: (flag ? known : build(y)).decodedCall });
+      `;
+      const expected = ["tx:Sudo.sudo@6 call: tx:System.remark@3 (not followed)"];
+      assert.deepEqual(wraps(source("api.tx.TransactionStorage.authorize_account")), expected);
+      assert.deepEqual(wraps(source("() => api.tx.Coinage.transfer(y)")), expected);
+    });
+  }
+
+  it("gives up on a variable that gets its value elsewhere, as in `declare const`", () => {
+    const sudo = (declaration: string) =>
+      followed(`
+        ${declaration}
+        api.tx.Sudo.sudo({ call: (flag ? api.tx.System.remark(a) : pending).decodedCall });
+      `);
+    // A plain `let` that is never assigned holds nothing; a declared one holds something we cannot see.
+    assert.deepEqual(
+      [sudo("let pending;"), sudo("declare const pending: Tx;"), sudo("export {}; declare global { var pending: Tx; }")],
+      [[true], [false], [false]],
+    );
+  });
+
+  it("follows what a name is given after its declaration, and a `for...of` over a list", () => {
+    assert.deepEqual(
+      wraps(`
+        const list = [api.tx.System.remark(a)];
+        list.unshift(api.tx.Coinage.transfer(b));
+        list[2] = api.tx.Game.report(c);
+        for (const tx of list) api.tx.Sudo.sudo({ call: tx.decodedCall });
+        let later;
+        later = api.tx.Score.reset(d);
+        later ??= api.tx.Game.claim_airdrop(e);
+        api.tx.Sudo.sudo({ call: later.decodedCall });
+      `),
+      [
+        "tx:Sudo.sudo@5 call: tx:System.remark@2, tx:Game.report@4, tx:Coinage.transfer@3",
+        "tx:Sudo.sudo@9 call: tx:Score.reset@7, tx:Game.claim_airdrop@8",
+      ],
+    );
+  });
+
+  it("follows the parameter of an arrow function, kept in a const or on a class field", () => {
+    assert.deepEqual(
+      wraps(`
+        const wrap = (tx) => api.tx.Sudo.sudo({ call: tx.decodedCall });
+        wrap(api.tx.System.remark(a));
+        class Client {
+          wrapIt = (tx) => this.api.tx.Sudo.sudo({ call: tx.decodedCall });
+          run() {
+            return this.wrapIt(this.api.tx.Score.reset(b));
+          }
+        }
+      `),
+      ["tx:Sudo.sudo@2 call: tx:System.remark@3", "tx:Sudo.sudo@5 call: tx:Score.reset@7"],
+    );
+  });
+
+  it("follows what a helper returns: an arrow function, a function, or a method of the same class", () => {
+    assert.deepEqual(
+      wraps(`
+        const build = () => api.tx.Coinage.transfer(a);
+        function make() {
+          return api.tx.Game.claim_airdrop(b);
+        }
+        api.tx.Sudo.sudo({ call: (flag ? build() : make()).decodedCall });
+        class Client {
+          inner() {
+            return this.api.tx.Game.report(c);
+          }
+          run() {
+            return this.api.tx.Sudo.sudo({ call: this.inner().decodedCall });
+          }
+        }
+      `),
+      ["tx:Sudo.sudo@6 call: tx:Coinage.transfer@2, tx:Game.claim_airdrop@4", "tx:Sudo.sudo@12 call: tx:Game.report@9"],
+    );
+  });
+
+  const helpers = {
+    method: "build() { return api.tx.Game.report(x); }",
+    field: "build = () => api.tx.Game.report(x);",
+  };
+  for (const [kind, member] of Object.entries(helpers)) {
+    it(`stops following a replaced class ${kind}`, () => {
+      const source = (write: string) => `
+        import { other } from "./other";
+        class Client {
+          ${member}
+          run() {
+            ${write}
+            const tx = flag ? api.tx.System.remark(y) : this.build();
+            return api.tx.Sudo.sudo({ call: tx.decodedCall });
+          }
+        }
+      `;
+      assert.deepEqual(wraps(source("this.label = other;")), [
+        "tx:Sudo.sudo@8 call: tx:System.remark@7, tx:Game.report@4",
+      ]);
+      const incomplete = ["tx:Sudo.sudo@8 call: tx:System.remark@7 (not followed)"];
+      assert.deepEqual(wraps(source("this.build = other;")), incomplete);
+      assert.deepEqual(wraps(source("client.build = other;")), incomplete);
+      assert.deepEqual(wraps(source('this["build"] = other;')), incomplete);
+      assert.deepEqual(wraps(source("({ build: this.build } = other);")), incomplete);
+      assert.deepEqual(wraps(source("for (this.build of other) {}")), incomplete);
+    });
+  }
+
+  it("follows the single implementation of an overloaded class method", () => {
+    assert.deepEqual(
+      wraps(`
+        class Client {
+          build(a: string): Tx;
+          build(a: number): Tx;
+          build(a: unknown) { return this.api.tx.System.remark(a); }
+          run() { return this.api.tx.Sudo.sudo({ call: this.build(1).decodedCall }); }
+        }
+      `),
+      ["tx:Sudo.sudo@6 call: tx:System.remark@5"],
+    );
+  });
+
+  it("leaves a class method unresolved when static and instance members share a name", () => {
+    assert.deepEqual(
+      wraps(`
+        class Client {
+          static build() { return api.tx.Game.report(x); }
+          build() { return api.tx.Coinage.transfer(y); }
+          run() {
+            const tx = flag ? api.tx.System.remark(z) : this.build();
+            return api.tx.Sudo.sudo({ call: tx.decodedCall });
+          }
+        }
+      `),
+      ["tx:Sudo.sudo@7 call: tx:System.remark@6 (not followed)"],
+    );
+  });
+
+  it("leaves generator output unknown even when the return value is a known call", () => {
+    assert.deepEqual(
+      wraps(`
+        import { other } from "./other";
+        function* calls() {
+          yield other.decodedCall;
+          return api.tx.Game.report(x).decodedCall;
+        }
+        api.tx.Utility.batch({ calls: [api.tx.System.remark(y).decodedCall, ...calls()] });
+      `),
+      ["tx:Utility.batch@7 calls: tx:System.remark@7 (not followed)"],
+    );
+  });
+
+  it("follows a rest parameter, a parameter's default, and a call that spreads a list", () => {
+    assert.deepEqual(
+      wraps(`
+        function group(api, ...txs) {
+          return api.tx.Utility.batch({ calls: txs.map((tx) => tx.decodedCall) });
+        }
+        group(api, api.tx.System.remark(a), api.tx.Coinage.transfer(b));
+        function wrap(api, tx = api.tx.Game.report(c)) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        wrap(api);
+        const pair = [api.tx.Score.reset(d), api.tx.Game.claim_airdrop(e)];
+        function second(first, tx) {
+          return api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        second(...pair);
+      `),
+      [
+        "tx:Utility.batch@3 calls: tx:System.remark@5, tx:Coinage.transfer@5",
+        "tx:Sudo.sudo@7 call: tx:Game.report@6",
+        // Spread: either of the pair may land on `tx`.
+        "tx:Sudo.sudo@12 call: tx:Score.reset@10, tx:Game.claim_airdrop@10",
+      ],
+    );
+  });
+
+  it("looks through `await`, `as` and `!`, takes both sides of `??`, and follows an argument spread from a name", () => {
+    assert.deepEqual(
+      wraps(`
+        const build = async () => api.tx.System.remark(a);
+        const first = (await build()) as Tx;
+        const second = api.tx.Coinage.transfer(b);
+        api.tx.Sudo.sudo({ call: (first ?? second)!.decodedCall });
+        const args = { call: api.tx.Game.report(c).decodedCall };
+        api.tx.Sudo.sudo({ ...args });
+      `),
+      ["tx:Sudo.sudo@5 call: tx:System.remark@2, tx:Coinage.transfer@4", "tx:Sudo.sudo@7 *: tx:Game.report@6"],
+    );
+  });
+
+  it("stops at a value that leads back to itself", () => {
+    assert.deepEqual(
+      wraps(`
+        let tx = api.tx.System.remark(a);
+        for (const round of rounds) tx = api.tx.Sudo.sudo({ call: tx.decodedCall });
+        function nested(depth) {
+          return depth > 0 ? nested(depth - 1) : api.tx.Coinage.transfer(b);
+        }
+        api.tx.Sudo.sudo({ call: nested(3).decodedCall });
+      `),
+      // The first wraps what it built the round before, so it is among its own calls.
+      ["tx:Sudo.sudo@3 call: tx:System.remark@2, tx:Sudo.sudo@3", "tx:Sudo.sudo@7 call: tx:Coinage.transfer@5"],
+    );
+  });
+
+  it("gives up on a value too many steps away", () => {
+    /** A built call handed from name to name `names` times before it is wrapped. */
+    const handedOn = (names: number): string =>
+      [
+        "const t0 = api.tx.System.remark(x);",
+        ...Array.from({ length: names }, (_, i) => `const t${i + 1} = t${i};`),
+        `api.tx.Sudo.sudo({ call: t${names}.decodedCall });`,
+      ].join("\n");
+    assert.deepEqual([followed(handedOn(3)), followed(handedOn(30))], [[true], [false]]);
+  });
+
+  it("marks the parameter trace incomplete when a helper is also used as a value", () => {
+    const source = (use: string) => `
+      import { other } from "./other";
+      function wrap(tx) {
+        return api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+      wrap(api.tx.System.remark(x));
+      ${use}
+    `;
+    assert.deepEqual(wraps(source("")), ["tx:Sudo.sudo@4 call: tx:System.remark@6"]);
+    for (const use of [
+      "const alias = wrap; alias(other);",
+      "wrap.call(null, other);",
+      "wrap.apply(null, [other]);",
+      "const handlers = { wrap }; handlers.wrap(other);",
+      "function pick() { return wrap; }",
+    ]) {
+      assert.deepEqual(followed(source(use)), [false], use);
+    }
+  });
+
+  it("follows an exported helper the same way in every export form", () => {
+    const helper = `function wrap(tx) {
+        return api.tx.Sudo.sudo({ call: tx.decodedCall });
+      }
+      wrap(api.tx.System.remark(x));
+    `;
+    assert.deepEqual(followed(`export ${helper}`), [true], "export function wrap");
+    for (const exported of ["export { wrap };", "export { wrap as sudo };", "export default wrap;", "export = wrap;"]) {
+      assert.deepEqual(followed(helper + exported), [true], exported);
+    }
+    // Inside another value the helper is handed on, so its callers are unknown.
+    for (const exported of ["export default [wrap];", "export const again = wrap;"]) {
+      assert.deepEqual(followed(helper + exported), [false], exported);
+    }
+  });
+
+  it("recognizes direct calls through parentheses and assertions, ignoring shadowed names", () => {
+    assert.deepEqual(
+      wraps(`
+        const wrap = (tx) => api.tx.Sudo.sudo({ call: tx.decodedCall });
+        (wrap as Wrapper)(api.tx.System.remark(x));
+        function pick(wrap) { return { wrap }; }
+        class Client {
+          send(tx) { return this.api.tx.Sudo.sudo({ call: tx.decodedCall }); }
+          run() { (this.send!)(this.api.tx.Coinage.transfer(y)); }
+        }
+      `),
+      ["tx:Sudo.sudo@2 call: tx:System.remark@3", "tx:Sudo.sudo@6 call: tx:Coinage.transfer@7"],
+    );
+  });
+
+  it("ignores uses of a helper inside in-source tests", () => {
+    assert.deepEqual(
+      wraps(`
+        function wrap(tx) { return api.tx.Sudo.sudo({ call: tx.decodedCall }); }
+        wrap(api.tx.Game.report(x));
+        if (import.meta.vitest) {
+          wrap(other);
+          const alias = wrap;
+        }
+      `),
+      ["tx:Sudo.sudo@2 call: tx:Game.report@3"],
+    );
+  });
+
+  it("does not follow a method's parameter when the method is also handed on as a value", () => {
+    const client = (alsoHandedOn: string): string => `
+      class Client {
+        wrap(tx) {
+          return this.api.tx.Sudo.sudo({ call: tx.decodedCall });
+        }
+        run(list) {
+          this.wrap(this.api.tx.System.remark(x));
+          ${alsoHandedOn}
+        }
+      }
+    `;
+    // Bound and passed to `map`, `wrap` gets arguments no call in the file shows.
+    assert.deepEqual([followed(client("")), followed(client("list.map(this.wrap.bind(this));"))], [[true], [false]]);
+  });
+});

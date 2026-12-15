@@ -22,6 +22,9 @@ type Variant = Extract<Var, { type: "enum" }>["value"][string];
 // How many bare `{ id }`s in a row `lookup` follows before it gives up.
 const MAX_HOPS = 8;
 
+/** Stands for the call type of any runtime: one node, so two of them compare Identical. */
+const ANY_CALL: TypedefNode = { type: "enum", value: [["RuntimeCall", { type: "inline", value: { type: "terminal", value: { type: "void" } } }]] };
+
 export default class MetadataView {
   readonly metadata: Metadata;
   readonly pipelines: Pipelines;
@@ -88,6 +91,62 @@ export default class MetadataView {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** The id of the runtime's call type, which holds every call of every pallet; null when the metadata names none. */
+  get callType(): number | null {
+    return this.#lookup.call;
+  }
+
+  /**
+   * `node`, with the call type left out: for what the SDK encodes. A call it passes inside
+   * another, as in `Sudo.sudo({ call })`, is one it built, with a requirement of its own.
+   * polkadot-api checks the same: the outer call's fields, then the one call passed.
+   */
+  argumentNode(id: number): TypedefNode {
+    return id === this.callType ? ANY_CALL : this.node(id);
+  }
+
+  /**
+   * The fields of a call's argument that take a call: `call` in `Sudo.sudo`, `calls` in
+   * `Utility.batch`. `*` for an argument that is not a struct. Empty when it takes none.
+   */
+  callFields(selector: Selector): string[] {
+    const input = this.entry(selector)?.encoding.input;
+    if (!input || parseSelector(selector).kind !== "tx") return [];
+    if (input.type !== "struct") return this.#holdsCall(input) ? ["*"] : [];
+    return Object.entries(input.value).flatMap(([name, type]) => (this.#holdsCall(type) ? [name] : []));
+  }
+
+  /** Whether a value of the type can hold a call: it is the call type, or has it somewhere inside. */
+  #holdsCall(type: Var, seen = new Set<number>()): boolean {
+    // PAPI's lookup can leave a bare `{ id }` in a type: see `lookup`.
+    const shaped: Var = "type" in type ? type : this.lookup((type as { id: number }).id);
+    if ("id" in shaped && typeof shaped.id === "number") {
+      if (shaped.id === this.callType) return true;
+      if (seen.has(shaped.id)) return false;
+      seen.add(shaped.id);
+    }
+    const inside = (other: Var) => this.#holdsCall(other, seen);
+    switch (shaped.type) {
+      case "struct":
+        return Object.values(shaped.value).some(inside);
+      case "enum":
+        return Object.values(shaped.value).some((variant) => {
+          const payload = variant.type === "lookupEntry" ? variant.value : variant;
+          return payload.type !== "void" && inside(payload);
+        });
+      case "tuple":
+        return shaped.value.some(inside);
+      case "option":
+      case "sequence":
+      case "array":
+        return inside(shaped.value);
+      case "result":
+        return inside(shaped.value.ok) || inside(shaped.value.ko);
+      default:
+        return false;
     }
   }
 

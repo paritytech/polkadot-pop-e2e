@@ -40,7 +40,7 @@ const entry = (
     change = null,
     optional = false,
     placedBy = "chain",
-  }: { accesses?: RuntimeAccess[]; change?: EntryChange | null; optional?: boolean; placedBy?: "chain" | "pallet" } = {},
+  }: { accesses?: RuntimeAccess[]; change?: EntryChange | null; optional?: boolean; placedBy?: "chain" | "pallet" | "wrapped" } = {},
 ): EntryFinding => ({
   requirement: { selector, direction: "both", expected: null, accesses, placedBy, optional },
   before,
@@ -138,12 +138,15 @@ describe("renderMarkdown", () => {
               accesses: [access("a.ts", 1), access("a.ts", 9), access("b.ts", 3)],
             }),
             entry("query:Game.Seats", "breaking", "Identical", "Incompatible", { optional: true }),
+            entry("tx:Utility.batch", "breaking", "Identical", "Missing", { placedBy: "wrapped" }),
           ],
         }),
       ),
     );
     assert.ok(markdown.includes("| `tx:Sudo.sudo` † | Identical → **Partial** at `input.call` | `a.ts:1`, `:9`, `b.ts:3` |"));
     assert.ok(markdown.includes("| `query:Game.Seats` ? | Identical → **Incompatible** | `app/src/a.ts:1` |"));
+    assert.ok(markdown.includes("| `tx:Utility.batch` ‡ | Identical → **Missing** | `app/src/a.ts:1` |"));
+    assert.ok(markdown.endsWith("· `†` chain inferred from the pallet · `‡` chain of the calls it wraps</sub>"));
   });
 
   it("names the path an entry's changes share and counts them, or each side they are on", async () => {
@@ -500,6 +503,7 @@ describe("toJson", () => {
         direction: "both",
         optional: false,
         placedBy: "chain",
+        wraps: [],
         uses: [{ file: "a.ts", line: 7 }],
       },
     ]);
@@ -675,9 +679,10 @@ describe("assembleReport on the fixtures", { skip }, () => {
   });
 
   // Demo 2: an SDK whose descriptors still match v0.3.1.
-  it("breaks SDK 0.28.0 on People: a new Partial (Rule 2) and the extension move (Rule 3)", async () => {
+  it("breaks SDK 0.28.0 on People: the extension move (Rule 3)", async () => {
     const r = await fixtureReport("0.28.0");
-    assert.deepEqual(breaking(r), ["tx:Sudo.sudo Identical->Partial input.call", "pipeline v0 Identical->Partial"]);
+    // Not `tx:Sudo.sudo`: two calls changed, but those are not what the SDK wraps in it.
+    assert.deepEqual(breaking(r), ["pipeline v0 Identical->Partial"]);
     // v0 drops extensions the SDK signs with: Partial, as the SDK may still pass values for them.
     // v1 is the candidate's new highest, which this SDK's D lacks: graded against D's v0, it only adds
     // CheckMetadataHash. This SDK in fact refuses any version but v0, which is not modelled.
@@ -685,10 +690,9 @@ describe("assembleReport on the fixtures", { skip }, () => {
     assert.deepEqual(r.pipelines[1]?.expected, r.pipelines[0]?.expected);
   });
 
-  it("breaks SDK 0.28.0 on Asset Hub: a runtime API result that no longer always decodes", async () => {
+  it("breaks SDK 0.28.0 on Asset Hub: a runtime API result that no longer always decodes (Rule 2)", async () => {
     assert.deepEqual(breaking(await fixtureReport("0.28.0", { chain: "assetHub" })), [
       "apis:ReviveApi.call Identical->Partial output.result",
-      "tx:Sudo.sudo Identical->Partial input.call",
       "pipeline v0 Identical->Partial",
     ]);
   });
@@ -727,7 +731,7 @@ describe("renderMarkdown on demo 1", { skip }, () => {
         "",
         "| Chain | Runtime (live → candidate) | 🔴 Breaking | 🔴 Version lock | 🟡 Pre-existing | 🟢 OK |",
         "|---|---|---|---|---|---|",
-        "| People | 3004000 → 3004007 | 1 | 0 | 1 | 53 |",
+        "| People | 3004000 → 3004007 | 1 | 0 | 1 | 52 |",
         "",
         "#### People: 1 breaking",
         "",
@@ -742,19 +746,15 @@ describe("renderMarkdown on demo 1", { skip }, () => {
         "| `constants:Score.Suffix` | Missing → Missing | `individuality/src/rings.ts:297` |",
         "</details>",
         "",
-        "<details><summary>What changed between live and candidate (3 entries)</summary>",
+        "<details><summary>What changed between live and candidate (2 entries)</summary>",
         "",
         "| Entry / extension | Where | Live | Candidate |",
         "|---|---|---|---|",
         "| 🔴 `constants:Game.airdrop_event_id_base` (removed) | `output` | `[u8; 27]` | — |",
         "| 🟢 `query:Score.Participants` | `output.attended_games_while_recognized` | — | `u32` |",
-        "| 🟢 `tx:Sudo.sudo` | `input.call.Parameters.set_parameter.key_value.LitePersonhood.PaidRegistrationThreshold` | — | `[Option<u32>; 1]` |",
-        "|  | `input.call.Parameters.set_parameter.key_value.LitePersonhood.PaidRegistrationPeriod` | — | `[Option<u32>; 1]` |",
-        "|  | `input.call.Parameters.set_parameter.key_value.LitePersonhood.PaidRegistrationsPerPeriod` | — | `[Option<u32>; 1]` |",
-        "|  | `input.call.Parameters.set_parameter.key_value.LitePersonhood.MaxLitePeople` | — | `[Option<u32>; 1]` |",
         "</details>",
         "",
-        "<sub>D: `paseo-individuality` from `0x69e7…7871` · `?` read with `?.` · `†` chain inferred from the pallet</sub>",
+        "<sub>D: `paseo-individuality` from `0x69e7…7871` · `?` read with `?.` · `†` chain inferred from the pallet · `‡` chain of the calls it wraps</sub>",
       ].join("\n"),
     );
   });

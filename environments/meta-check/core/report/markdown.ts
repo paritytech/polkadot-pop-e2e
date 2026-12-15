@@ -71,9 +71,12 @@ function changedAt(finding: EntryFinding): string {
 const levels = (before: Level, after: Level, emphasise: boolean): string =>
   `${before} → ${emphasise ? `**${after}**` : after}`;
 
+// How the chain was found, when the code does not name it.
+const PLACED_BY = { chain: "", pallet: " †", wrapped: " ‡" };
+
 function entryName(finding: EntryFinding): string {
   const { selector, optional, placedBy } = finding.requirement;
-  return `${code(selector)}${optional ? " ?" : ""}${placedBy === "pallet" ? " †" : ""}`;
+  return `${code(selector)}${optional ? " ?" : ""}${PLACED_BY[placedBy]}`;
 }
 
 const ENTRY_TABLE = ["| Entry | Live → candidate | Read at |", "|---|---|---|"];
@@ -347,6 +350,7 @@ export default function renderMarkdown(run: Run): string {
     "",
     ...run.reports.flatMap(chainSection),
     ...unplaced(run.unplaced),
-    `<sub>D: ${descriptors.join(", ")} · ${code("?")} read with ${code("?.")} · ${code("†")} chain inferred from the pallet</sub>`,
+    `<sub>D: ${descriptors.join(", ")} · ${code("?")} read with ${code("?.")} · ${code("†")} chain inferred from the pallet · ` +
+      `${code("‡")} chain of the calls it wraps</sub>`,
   ].join("\n");
 }

@@ -59,6 +59,74 @@ describe("buildRequirements", { skip }, () => {
     });
   });
 
+  describe("a call that is given calls", () => {
+    const AUTHORIZE = `api.tx.TransactionStorage.authorize_account(x)`;
+
+    it("goes where the calls it wraps go, not wherever its own pallet is", async () => {
+      const set = buildRequirements(await paseo(), accessesOf(`api.tx.Sudo.sudo({ call: ${AUTHORIZE}.decodedCall });`));
+      assert.deepEqual(placement(set), {
+        individuality: [],
+        assetHub: [],
+        bulletin: ["tx:Sudo.sudo wrapped", "tx:TransactionStorage.authorize_account pallet"],
+      });
+      // On People: only People has Coinage. On every chain: all of them have System.
+      const onPeople = buildRequirements(await paseo(), accessesOf(`api.tx.Sudo.sudo({ call: api.tx.Coinage.transfer(x).decodedCall });`));
+      assert.deepEqual(placement(onPeople).individuality, ["tx:Coinage.transfer pallet", "tx:Sudo.sudo wrapped"]);
+      assert.deepEqual([placement(onPeople).assetHub, placement(onPeople).bulletin], [[], []]);
+      const anywhere = buildRequirements(await paseo(), accessesOf(`api.tx.Sudo.sudo({ call: api.tx.System.remark(x).decodedCall });`));
+      assert.deepEqual(placement(anywhere).assetHub, ["tx:Sudo.sudo wrapped", "tx:System.remark pallet"]);
+    });
+
+    it("is not placed when the calls it wraps are on a chain this run does not check", async () => {
+      const { individuality, assetHub } = await paseo();
+      const set = buildRequirements({ individuality, assetHub }, accessesOf(`api.tx.Sudo.sudo({ call: ${AUTHORIZE}.decodedCall });`));
+      assert.deepEqual(placement(set), { individuality: [], assetHub: [] });
+      assert.deepEqual(set.unplaced.map((u) => u.selector), ["tx:Sudo.sudo", "tx:TransactionStorage.authorize_account"]);
+    });
+
+    it("follows a call inside a call inside a call, and a helper as bulletin-sdk's", async () => {
+      const nested = `api.tx.Sudo.sudo({ call: api.tx.Utility.batch({ calls: [${AUTHORIZE}.decodedCall] }).decodedCall });`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(nested))), {
+        individuality: [],
+        assetHub: [],
+        bulletin: ["tx:Sudo.sudo wrapped", "tx:TransactionStorage.authorize_account pallet", "tx:Utility.batch wrapped"],
+      });
+      const helper = `class Client {
+        maybeSudo(tx) { return this.api.tx.Sudo.sudo({ call: tx.decodedCall }); }
+        authorize(x) { return this.maybeSudo(this.${AUTHORIZE}); }
+      }`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(helper))).individuality, []);
+    });
+
+    it("keeps the chain its code names", async () => {
+      const set = buildRequirements(await paseo(), accessesOf(`chain.assetHub.tx.Sudo.sudo({ call: api.tx.Coinage.transfer(x).decodedCall });`));
+      assert.deepEqual(placement(set).assetHub, ["tx:Sudo.sudo chain"]);
+      assert.deepEqual(placement(set).individuality, ["tx:Coinage.transfer pallet"]);
+    });
+
+    it("goes by its pallet, as before, when the calls it wraps could not all be followed", async () => {
+      const everywhere = { individuality: ["tx:Sudo.sudo pallet"], assetHub: ["tx:Sudo.sudo pallet"], bulletin: ["tx:Sudo.sudo pallet"] };
+      const imported = `import { inner } from "./other";\napi.tx.Sudo.sudo({ call: inner.decodedCall });`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(imported))), everywhere);
+      const noCaller = `export const wrap = (api, tx) => api.tx.Sudo.sudo({ call: tx.decodedCall });`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(noCaller))), everywhere);
+    });
+
+    it("puts an entry that is only referred to with the calls of that entry in its file", async () => {
+      const probe = `if (!api.tx.Sudo?.sudo) throw new Error("no sudo");`;
+      const set = buildRequirements(await paseo(), accessesOf(`${probe}\napi.tx.Sudo.sudo({ call: ${AUTHORIZE}.decodedCall });`));
+      assert.deepEqual(placement(set).individuality, []);
+      assert.deepEqual(set.chains[2]?.entries.find((e) => e.selector === "tx:Sudo.sudo")?.accesses.map((a) => a.line), [1, 2]);
+      // With no such call to go with: by its pallet.
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(probe))).individuality, ["tx:Sudo.sudo pallet"]);
+    });
+
+    it("follows only a field that takes a call: bytes made from a call may be for another chain, as in XCM", async () => {
+      const set = buildRequirements(await paseo(), accessesOf(`api.tx.System.remark({ remark: ${AUTHORIZE}.getEncodedData() });`));
+      assert.deepEqual(placement(set).individuality, ["tx:System.remark pallet"]);
+    });
+  });
+
   it("keeps the reads no chain takes", async () => {
     const set = buildRequirements(await paseo(), accessesOf(`api.tx.NoSuchPallet.go(x);`));
     assert.deepEqual(set.unplaced.map((u) => u.selector), ["tx:NoSuchPallet.go"]);
@@ -119,9 +187,12 @@ describe("buildRequirements", { skip }, () => {
     const set = buildRequirements(await paseo("0.42.0"), RuntimeAccesses.scan(packagesOf("0.42.0")));
     assert.deepEqual(
       set.chains.map((c) => `${c.chain} ${c.entries.length}`),
-      ["individuality 53", "assetHub 18", "bulletin 6"],
+      ["individuality 52", "assetHub 17", "bulletin 6"],
     );
     assert.deepEqual(set.unplaced, []);
+    // cloud-storage wraps a Bulletin call in Sudo.sudo: a requirement on Bulletin only.
+    const sudo = set.chains.map((c) => c.entries.find((e) => e.selector === "tx:Sudo.sudo")?.placedBy);
+    assert.deepEqual(sudo, [undefined, undefined, "wrapped"]);
     const people = set.chains[0]?.entries ?? [];
     // Read with `?.`, which guards nothing: the typed API is a Proxy.
     assert.equal(people.find((e) => e.selector === "query:NetworkSuffix.NetworkSuffix")?.optional, true);

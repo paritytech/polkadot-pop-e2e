@@ -250,12 +250,19 @@ function encodesAlike(live: MetadataView, candidate: MetadataView) {
  * other does not, the places where a type was replaced by another (another kind, width or
  * length), fields that moved within a struct, and variants whose index changed. Either side
  * can be absent, for a type only the other runtime has. A type both sides use under several
- * paths is reported under each.
+ * paths is reported under each. `withoutCalls`: stop where both sides reach their runtime's
+ * call type, for what the SDK encodes; see `MetadataView.argumentNode`.
  */
 export default function compareTypes(live: MetadataView, candidate: MetadataView) {
   const alike = encodesAlike(live, candidate);
+  const isCallType = (view: MetadataView, type: Var): boolean => "id" in type && type.id === view.callType;
 
-  return function changes(path: TypePath, before: Var | null | undefined, after: Var | null | undefined): TypeChange[] {
+  return function changes(
+    path: TypePath,
+    before: Var | null | undefined,
+    after: Var | null | undefined,
+    withoutCalls = false,
+  ): TypeChange[] {
     const found: TypeChange[] = [];
     // The pairs being walked: a recursive type meets itself again, already being compared.
     const walking = new Map<Var, Set<Var>>();
@@ -270,6 +277,7 @@ export default function compareTypes(live: MetadataView, candidate: MetadataView
       if (!from && !to) return;
       if (!from) return push({ path: at, status: "added", before: null, after: describe(candidate, to as Var) });
       if (!to) return push({ path: at, status: "removed", before: describe(live, from), after: null });
+      if (withoutCalls && isCallType(live, from) && isCallType(candidate, to)) return;
       if (alike(from, to) || walking.get(from)?.has(to)) return;
       if (differsInItself(from, to)) {
         let texts: [string, string] = [fullName(live, from), fullName(candidate, to)];

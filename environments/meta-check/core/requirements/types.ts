@@ -9,8 +9,11 @@ export interface Requirement {
   /** D's entry for this selector: the types the SDK was built against. Null when D lacks it. */
   expected: Entry | null;
   accesses: RuntimeAccess[];
-  /** Explicit chain access, or inferred from the descriptor's pallet/runtime API. */
-  placedBy: "chain" | "pallet";
+  /**
+   * How the chain was found: named in the code, or inferred from the descriptor's
+   * pallet/runtime API, or, for a call that is given calls, the chain of those calls.
+   */
+  placedBy: "chain" | "pallet" | "wrapped";
   /** Every access is written with `?.`. Shown in the report only: `?.` guards nothing on polkadot-api's typed API. */
   get optional(): boolean;
 }
@@ -29,6 +32,6 @@ export interface Requirements {
 /** R: the requirements for each chain the caller gave a descriptor for. */
 export interface RequirementSet {
   chains: Requirements[];
-  /** Accesses no chain took: their chain has no descriptor, or no descriptor has their pallet. */
+  /** Accesses no chain took: their chain has no descriptor, no descriptor has their pallet, or the calls they wrap went nowhere. */
   unplaced: RuntimeAccess[];
 }

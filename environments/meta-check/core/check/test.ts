@@ -10,6 +10,9 @@ import type { Requirements } from "../requirements/types.ts";
 import Runtime from "../../inputs/runtime/index.ts";
 import RuntimeAccesses from "../../inputs/runtime-access/index.ts";
 import MetadataView from "../../model/metadata-view/index.ts";
+import type { Selector } from "../../model/types.ts";
+import type { Requirement } from "../requirements/types.ts";
+import { entryLevel } from "./entry.ts";
 import { pipelineLevel } from "./pipeline.ts";
 import check from "./index.ts";
 
@@ -67,6 +70,67 @@ describe("pipelineLevel", () => {
 
   it("grades the types of an extension both have, wherever the runtime puts it", () => {
     assert.deepEqual(level(view(["A", U32], ["B"]), view(["B"], ["A", STR])), { level: "Incompatible", retyped: ["A"] });
+  });
+});
+
+/**
+ * Metadata with two pallets: `A.go(x)`, and `W`, whose `wrap(call)` and `wrap_as(who, call)`
+ * take any call of the runtime. `x` and `who` have the types given.
+ */
+const withCalls = ({ x = U32, who = U32 } = {}) => {
+  const [A_CALLS, W_CALLS, CALL, EXTRINSIC] = [5, 6, 7, 8];
+  const field = (type: number, name?: string) => ({ name, type, typeName: undefined, docs: [] });
+  const variants = (...list: [name: string, fields: ReturnType<typeof field>[]][]): Def => ({
+    tag: "variant",
+    value: list.map(([name, fields], index) => ({ name, fields, index, docs: [] })),
+  });
+  const defs: [id: number, def: Def][] = [
+    [A_CALLS, variants(["go", [field(x, "x")]])],
+    [W_CALLS, variants(["wrap", [field(CALL, "call")]], ["wrap_as", [field(who, "who"), field(CALL, "call")]])],
+    [CALL, variants(["A", [field(A_CALLS)]], ["W", [field(W_CALLS)]])],
+    [EXTRINSIC, { tag: "tuple", value: [] }],
+  ];
+  // The extrinsic type names the call type, as its `Call` parameter.
+  const params = (id: number) => (id === EXTRINSIC ? [{ name: "Call", type: CALL }] : []);
+  const lookup = [...LOOKUP, ...defs.map(([id, def]) => ({ id, path: [], params: params(id), def, docs: [] }))];
+  const pallet = (name: string, calls: number, index: number) => ({
+    name,
+    storage: undefined,
+    calls,
+    events: undefined,
+    constants: [],
+    errors: undefined,
+    index,
+    docs: [],
+  });
+  const value: V14 = {
+    lookup,
+    pallets: [pallet("A", A_CALLS, 0), pallet("W", W_CALLS, 1)],
+    extrinsic: { type: EXTRINSIC, version: 4, signedExtensions: [] },
+    type: NONE,
+    apis: [],
+  };
+  return new MetadataView(metadata.enc({ magicNumber: 0x6174656d, metadata: { tag: "v14", value } }));
+};
+
+describe("entryLevel on a call that takes a call", () => {
+  const level = (selector: Selector, descriptor: MetadataView, runtime: MetadataView) => {
+    const requirement = { selector, direction: "encode", expected: descriptor.entry(selector) ?? null } as Requirement;
+    return entryLevel(requirement, descriptor, runtime, new Map());
+  };
+
+  it("leaves the call inside out: a changed call breaks its own entry, not the one it is passed in", () => {
+    const [descriptor, runtime] = [withCalls(), withCalls({ x: STR })];
+    assert.equal(descriptor.callType, 7);
+    assert.equal(level("tx:A.go", descriptor, runtime), "Incompatible");
+    assert.equal(level("tx:W.wrap", descriptor, runtime), "Identical");
+    assert.equal(level("tx:W.wrap_as", descriptor, runtime), "Identical");
+  });
+
+  it("still grades the outer call's own fields", () => {
+    const [descriptor, runtime] = [withCalls(), withCalls({ who: STR })];
+    assert.equal(level("tx:W.wrap_as", descriptor, runtime), "Incompatible");
+    assert.equal(level("tx:W.wrap", descriptor, runtime), "Identical");
   });
 });
 

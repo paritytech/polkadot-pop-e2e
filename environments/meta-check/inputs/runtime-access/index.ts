@@ -105,12 +105,12 @@ export default class RuntimeAccesses {
         if (!pkg) throw new Error(`${file}: no package.json above it`);
         if (pkg.name === DESCRIPTORS) continue;
 
-        const fileReads = readsIn(file, fs.readFileSync(file, "utf8"));
         const reportedFile = multipleRoots
           ? path.join(pkg.name, path.relative(pkg.dir, file))
           : relativeFile;
+        const fileReads = readsIn(file, fs.readFileSync(file, "utf8"), reportedFile);
 
-        accesses.push(...fileReads.map((read) => ({ ...read, file: reportedFile })));
+        accesses.push(...fileReads);
 
         const packageScan = scanByPackage.get(pkg.name) ?? { pkg, hasAccesses: false };
         packageScan.hasAccesses ||= fileReads.length > 0;

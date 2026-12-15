@@ -7,6 +7,7 @@
 //   `change`: how A and A' differ in it, or null: `status` and, where its types differ,
 //   `types[]` (`path`, `status`, `before`, `after`), up to 100 for its input and 100 for its
 //   output; `truncated` when there were more. Entry paths start with `input` or `output`.
+//   `placedBy`: how its chain was found. `wraps`: the calls the SDK passes inside it.
 // - `pipelines[]`: each transaction extension version, graded the same way, with the
 //   identifier lists `expected` (D's), `live` and `candidate`. `retypedFromSdk`: identifiers
 //   whose types on A' are not Identical to D's. `change`: A against A', or null: the
@@ -32,6 +33,10 @@ const access = ({ selector, chain, optional, file, line }: RuntimeAccess) => ({
 });
 
 const types = (list: TypeChange[]) => list.map(({ path, status, before, after }) => ({ path, status, before, after }));
+
+/** The calls found inside these calls' arguments, each once. */
+const wrapped = (accesses: RuntimeAccess[]): string[] =>
+  [...new Set(accesses.flatMap(({ wraps = {} }) => Object.values(wraps).flatMap(({ calls }) => calls.map((call) => call.selector))))].sort();
 
 const entryChange = (change: EntryChange | null) =>
   change && { status: change.status, types: types(change.types), truncated: change.truncated };
@@ -67,6 +72,7 @@ export default function toJson(run: Run) {
         direction: requirement.direction,
         optional: requirement.optional,
         placedBy: requirement.placedBy,
+        wraps: wrapped(requirement.accesses),
         uses: requirement.accesses.map(({ file, line }) => ({ file, line })),
       })),
       pipelines: report.pipelines.map(({ version, verdict, before, after, expected, live, candidate, retypedFromSdk, change }) => ({

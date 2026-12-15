@@ -40,6 +40,10 @@ const access = {
 };
 ```
 
+For `Sudo.sudo({ call: tx.decodedCall })`, [the tracer](inputs/runtime-access/trace.ts) looks for the calls that produced `tx`.
+It scans one file at a time, so it can miss callers of an exported helper in other files.
+It resolves `this.build()` in the enclosing class, even when a subclass overrides `build`.
+
 ### Requirements Module
 
 Once accesses are assigned to chains, `buildRequirements` creates one `Requirement` per chain and selector. This lets us check each entry once per chain while keeping every source location
@@ -64,7 +68,7 @@ Here we need to account for multiple cases:
 2. **Chain detected, descriptor present, entry not found:** keep the requirement with `expected: null`; the checker can only check whether the runtime has the entry.
 3. **Chain detected, descriptor not supplied:** keep the access in `unplaced`. The chain might simply be outside this run.
 4. **Chain not detected**
-   - **4.1 Find matching chains.** Consider every supplied descriptor. If it contains the pallet or runtime API named in the selector, include its chain. If none match, put the access in `unplaced`.
+   - **4.1 Find matching chains.** If the tracer followed all the calls a transaction wraps, use their chains. Otherwise, include each chain whose descriptor contains the pallet or runtime API named in the selector. If none match, put the access in `unplaced`.
    - **4.2 Look up the entry on each matching chain.** Use the full selector to find the entry in that chain’s descriptor. If the entry is found, store it as `expected`. If not, still create the requirement, but set `expected: null`.
 
 The builder returns a `RequirementSet` with two fields: `chains`, the requirements grouped by chain, and `unplaced`, the accesses that couldn’t be assigned.

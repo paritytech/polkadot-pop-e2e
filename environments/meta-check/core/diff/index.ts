@@ -38,7 +38,8 @@ function entryChange(selector: Selector, live: Runtime, candidate: Runtime, chan
   const onCandidate = candidate.entry(selector)?.encoding;
   const before = onLive ?? NOTHING;
   const after = onCandidate ?? NOTHING;
-  const { types, truncated } = listed(changes("input", before.input, after.input), changes("output", before.output, after.output));
+  // The SDK encodes the input: a call passed inside it is an entry of its own.
+  const { types, truncated } = listed(changes("input", before.input, after.input, true), changes("output", before.output, after.output));
 
   let status: ChangeStatus;
   if (onLive && onCandidate) {

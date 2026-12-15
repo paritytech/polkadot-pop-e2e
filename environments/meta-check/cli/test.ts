@@ -177,6 +177,11 @@ describe("report", { skip }, () => {
       run.reports.map((r) => `${r.chain} ${r.descriptor.chain} ${r.entries.filter((e) => e.verdict === "breaking").length}`),
       ["individuality paseo-individuality 1", "assetHub paseo-asset-hub 0"],
     );
+    // Bulletin is not upgraded here: its reads are on no checked chain, and so is the Sudo.sudo that wraps one of its calls.
+    assert.deepEqual(
+      run.unplaced.map((u) => u.selector),
+      ["query:TransactionStorage.Authorizations", "tx:Sudo.sudo", "tx:TransactionStorage.authorize_account", "tx:Sudo.sudo", "query:TransactionStorage.Transactions"],
+    );
   });
 
   it("takes a descriptor by name instead of by endpoint", async () => {

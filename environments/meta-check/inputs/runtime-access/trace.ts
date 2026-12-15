@@ -1,0 +1,400 @@
+import ts from "typescript";
+import type { Carried, RuntimeAccess } from "./types.ts";
+
+/** Both `tx = value` and `for (tx of list)` give an existing target a new value. */
+export interface Assignment {
+  target: ts.Expression;
+  source: ts.Expression;
+}
+
+/** What reads.ts found in one source file. */
+export interface Found {
+  checker: ts.TypeChecker;
+  /** Transaction builders such as api.tx.Sudo.sudo, indexed by their source expression. */
+  builders: ReadonlyMap<ts.Node, RuntimeAccess>;
+  /** Names and property accesses that could refer to a helper. */
+  references: readonly ts.Expression[];
+  calls: readonly ts.CallExpression[];
+  assignments: readonly Assignment[];
+}
+
+const MAX_DEPTH = 12;
+
+const NO_CALLS: Carried = { calls: [], complete: true };
+const UNKNOWN: Carried = { calls: [], complete: false };
+
+/**
+ * Set `wraps` on each transaction the SDK builds, grouped by argument field.
+ * For `Sudo.sudo({ call: tx.decodedCall })`, link `call` to the builder that produced `tx`
+ * so the chain check can place both transactions on the same chain.
+ */
+export function recordWraps(found: Found): void {
+  for (const call of found.calls) {
+    const transaction = transactionFor(call, found);
+    if (!transaction) continue;
+
+    const wraps = (transaction.wraps ??= {});
+    for (const [field, value] of argumentFields(call.arguments[0])) {
+      const result = traceField(value, found);
+      if (result.complete && result.calls.length === 0) continue;
+
+      // A builder saved in a variable can be called more than once.
+      const previous = wraps[field];
+      wraps[field] = previous ? merge([previous, result]) : result;
+    }
+  }
+}
+
+/** Find the builder used by a call, either directly or through a variable like `const sudo = api.tx.Sudo.sudo`. */
+function transactionFor(call: ts.CallExpression, found: Found): RuntimeAccess | undefined {
+  const callee = unwrap(call.expression);
+  const direct = found.builders.get(callee);
+  if (direct || !ts.isIdentifier(callee)) return direct;
+
+  const symbol = found.checker.getSymbolAtLocation(callee);
+  const declaration = singleDeclaration(symbol);
+  if (!symbol || !declaration || !ts.isVariableDeclaration(declaration)) return undefined;
+  const alias = declaration.initializer && found.builders.get(unwrap(declaration.initializer));
+  return alias && writesTo(symbol, found).length === 0 ? alias : undefined;
+}
+
+type Field = [name: string, value: ts.Expression];
+
+/** Pair each field name with its value. Use `*` for the whole argument if any field can't be named. */
+function argumentFields(argument: ts.Expression | undefined): Field[] {
+  if (!argument) return [];
+  const object = unwrap(argument);
+  if (!ts.isObjectLiteralExpression(object)) return [["*", argument]];
+
+  const fields: Field[] = [];
+  for (const property of object.properties) {
+    const { name } = property;
+    const value = propertyValue(property);
+    if (!name || !value || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) return [["*", argument]];
+    fields.push([name.text, value]);
+  }
+  return fields;
+}
+
+/** Extract the value from an object property, including shorthand `{ call }` and spreads `{ ...args }`. */
+function propertyValue(property: ts.ObjectLiteralElementLike): ts.Expression | undefined {
+  if (ts.isPropertyAssignment(property)) return property.initializer;
+  if (ts.isShorthandPropertyAssignment(property)) return property.name;
+  if (ts.isSpreadAssignment(property)) return property.expression;
+  return undefined;
+}
+
+/** Keep each call once. If any source is unknown, the combined trace is incomplete. */
+function merge(results: Carried[]): Carried {
+  return {
+    calls: [...new Set(results.flatMap((result) => result.calls))],
+    complete: results.every((result) => result.complete),
+  };
+}
+
+type Follow = (source: ts.Expression | undefined) => Carried;
+
+/**
+ * Trace one field back to all the transactions that could supply its value.
+ * If we lose track of a value, keep the calls we found and set `complete` to false.
+ */
+function traceField(field: ts.Expression, found: Found): Carried {
+  const visited = new Set<ts.Expression>();
+
+  /** Visit each expression once per field to avoid cycles. */
+  function visit(expression: ts.Expression | undefined, depth: number): Carried {
+    if (!expression || depth > MAX_DEPTH) return UNKNOWN;
+    const value = unwrap(expression);
+
+    if (visited.has(value)) return NO_CALLS;
+    visited.add(value);
+
+    const follow: Follow = (source) => visit(source, depth + 1);
+    if (ts.isCallExpression(value)) return traceCall(value, found, follow);
+    if (ts.isIdentifier(value)) return traceName(value, found, follow);
+    if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) return follow(value.expression);
+    if (ts.isAwaitExpression(value) || ts.isSpreadElement(value)) return follow(value.expression);
+
+    if (ts.isConditionalExpression(value)) return merge([follow(value.whenTrue), follow(value.whenFalse)]);
+    if (ts.isBinaryExpression(value)) return traceBinary(value, follow);
+    if (ts.isArrayLiteralExpression(value)) return merge(value.elements.map(follow));
+    if (ts.isObjectLiteralExpression(value)) return merge(value.properties.map((prop) => follow(propertyValue(prop))));
+
+    if (ts.isLiteralExpression(value) || ts.isTemplateExpression(value)) return NO_CALLS;
+    if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(value.kind)) {
+      return NO_CALLS;
+    }
+    return UNKNOWN;
+  }
+
+  return visit(field, 0);
+}
+
+/** Trace whichever side can supply the result. For `a ?? b`, either side can. */
+function traceBinary(value: ts.BinaryExpression, follow: Follow): Carried {
+  const operator = value.operatorToken.getText();
+  if (["??", "||", "&&"].includes(operator)) return merge([follow(value.left), follow(value.right)]);
+  if (operator === "," || operator === "=") return follow(value.right);
+  return NO_CALLS;
+}
+
+/**
+ * Stop at a transaction builder or follow what a local helper returns.
+ * For methods like `map` and `concat`, trace both the list and the arguments.
+ */
+function traceCall(call: ts.CallExpression, found: Found, follow: Follow): Carried {
+  const transaction = transactionFor(call, found);
+  if (transaction) return { calls: [transaction], complete: true };
+
+  const callee = unwrap(call.expression);
+  if (ts.isIdentifier(callee)) return traceReturns(localFunction(callee, found), follow);
+  if (!ts.isPropertyAccessExpression(callee)) return UNKNOWN;
+  if (unwrap(callee.expression).kind === ts.SyntaxKind.ThisKeyword) {
+    return traceReturns(classMethod(callee, found), follow);
+  }
+
+  const inputs = call.arguments.map((arg) => (isFunctionLiteral(arg) ? traceReturns(arg, follow) : follow(arg)));
+  return merge([follow(callee.expression), ...inputs]);
+}
+
+/** Trace every value a function can return, including the implicit return of an arrow function. */
+function traceReturns(fn: ts.FunctionLikeDeclaration | undefined, follow: Follow): Carried {
+  // A generator supplies the values it yields. Its return value can be different.
+  if (!fn?.body || fn.asteriskToken) return UNKNOWN;
+  if (!ts.isBlock(fn.body)) return follow(fn.body);
+
+  const results: Carried[] = [];
+
+  /** Collect returns from this function only, skipping nested functions. */
+  function visit(node: ts.Node): void {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) && node.expression) results.push(follow(node.expression));
+    ts.forEachChild(node, visit);
+  }
+  ts.forEachChild(fn.body, visit);
+  return merge(results);
+}
+
+/** Resolve the variable behind `{ call }` whether the shorthand reads or assigns it. */
+function variableSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+  return ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checker.getSymbolAtLocation(name);
+}
+
+/** With multiple declarations like `var tx = a; var tx = b;`, we can't rely on the first one. */
+function singleDeclaration(symbol: ts.Symbol | undefined): ts.Declaration | undefined {
+  const declarations = symbol?.declarations;
+  return declarations?.length === 1 ? declarations[0] : undefined;
+}
+
+/** Trace a variable or parameter to its initial value, defaults and later writes. */
+function traceName(name: ts.Identifier, found: Found, follow: Follow): Carried {
+  if (name.text === "undefined") return NO_CALLS;
+  const symbol = variableSymbol(name, found.checker);
+  let declaration = singleDeclaration(symbol);
+  if (!symbol || !declaration) return UNKNOWN;
+
+  // Keep the original symbol for writes to `call` in `let { call = fallback } = options`.
+  const defaults: ts.Expression[] = [];
+  while (ts.isBindingElement(declaration)) {
+    if (declaration.initializer) defaults.push(declaration.initializer);
+    declaration = declaration.parent.parent;
+  }
+
+  const sources: Carried[] = [];
+  if (ts.isParameter(declaration)) {
+    sources.push(traceArguments(declaration, found, follow));
+  } else if (ts.isVariableDeclaration(declaration)) {
+    if (ts.isCatchClause(declaration.parent) || isDeclaredElsewhere(declaration)) return UNKNOWN;
+    const loop = declaration.parent.parent;
+    if (ts.isForOfStatement(loop)) sources.push(follow(loop.expression));
+  } else {
+    return UNKNOWN;
+  }
+
+  if (declaration.initializer) sources.push(follow(declaration.initializer));
+  sources.push(...defaults.map(follow));
+  sources.push(...writesTo(symbol, found).map(follow));
+  return merge(sources);
+}
+
+/** Match only the targets in a pattern. In `({ call: tx } = options)`, the write is to `tx`. */
+function matchesTarget(target: ts.Expression, matches: (value: ts.Expression) => boolean): boolean {
+  const pattern = unwrap(target);
+  if (ts.isObjectLiteralExpression(pattern)) {
+    return pattern.properties.some((property) => {
+      const field = propertyValue(property);
+      return field !== undefined && matchesTarget(field, matches);
+    });
+  }
+  if (ts.isArrayLiteralExpression(pattern)) return pattern.elements.some((item) => matchesTarget(item, matches));
+  if (ts.isSpreadElement(pattern)) return matchesTarget(pattern.expression, matches);
+  if (ts.isBinaryExpression(pattern) && pattern.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return matchesTarget(pattern.left, matches);
+  }
+  return matches(pattern);
+}
+
+/** Find values assigned to a variable or added to its contents, as in `list[0] = tx` and `list.push(tx)`. */
+function writesTo(symbol: ts.Symbol, { checker, assignments, calls }: Found): ts.Expression[] {
+  /** Match the variable itself or one of its properties, such as `list[0]`. */
+  function isVariableOrMember(target: ts.Expression): boolean {
+    let root = unwrap(target);
+    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+    return ts.isIdentifier(root) && variableSymbol(root, checker) === symbol;
+  }
+
+  const values: ts.Expression[] = [];
+  for (const { target, source } of assignments) {
+    if (matchesTarget(target, isVariableOrMember)) values.push(source);
+  }
+  for (const call of calls) {
+    const callee = unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !["push", "unshift"].includes(callee.name.text)) continue;
+    if (isVariableOrMember(callee.expression)) values.push(...call.arguments);
+  }
+  return values;
+}
+
+/**
+ * Trace the arguments that callers pass to a parameter.
+ * For an inline callback like `list.map(tx => tx.decodedCall)`, follow `list` to find `tx`.
+ */
+function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow: Follow): Carried {
+  const fn = parameter.parent;
+  if (isFunctionLiteral(fn) && ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn)) {
+    const callee = unwrap(fn.parent.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return UNKNOWN;
+    const otherArgs = fn.parent.arguments.filter((arg) => arg !== fn);
+    return merge([callee.expression, ...otherArgs].map(follow));
+  }
+
+  const callers = callersOf(fn, found);
+  if (callers.length === 0) return UNKNOWN;
+  const index = fn.parameters.indexOf(parameter);
+  const sources: ts.Expression[] = [];
+  for (const { arguments: args } of callers) {
+    // A spread can shift the position of every argument after it.
+    if (args.some(ts.isSpreadElement)) sources.push(...args);
+    else if (parameter.dotDotDotToken) sources.push(...args.slice(index));
+    else if (args[index]) sources.push(args[index]);
+  }
+  return merge(sources.map(follow));
+}
+
+/** Find calls in this file. Match local functions by their declaration and methods by name alone. */
+function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression[] {
+  const owner = isFunctionLiteral(fn) ? fn.parent : fn;
+  if (ts.isMethodDeclaration(owner) || ts.isPropertyDeclaration(owner) || ts.isPropertyAssignment(owner)) {
+    const { name } = owner;
+    if (!ts.isIdentifier(name) && !ts.isPrivateIdentifier(name)) return [];
+    return directCalls(found, (node) => ts.isPropertyAccessExpression(node) && node.name.text === name.text);
+  }
+
+  if (!ts.isFunctionDeclaration(owner) && !ts.isVariableDeclaration(owner)) return [];
+  const { name } = owner;
+  if (!name || !ts.isIdentifier(name)) return [];
+  const symbol = found.checker.getSymbolAtLocation(name);
+  if (!symbol) return [];
+  return directCalls(found, (node) =>
+    ts.isIdentifier(node) && node !== name && !isExport(node) && variableSymbol(node, found.checker) === symbol,
+  );
+}
+
+/** `export { wrap }` and `export default wrap` only name the helper. Calls from other files are not seen either way. */
+function isExport(name: ts.Identifier): boolean {
+  return ts.isExportSpecifier(name.parent) || ts.isExportAssignment(name.parent);
+}
+
+/**
+ * Trust explicit calls only when every reference is a direct call.
+ * Even `const alias = wrap` can hide arguments passed through `alias`.
+ */
+function directCalls({ calls, references }: Found, matches: (node: ts.Expression) => boolean): ts.CallExpression[] {
+  const sites = calls.filter((call) => matches(unwrap(call.expression)));
+  if (sites.length === 0) return [];
+
+  const callees = new Set(sites.map((call) => unwrap(call.expression)));
+  const hasIndirectUse = references.some((node) => !callees.has(node) && matches(node));
+  return hasIndirectUse ? [] : sites;
+}
+
+/** Follow a local helper only if the name still refers to its original definition. */
+function localFunction(name: ts.Identifier, found: Found): ts.FunctionLikeDeclaration | undefined {
+  const symbol = found.checker.getSymbolAtLocation(name);
+  const fn = singleDeclaration(symbol);
+  if (!symbol || !fn || writesTo(symbol, found).length > 0) return undefined;
+  if (ts.isFunctionDeclaration(fn)) return fn;
+  if (ts.isVariableDeclaration(fn) && fn.initializer && isFunctionLiteral(fn.initializer)) return fn.initializer;
+  return undefined;
+}
+
+/** Read a class member's name when it is written directly or as a string literal. */
+function memberName(name: ts.PropertyName | undefined): string | undefined {
+  if (!name) return undefined;
+  if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) return name.text;
+  const key = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
+  return ts.isStringLiteralLike(key) ? key.text : undefined;
+}
+
+/** Match writes to `x.build` or `x["build"]` on any object in the file. */
+function writesProperty(name: string, assignments: readonly Assignment[]): boolean {
+  const matches = (target: ts.Expression): boolean => {
+    if (ts.isPropertyAccessExpression(target)) return target.name.text === name;
+    if (!ts.isElementAccessExpression(target)) return false;
+    const key = unwrap(target.argumentExpression);
+    return ts.isStringLiteralLike(key) && key.text === name;
+  };
+  return assignments.some(({ target }) => matchesTarget(target, matches));
+}
+
+/**
+ * Follow `this.build()` only if the class has one implementation and no write replaces it.
+ * A subclass can still override the method at runtime.
+ */
+function classMethod(callee: ts.PropertyAccessExpression, { assignments }: Found): ts.FunctionLikeDeclaration | undefined {
+  const owner = ts.findAncestor(callee, ts.isClassLike);
+  if (!owner) return undefined;
+
+  const name = callee.name.text;
+  const members = owner.members.filter((member) => {
+    if (ts.isMethodDeclaration(member) && !member.body) return false; // Overload signature.
+    return memberName(member.name) === name;
+  });
+  const [member] = members;
+  if (members.length !== 1 || !member || writesProperty(name, assignments)) return undefined;
+
+  if (ts.isMethodDeclaration(member)) return member;
+  if (ts.isPropertyDeclaration(member) && member.initializer && isFunctionLiteral(member.initializer)) {
+    return member.initializer;
+  }
+  return undefined;
+}
+
+/** Check for `declare` on the variable or an enclosing block like `declare global`. */
+function isDeclaredElsewhere(declaration: ts.VariableDeclaration): boolean {
+  const hasDeclare = (node: ts.Node): boolean => {
+    if (!ts.canHaveModifiers(node)) return false;
+    return ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword) ?? false;
+  };
+  return ts.findAncestor(declaration, hasDeclare) !== undefined;
+}
+
+/** Recognize arrow functions and `function` expressions that can be passed as values. */
+function isFunctionLiteral(node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression {
+  return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
+/** Strip parentheses and TypeScript assertions that leave the runtime value unchanged. */
+function unwrap(expression: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isNonNullExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isSatisfiesExpression(expression)
+  ) {
+    expression = expression.expression;
+  }
+  return expression;
+}
