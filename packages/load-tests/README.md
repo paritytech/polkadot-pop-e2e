@@ -392,24 +392,40 @@ tickets, winners and claims.
 
 Off by default. `--watch-draw <n>` with `host --follow-game` keeps n of the run's bots on the
 game's prize draw after they leave their room, as a phone's app opens the draw at the game's end,
-for `--watch-draw-for <s>` (default 60) once the draw can be drawn. In CI it goes in `args`. The
-watchers are players `0..n-1`, which the machines deal among themselves in turn, so each machine
-gets n/machines of them. Each watcher reads the way the app does (jollity-app at individuality-apps
-`01868b21`):
+for `--watch-draw-for <s>` (default 60) once the draw is drawn. In CI it goes in `args`. The
+watchers are the first ghost of each host before any host's second, so they spread over hosts, and
+so over the machines and truapi-host processes that run them: with lite bots, one ghost a host,
+they are players `0..n-1`, n/machines on each machine. Each watcher reads the way the app does
+(jollity-app at individuality-apps `01868b21`):
 
-- it reads the game's draws through its host every 3 s, up to 60 times, until one has tickets and
-  a target (`lib/draw/draw-load.ts`); each read lists every ticket (`Airdrop.Registrations`);
-- then it reads every ticket's name, its own and the winners' first, 6 at a time, one read per
-  ticket (`lib/draw/wheel/names.ts`, `mount.ts`), until its time is up. A read is
-  `@individuality/name-link`'s DotNS lookup, imported rather than copied: `getUserStore` on Asset
-  Hub, and for a ticket with a store its note (`getValue`), then the root's People username or
-  DotNS name. Asset Hub comes through the bot's host provider as the app's does, so on the light
-  client each bot's smoldot syncs Asset Hub too.
+- it loads the draw as the draw page does (`lib/draw/draw-load.ts`, `lib/game-source.ts`). It reads
+  the game's draws, then its own eligibility to claim, through its host, every 3 s while the first
+  draw not over is still being drawn, up to 61 reads. Only `Claiming` and `Clearing…` count as
+  drawn, so it waits through `DrawWinners`, which already has a target. An answer that looks wrong
+  (no draw, a short entry list) is read again after 1, 2 and 4 s, and one failed read ends the
+  load. Each read lists every ticket (`Airdrop.Registrations`);
+- then, for a drawn draw with entries and a target, it reads every ticket's name, its own and the
+  winners' first, 6 at a time, one read per ticket (`lib/draw/wheel/names.ts`, `mount.ts`), until
+  its time is up. A read is `@individuality/name-link`'s DotNS lookup, imported rather than copied:
+  `getUserStore` on Asset Hub, and for a ticket with a store its note (`getValue`), then the root's
+  People username or DotNS name. Asset Hub comes through the bot's host provider as the app's
+  does, so on the light client each bot's smoldot syncs Asset Hub too.
 
-The summary's notes count the draw pages by outcome and the lookups by name-link's reason
-(`no-store`, `named`, …, `no-holder`, `read-failed: <error>`), with their p50 and p95. The watch
-runs after the message window, so it never changes the messages' verdict, and **Host CPU / RSS per
-ghost** doesn't include it. It holds the machines up to 3 minutes plus the watch time longer.
+Unlike the app, a watch ends by a deadline: 3 min 7 s for the load (61 polls 3 s apart and the 1,
+2, 4 s re-reads, the reads' own time included), then the watch time, then 10 s for the name reads
+in flight to land. The app's page polls its 61 times however long each read takes, so when People
+is slow a watcher stops sooner than a phone would and counts `no wheel by the watch's end`. The
+whole watch is over by then, a read that never answers included, which keeps it inside the host's
+deadline, so a watcher can't lose its messages' result.
+
+The summary's notes count the draw loads by outcome (`wheel`, `no draw`, `drawn, no wheel`,
+`draw read failed: <why>`, …) and the lookups by name-link's reason (`no-store`, `named`, …,
+`no-holder`, `read-failed: <why>`), with their p50 and p95. `<why>` is one fixed word, as the app's
+`name.error` (`not-pinned`, `timeout`, `disconnected`, `chain-lost`, `decode`, `other`), or `no
+answer by the watch's end`, which is also the outcome of a lookup still in flight when the watch
+closed. The watch runs after the message window, so it never changes the messages' verdict, and
+**Host CPU / RSS per ghost** doesn't include it. It holds the machines up to 3 min 17 s plus the
+watch time longer.
 
 ### What it costs
 
@@ -423,7 +439,11 @@ the light client against paseo-next-v2 (15 Dec 2026, on an Apple-silicon Mac) to
 | 6 in flight, as the app | 600 | 98 / 198 ms | 54/s | 6.8 ms (38% of a core) |
 
 An idle light client took about 1.2% of a core. So an unhurried bot looks up about 50 names a
-second, not 25, and reads all 7,000 tickets of a crowd's draw in about 2.5 minutes. Real phones
+second, not 25, and reads all 7,000 tickets of a crowd's draw in about 2.5 minutes. On game 432's
+real draw (`Claiming`, 7,003 tickets, every one an account's) one watcher read 258 names in 5 s,
+p50 89 ms, all `no-store`. Reading that draw itself, the 7,003 registrations, took 6 to 8.5 s
+through one light client, so while a draw is still being drawn each watcher's poll is a large
+People read every 3 s. Real phones
 are no slower. In the two days to 15 Dec, the app's `draw.name_lookup` in Sentry counted 25,192
 `no-store` lookups (p50 58 ms, p95 539 ms), 116 `named` and 6 `read-failed`, and no `no-holder`:
 the crowd's tickets are held by accounts without a store.

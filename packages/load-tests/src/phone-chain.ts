@@ -1,6 +1,6 @@
 // The chain traffic a phone's Jollity app makes through its host during a game, for a bot
 // running inside truapi-host: the same SDK and engine calls, on the app's cadence.
-import { dotnsNames, peopleNames, reviveCall } from "@individuality/name-link";
+import type { dotnsNames } from "@individuality/name-link";
 import { createChainEngine, createPeopleClientFromProvider } from "@jollity/game-chain";
 import { chainGenesis, network, productAccount as appProductAccount, type EngineSigner, type GameEngine } from "@jollity/protocol";
 import { getAccountsProvider, getHostChainInfo, getHostProvider, type ProductAccountId } from "@parity/product-sdk-host";
@@ -139,8 +139,15 @@ export async function openNameReader(people: PolkadotClient): Promise<NameReader
   if (!genesis) throw new Error("no Asset Hub genesis: the host's chain discovery didn't answer and the network has none");
   const provider = await getHostProvider(genesis);
   if (!provider) throw new Error("the host serves no Asset Hub");
+  // Loaded here, not with the script: a bot that doesn't watch the draw carries none of it.
+  const { dotnsNames, peopleNames, reviveCall } = await import("@individuality/name-link");
   const assetHub = createClient(provider);
-  return { names: dotnsNames(reviveCall(assetHub), peopleNames(people), appProductAccount()), destroy: () => assetHub.destroy() };
+  try {
+    return { names: dotnsNames(reviveCall(assetHub), peopleNames(people), appProductAccount()), destroy: () => assetHub.destroy() };
+  } catch (error) {
+    assetHub.destroy();
+    throw error;
+  }
 }
 
 /**

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ChainSeats } from "./chain-seats.js";
-import { DRAW_WAIT_MS } from "./draw-watch.js";
+import { watchSpanMs, watchesDraw } from "./draw-watch.js";
 import { hostGhostPlayer, hostMnemonic } from "./keys.js";
 import type { Phase, PhoneModel, SignallingProfile } from "./profile.js";
 import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
@@ -41,15 +41,15 @@ export interface HostGhostPlan {
    * playing, and with video the app's room key, under the app's product account as namespace.
    */
   game?: { seatsPath: string; room?: string };
-  /** With `--watch-draw`, in a game: the players below `watchers` stay on its draw's page `watchMs` once they leave. */
+  /** With `--watch-draw`, in a game, for a process with watchers: who of its ghosts stay on the game's draw once they leave. */
   drawWatch?: DrawWatchPlan;
 }
 
 /** Who watches the game's draw, as the app's draw page reads it, and for how long. */
 export interface DrawWatchPlan {
   gameIndex: number;
-  /** Players `0..watchers-1` of the run watch: the lowest indices, which the shards deal round. */
-  watchers: number;
+  /** The process's ghosts that watch, by ghost index (`watchesDraw`). */
+  ghosts: number[];
   watchMs: number;
 }
 
@@ -154,13 +154,14 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     // With video, the app's topics, which real players use too; stand-in links would send them fake descriptions.
     const appRoom = options.game && run.video ? `g${options.game.index}` : undefined;
     const game = options.game && { seatsPath: join(planDir, "seats.json"), ...(appRoom && { room: appRoom }) };
-    const drawWatch: DrawWatchPlan | undefined =
-      options.game && options.drawWatch && options.drawWatch.watchers > 0 ? { gameIndex: options.game.index, ...options.drawWatch } : undefined;
+    const watch = options.game && options.drawWatch && options.drawWatch.watchers > 0 ? { gameIndex: options.game.index, ...options.drawWatch } : undefined;
     let joined = 0;
     for (const { host, firstAccount, firstPlayer, ghosts } of owned) {
       const name = `host${host}-${firstAccount}`;
       const resultPath = join(workDir, `${name}.result.json`);
       const planPath = join(planDir, `${name}.plan.json`);
+      const watching = watch ? Array.from({ length: ghosts }, (_, ghost) => ghost).filter((ghost) => watchesDraw(firstPlayer + ghost, count, ghostsPerHost, watch.watchers)) : [];
+      const drawWatch: DrawWatchPlan | undefined = watch && watching.length > 0 ? { gameIndex: watch.gameIndex, ghosts: watching, watchMs: watch.watchMs } : undefined;
       const plan: HostGhostPlan = {
         profile: room.profile,
         namespace: appRoom ? options.productId : room.namespace,
@@ -253,9 +254,9 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     return {
       stopSending() {},
       async leave() {
-        // Watchers stay on the draw's page after they leave: its wait for a wheel, then the watch.
-        const watching = drawWatch ? DRAW_WAIT_MS + drawWatch.watchMs : 0;
-        const deadline = room.window.end + run.timing.drainMs + watching + EXIT_GRACE_MS;
+        // Watchers stay on the draw after they leave, for at most watchSpanMs from then.
+        const watchingMs = watch ? watchSpanMs(watch.watchMs) : 0;
+        const deadline = room.window.end + run.timing.drainMs + watchingMs + EXIT_GRACE_MS;
         const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, deadline - Date.now()));
         for (const failure of await Promise.all(exits)) if (failure) bump(failures, failure);
         clearTimeout(timer);

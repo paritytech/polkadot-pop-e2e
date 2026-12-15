@@ -14,7 +14,7 @@ import type { WireStatement } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";
 import { SignallingBot } from "./bot.js";
 import type { ChainSeats } from "./chain-seats.js";
-import { DRAW_WAIT_MS, waitForWheel, watchNames } from "./draw-watch.js";
+import { NAMES_LAND_MS, loadDraw, readError, watchNames, watchSpanMs, withinWatch } from "./draw-watch.js";
 import type { DrawWatchPlan, HostGhostPlan, HostGhostResult } from "./host.js";
 import { communicationIdentifier } from "./keys.js";
 import type { MeasurableStore } from "./measured-store.js";
@@ -22,7 +22,7 @@ import { HealthProbes, openNameReader, openPhoneChain, watchLikeApp, type NameRe
 import { roomOpensAt } from "./profile.js";
 import { tablesOf, timeRounds } from "./seating.js";
 import { SignallingStats, bump } from "./stats.js";
-import { sleep, sleepUntil, withTimeout } from "./time.js";
+import { sleep, sleepUntil } from "./time.js";
 import { botVideo } from "./video/run.js";
 import { VideoGroups } from "./video/stats.js";
 
@@ -202,31 +202,49 @@ async function play(ghost: number): Promise<void> {
   await sleepUntil(plan.leaveAt);
   stopWatches?.();
   bot.leave();
-  if (chain && plan.drawWatch && index < plan.drawWatch.watchers) await watchDraw(plan.drawWatch, chain, self);
-  chain?.engine.destroy();
+  // The watch must never cost the process its result, which is written once every ghost is done.
+  try {
+    if (plan.drawWatch?.ghosts.includes(ghost)) {
+      if (chain) await watchDraw(plan.drawWatch, chain, self);
+      else bump(stats.drawWatch, "no chain through the host");
+    }
+  } catch (error) {
+    bump(stats.drawWatch, `watch failed: ${readError(error)}`);
+  } finally {
+    chain?.engine.destroy();
+  }
 }
 
 /**
- * The draw's page once the game is over, as the app opens it: its wait for a wheel, then every
- * ticket's name read through the host for `watch.watchMs`, the player's own and the winners' first.
- * Over by DRAW_WAIT_MS + watchMs from now whatever the chain does, inside the host's deadline.
+ * The draw's page once the game is over, as the app opens it: its load of the draw, then every
+ * ticket's name read through the host for `watch.watchMs`, the player's own and the winners'
+ * first. Over by `watchSpanMs` after the player left, whatever the chain does, which is inside
+ * the host's deadline.
  */
 async function watchDraw(watch: DrawWatchPlan, chain: PhoneChain, self: string): Promise<void> {
-  const end = Date.now() + DRAW_WAIT_MS + watch.watchMs;
-  const draw = await waitForWheel(() => chain.engine.draws(self, watch.gameIndex), stats.drawWatch, end - watch.watchMs);
+  const end = plan.leaveAt + watchSpanMs(watch.watchMs);
+  const namesEnd = end - NAMES_LAND_MS;
+  // each of the page's reads is the game's draws, then the player's eligibility to claim
+  const read = async () => {
+    const draws = await chain.engine.draws(self, watch.gameIndex);
+    await chain.engine.eligibility(self, watch.gameIndex);
+    return draws;
+  };
+  const draw = await loadDraw(read, stats.drawWatch, namesEnd - watch.watchMs);
   if (!draw) return;
   const opening = openNameReader(chain.people);
   let reader: NameReader;
   try {
-    reader = await withTimeout(opening, Math.max(1, end - Date.now()), "Asset Hub through the host");
+    reader = await withinWatch(opening, namesEnd - Date.now());
   } catch (error) {
-    bump(stats.drawWatch, `no DotNS reader: ${(error as Error).message.slice(0, 80)}`);
+    bump(stats.drawWatch, `no DotNS reader: ${readError(error)}`);
     // A reader that opens after all must not keep the script alive.
     void opening.then((late) => late.destroy(), () => {});
     return;
   }
   try {
-    await watchNames(draw, (holder) => reader.names.lookup(holder), Math.max(0, Math.min(watch.watchMs, end - Date.now())), stats);
+    const watchMs = Math.max(0, Math.min(watch.watchMs, namesEnd - Date.now()));
+    await watchNames(draw, (holder) => reader.names.lookup(holder), { watchMs, landMs: NAMES_LAND_MS }, stats);
   } finally {
     reader.destroy();
   }

@@ -99,13 +99,13 @@ Host (truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
                         Game.Players row, System.Account), co-players' identifiers when they are first
                         heard (in a --follow-game game), and the app's health probes, transaction builds
                         through the host on its cadence
-  --watch-draw <n>      With --follow-game: n of the run's players (default 0, none) stay on the game's
-                        prize draw once they leave, as the app opens it: they read the draw every 3 s,
-                        up to 60 times, until it can be drawn, then every ticket's DotNS name through
-                        their host, theirs and the winners' first, 6 at a time. Each lookup is an Asset
-                        Hub contract call (more for a named ticket); see README "Watching the draw"
-                        for what a machine and Asset Hub take before raising n
-  --watch-draw-for <s>  How long a watcher stays on the draw once it can be drawn (default 60)
+  --watch-draw <n>      With --follow-game: n of the run's players (default 0, none), spread over hosts,
+                        stay on the game's prize draw once they leave, as the app opens it: they read
+                        the draw every 3 s, up to 61 times, until it is drawn, then every ticket's
+                        DotNS name through their host, theirs and the winners' first, 6 at a time.
+                        Each lookup is an Asset Hub contract call (more for a named ticket); see README
+                        "Watching the draw" for what a machine and Asset Hub take before raising n
+  --watch-draw-for <s>  How long a watcher stays on the draw once it is drawn (default 60)
 
 Live networks (no root key): players join a scheduled game as regular players
   --game-at <s|iso>     Play time of the game to join (default: the closest scheduled one).
