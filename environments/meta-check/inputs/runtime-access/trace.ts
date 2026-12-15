@@ -12,7 +12,7 @@ export interface Found {
   checker: ts.TypeChecker;
   /** Transaction builders such as api.tx.Sudo.sudo, indexed by their source expression. */
   builders: ReadonlyMap<ts.Node, RuntimeAccess>;
-  /** Names and property accesses that could refer to a helper. */
+  /** Names, property accesses and bracket accesses that could refer to a helper. */
   references: readonly ts.Expression[];
   calls: readonly ts.CallExpression[];
   assignments: readonly Assignment[];
@@ -285,7 +285,8 @@ function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow
 }
 
 /**
- * Find calls in this file. Match local functions by their declaration and methods by name alone.
+ * Find calls in this file. Match local functions and functions kept in an object by their declaration,
+ * and class members by name alone.
  * An exported function has none we can rely on: other files can call it too.
  */
 function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression[] {
@@ -293,7 +294,10 @@ function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression
   if (ts.isMethodDeclaration(owner) || ts.isPropertyDeclaration(owner) || ts.isPropertyAssignment(owner)) {
     const { name } = owner;
     if (!ts.isIdentifier(name) && !ts.isPrivateIdentifier(name)) return [];
-    return directCalls(found, (node) => ts.isPropertyAccessExpression(node) && node.name.text === name.text);
+    if (ts.isObjectLiteralExpression(owner.parent)) return objectCallers(owner.parent, name.text, found);
+    // A private `#wrap` can only be reached by its name.
+    if (ts.isIdentifier(name) && reachedAnotherWay(name.text, found)) return [];
+    return directCalls(found, (node) => namedAccess(node)?.key === name.text);
   }
 
   if (!ts.isFunctionDeclaration(owner) && !ts.isVariableDeclaration(owner)) return [];
@@ -310,6 +314,61 @@ function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression
 /** True for `export function wrap` and `export const wrap = ...`, including `export default`. */
 function hasExportKeyword(declaration: ts.FunctionDeclaration | ts.VariableDeclaration): boolean {
   return (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
+}
+
+/** Split `x.wrap` or `x["wrap"]` into the object and the property name. */
+function namedAccess(node: ts.Expression): { object: ts.Expression; key: string } | undefined {
+  if (ts.isPropertyAccessExpression(node)) return { object: unwrap(node.expression), key: node.name.text };
+  if (!ts.isElementAccessExpression(node)) return undefined;
+  const key = unwrap(node.argumentExpression);
+  return ts.isStringLiteralLike(key) ? { object: unwrap(node.expression), key: key.text } : undefined;
+}
+
+/**
+ * Find calls of a function kept in an object, as in `const wrappers = { sudo: (tx) => ... }; wrappers.sudo(tx)`.
+ * Only while the object stays in its variable. Handed on, as in `subscribe({ next })`, other code picks the arguments.
+ */
+function objectCallers(object: ts.ObjectLiteralExpression, key: string, found: Found): ts.CallExpression[] {
+  let value: ts.Node = object;
+  while (ts.isParenthesizedExpression(value.parent) || ts.isAsExpression(value.parent) || ts.isSatisfiesExpression(value.parent)) {
+    value = value.parent;
+  }
+  const holder = value.parent;
+  if (!ts.isVariableDeclaration(holder) || holder.initializer !== value || !ts.isIdentifier(holder.name)) return [];
+  const symbol = found.checker.getSymbolAtLocation(holder.name);
+  if (!symbol || singleDeclaration(symbol) !== holder || hasExportKeyword(holder)) return [];
+
+  const isObject = (node: ts.Expression): boolean =>
+    ts.isIdentifier(node) && node !== holder.name && variableSymbol(node, found.checker) === symbol;
+  // Any other use of the object, as in `wrappers[kind]` or `const { sudo } = wrappers`, can reach the function unseen.
+  const readByName = new Set(found.references.flatMap((node) => namedAccess(node)?.object ?? []));
+  if (found.references.some((node) => isObject(node) && !readByName.has(node))) return [];
+
+  return directCalls(found, (node) => {
+    const access = namedAccess(node);
+    return access?.key === key && isObject(access.object);
+  });
+}
+
+/**
+ * A class member found by name can also be reached as `x[key](...)`, `this[key]` or `const { wrap } = x`.
+ * None of these shows what the member is called with.
+ */
+function reachedAnotherWay(key: string, { calls, references }: Found): boolean {
+  const hasUnknownKey = (node: ts.Expression): node is ts.ElementAccessExpression => {
+    if (!ts.isElementAccessExpression(node)) return false;
+    const index = unwrap(node.argumentExpression);
+    return !ts.isStringLiteralLike(index) && !ts.isNumericLiteral(index);
+  };
+  const isPatternKey = (node: ts.Expression): boolean => {
+    if (!ts.isIdentifier(node) || node.text !== key || !ts.isBindingElement(node.parent)) return false;
+    return ts.isObjectBindingPattern(node.parent.parent) && (node.parent.propertyName ?? node.parent.name) === node;
+  };
+
+  if (calls.some((call) => hasUnknownKey(unwrap(call.expression)))) return true;
+  return references.some(
+    (node) => isPatternKey(node) || (hasUnknownKey(node) && unwrap(node.expression).kind === ts.SyntaxKind.ThisKeyword),
+  );
 }
 
 /**
@@ -345,13 +404,7 @@ function memberName(name: ts.PropertyName | undefined): string | undefined {
 
 /** Match writes to `x.build` or `x["build"]` on any object in the file. */
 function writesProperty(name: string, assignments: readonly Assignment[]): boolean {
-  const matches = (target: ts.Expression): boolean => {
-    if (ts.isPropertyAccessExpression(target)) return target.name.text === name;
-    if (!ts.isElementAccessExpression(target)) return false;
-    const key = unwrap(target.argumentExpression);
-    return ts.isStringLiteralLike(key) && key.text === name;
-  };
-  return assignments.some(({ target }) => matchesTarget(target, matches));
+  return assignments.some(({ target }) => matchesTarget(target, (written) => namedAccess(written)?.key === name));
 }
 
 /**

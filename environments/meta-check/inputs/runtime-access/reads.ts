@@ -47,7 +47,9 @@ export function readsIn(fileName: string, text: string, reportedAs = fileName): 
 
   const visit = (node: ts.Node): void => {
     if (isInSourceTest(node)) return;
-    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) references.push(node);
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      references.push(node);
+    }
     if (ts.isPropertyAccessExpression(node) && !isInsideLongerAccess(node)) {
       const path = fullPath(checker, node);
       const found = path && findEntry(path);
