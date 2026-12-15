@@ -66,7 +66,7 @@ Two limits outside the test decide what a run can show:
 ## What runs the app's code
 
 The bots run the Jollity app's own packages from
-[individuality-apps](https://github.com/paritytech/individuality-apps/tree/de9381610e061c366e185462fa512e47a4a06550)
+[individuality-apps](https://github.com/paritytech/individuality-apps/tree/53e702c871c1aa295bf142c06267be5b4284cefd)
 wherever the app does something a bot can do. Those packages aren't published and depend on each
 other by name, so the root `package.json` maps each of them, through `pnpm.overrides`, to its
 directory at one pinned commit, and `@pop-e2e/load-tests` depends on them as `*`. Moving the pin
@@ -120,7 +120,7 @@ states with their steps, read at the best block every second.
 ## How a bot signals
 
 A bot runs the Jollity app's own signalling: `statementTransport` from
-[`@jollity/statement-core`](https://github.com/paritytech/individuality-apps/tree/de9381610e061c366e185462fa512e47a4a06550/packages/jollity-statement-core),
+[`@jollity/statement-core`](https://github.com/paritytech/individuality-apps/tree/53e702c871c1aa295bf142c06267be5b4284cefd/packages/jollity-statement-core),
 which the root `package.json` pins to a commit of individuality-apps, configured as the app's game source
 configures it. Each bot keeps its hello live under a topic of its own and one statement per
 co-player under that co-player's inbox, deflated once it carries more than a hello; every offer
