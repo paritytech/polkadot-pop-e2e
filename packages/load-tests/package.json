@@ -14,6 +14,7 @@
   "dependencies": {
     "@individuality/game-outcome": "*",
     "@individuality/people-chain": "*",
+    "@individuality/prize": "*",
     "@jollity/collectables": "*",
     "@jollity/game-chain": "*",
     "@jollity/protocol": "*",

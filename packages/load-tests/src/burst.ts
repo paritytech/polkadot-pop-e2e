@@ -2,6 +2,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { PolkadotClient, Transaction } from "polkadot-api";
 import { getTxCreator, getVerifyMultiSignatureTxCreator } from "polkadot-api/tx-creator";
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
+import type { DispatchResult } from "@individuality/people-chain";
 import { toHex } from "@polkadot-api/utils";
 import { PEOPLE_CLAIM_EXTENSIONS } from "@pop-e2e/chain-tests/src/lib/people-claim.js";
 import { readBlockContents } from "./block-contents.js";
@@ -107,10 +108,38 @@ export async function signEntry({ creator, tx, nonce }: BurstEntry): Promise<str
 }
 
 /**
- * Submits one signed extrinsic; true once it is in a best block and, when the run reads blocks,
- * succeeded there; false when it failed or timed out.
+ * Submits one signed extrinsic; undefined once it is in a best block and, when the run reads
+ * blocks, succeeded there; else the failure the burst counts it under, such as `timeout`, a pool
+ * status, the node's refusal or the dispatch error.
  */
-export type Submit = (hex: string) => Promise<boolean>;
+export type Submit = (hex: string) => Promise<string | undefined>;
+
+/** A `Submit` failure that is a dispatch error, such as `Module.NftClaims.AlreadyClaimed`. */
+const DISPATCH_ERROR = /^[A-Z][A-Za-z0-9]*(\.[A-Za-z0-9()]+)*$/;
+
+/** Whether a `Submit` failure is a dispatch error: the transaction ran in its block and failed there. */
+export const isDispatchError = (failure: string) => DISPATCH_ERROR.test(failure);
+
+/** The pool's nonce refusal behind a `Submit` failure, by the node's words for `Stale` and `Future`. */
+export function nonceRefusal(failure: string): "Stale" | "Future" | undefined {
+  if (failure.includes("Transaction is outdated")) return "Stale";
+  if (failure.includes("Transaction will be valid in the future")) return "Future";
+  return undefined;
+}
+
+/**
+ * A `Submit` outcome as the app's `submitToBestBlock` resolves it: a dispatch error by its last
+ * name, a nonce refusal as `Stale` or `Future`, and a watch that ended before the outcome was
+ * known, or a call that never reached the node, with `landingUnknown`.
+ */
+export function dispatchResultOf(failure: string | undefined): DispatchResult {
+  if (failure === undefined) return { ok: true };
+  const nonce = nonceRefusal(failure);
+  if (nonce) return { ok: false, error: nonce };
+  if (isDispatchError(failure)) return { ok: false, error: failure.split(".").at(-1)! };
+  if (failure.startsWith("submit: RPC error") || failure === "pool: invalid") return { ok: false, error: failure };
+  return { ok: false, error: failure, landingUnknown: true };
+}
 
 /** A sender's transactions, each sent through `submit` when the sender decides, such as once the previous one is in a block. */
 export type Lane = (submit: Submit) => Promise<void>;
@@ -160,7 +189,7 @@ export async function submitLanes(
   const start = Date.now();
   let position = 0;
   const submit: Submit = (hex) =>
-    new Promise<boolean>((resolve) => {
+    new Promise<string | undefined>((resolve) => {
       const connection = connections[position++ % connections.length];
       const submittedAt = Date.now();
       let id: string | undefined;
@@ -171,7 +200,7 @@ export async function submitLanes(
         clearTimeout(timer);
         if (id) void connection.unsubscribe("author_unwatchExtrinsic", id, 10_000).catch(() => {});
         if (failure) bump(burst.failures, failure);
-        resolve(failure === undefined);
+        resolve(failure);
       };
       const timer = setTimeout(() => finish("timeout"), TX_TIMEOUT_MS);
       const included = async (hash: string) => {

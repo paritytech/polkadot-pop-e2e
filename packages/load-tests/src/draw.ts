@@ -2,14 +2,20 @@ import { AccountId, Binary, type PolkadotClient, type Transaction } from "polkad
 import { mergeUint8 } from "@polkadot-api/utils";
 import { ss58Address } from "@polkadot-labs/hdkd-helpers";
 import { claimPrizeTx, fromPapi, gameAirdropEventId } from "@parity/product-sdk-individuality";
-import type { GameEngine, PalletDraw } from "@jollity/protocol/src/engine";
-import { submitBurst } from "./burst.js";
-import { Histogram, type QuantileSummary } from "./histogram.js";
+import { claimWithRetry, type ClaimStatus } from "@individuality/prize";
+import type { GameEngine, PalletDraw, PalletEligibility } from "@jollity/protocol/src/engine";
+import { dispatchResultOf, submitLanes, type Lane } from "./burst.js";
+import type { QuantileSummary } from "./histogram.js";
 import type { Player } from "./keys.js";
 import type { SigningPool } from "./signing-pool.js";
 import { bump } from "./stats.js";
 import type { PeopleApi, Target } from "./target.js";
 import { readAll, sleep, withTimeout } from "./time.js";
+
+/** How long one People read of the draw may take before it counts as unanswered. */
+const DRAW_READ_MS = 60_000;
+/** How long a claim may wait for a signing thread and its signature. */
+const CLAIM_SIGN_MS = 120_000;
 
 type ScheduledAirdrop = Parameters<PeopleApi["tx"]["Game"]["schedule_games"]>[0]["games_schedules"][number]["airdrops"][number];
 
@@ -22,7 +28,7 @@ export const GAME_AIRDROP_SOURCE = ss58Address(mergeUint8([new TextEncoder().enc
  * and claimable for 3 days, as live games draw.
  */
 export async function buildDraw(api: PeopleApi): Promise<ScheduledAirdrop> {
-  const [asset] = await api.query.Airdrop.SupportedAssets.getEntries({ at: "best" });
+  const [asset] = await withTimeout(api.query.Airdrop.SupportedAssets.getEntries({ at: "best" }), DRAW_READ_MS, "prize asset read");
   if (!asset) throw new Error("the chain pays no prize asset: Airdrop.SupportedAssets is empty");
   return { draw_offset: 60, claim_window: 259_200, prize: { asset_id: asset.keyArgs[0], asset_amount: asset.value, max_winners: 5, winner_cap: 1_000_000 } };
 }
@@ -34,11 +40,11 @@ export interface DrawResult {
   tickets: number;
   /** The winning bots' game accounts, once per draw won. */
   winners: string[];
-  /** Winners whose claim the chain would reject, by the app's reason. */
+  /** Wins the app offers no claim for, by the app's reason the chain would refuse one. */
   ineligible: Record<string, number>;
   /** Wins whose prize was claimed. */
   claimCount: number;
-  /** Claims that failed, by error. */
+  /** Offered claims that didn't land, by the app's outcome and its detail, and wins whose draw wasn't read. */
   claimFailures: Record<string, number>;
   /** From submitting a claim to its block. */
   claimMs: QuantileSummary;
@@ -53,15 +59,26 @@ const slotKey = (slot: string) => slot.replace(/^0x/i, "").toLowerCase();
 
 const accountId = AccountId();
 
-/** How long one People read of the draw may take before it counts as unanswered. */
-const DRAW_READ_MS = 60_000;
+/** Why the app's draw read says a claim would be refused, as jollity-app's `claimClosedReason` (lib/draw/prize-claim.ts) words it. */
+function claimClosedReason(draw: PalletDraw, eligibility: PalletEligibility, gameIndex: number): string {
+  if (draw.status !== "Claiming" && !draw.status.startsWith("Clearing")) return "ClaimingWindowClosed";
+  if (!draw.won) return "NoSuchWinner";
+  const reason = eligibility.reason ?? "";
+  if (/below the personhood threshold|not recognized/.test(reason)) return "NotMember";
+  const lastAttended = Number(/most recent attended game is #(\d+)/.exec(reason)?.[1]);
+  if (Number.isFinite(lastAttended) && lastAttended < gameIndex) return "NotAttended";
+  if (/most recent attended game/.test(reason)) return "PlayedSince";
+  if (/no attended game|not a scored participant/.test(reason)) return "AttendanceNotRecorded";
+  return "NotEligibleForAirdrop";
+}
 
 /**
  * Once every prize draw of game `gameIndex` has its winners, counts the bots' tickets and wins,
- * and each winner the app would let claim claims its prize into its own game account with the
- * SDK's `claimPrizeTx`, signed as the score participant as the app signs it. Each draw is read
- * once, its tickets and winners for every bot alike. Call it after the game's player processing,
- * which makes the winners eligible.
+ * and each winner claims its prize as the app's automatic claim does: offered only when the
+ * app's draw read shows it claimable, then through the app's `claimWithRetry`, which reads the
+ * claim's status before each send. Each send signs the SDK's `claimPrizeTx` anew, as the score
+ * participant, at the chain's nonce, as the app signs it. Call it after the game's player
+ * processing, which makes the winners eligible.
  */
 export async function claimDrawPrizes(
   engine: GameEngine,
@@ -89,13 +106,22 @@ export async function claimDrawPrizes(
   // The descriptors are previewnet's, whose `Recognized` carries `{ id, newly_recognized }`; the
   // app's SDK, pinned here, reads paseo-next-v2's `Recognized(id)`, which these runs play on.
   const chain = fromPapi(client, api) as unknown as Parameters<typeof claimPrizeTx>[0];
-  const base = await api.constants.Game.airdrop_event_id_base();
-  const claimMs = new Histogram();
+  const base = await withTimeout(api.constants.Game.airdrop_event_id_base(), DRAW_READ_MS, "airdrop event base read");
+  // The status the app's claim reads before each send (jollity-app lib/game-source.ts `claimPrize`).
+  const statusOf = async (bot: Player, airdropIndex: number): Promise<ClaimStatus> => {
+    const own = await withTimeout(engine.draws(bot.address, gameIndex), DRAW_READ_MS, "draw read");
+    const eligibility = await withTimeout(engine.eligibility(bot.address, gameIndex), DRAW_READ_MS, "eligibility read");
+    const draw = own.find((candidate) => candidate.airdropIndex === airdropIndex);
+    if (!draw) return { closed: "UnknownEvent" };
+    const claimable = eligibility.eligible && draw.won && draw.claimed !== true && draw.status === "Claiming";
+    return draw.claimed === true ? "claimed" : claimable ? "claimable" : { closed: claimClosedReason(draw, eligibility, gameIndex) };
+  };
   const winners: string[] = [];
   const ineligible: Record<string, number> = {};
   const claimFailures: Record<string, number> = {};
+  const lanes: Lane[] = [];
+  const drawWins: Array<{ draw: PalletDraw; slots: string[] }> = [];
   let tickets = 0;
-  let claimCount = 0;
   for (const draw of draws) {
     const holders = new Map(Object.entries(draw.holders ?? {}).map(([slot, holder]) => [slotKey(slot), holder]));
     tickets += [...holders.values()].filter((holder) => botOf(holder)).length;
@@ -103,25 +129,45 @@ export async function claimDrawPrizes(
       const bot = botOf(holders.get(slotKey(slot)));
       return bot ? [{ bot, slot: slotKey(slot) }] : [];
     });
-    const eligible: typeof wins = [];
-    for (const [position, eligibility] of (await readAll(wins, ({ bot }) => withTimeout(engine.eligibility(bot.address, gameIndex), DRAW_READ_MS, "eligibility read"))).entries()) {
-      if (eligibility.eligible) eligible.push(wins[position]);
-      else bump(ineligible, eligibility.reason ?? "unknown");
-    }
-    const claimExtrinsics = await pool.sign(
-      eligible.map(({ bot }) => ({ player: bot, chain: "people" as const, signer: "participant" as const, tx: claimPrizeTx(chain, { gameIndex, airdropIndex: draw.airdropIndex, beneficiary: bot.address }) as Transaction })),
-      `prize claim ${draw.airdropIndex}`,
+    drawWins.push({ draw, slots: wins.map(({ slot }) => slot) });
+    winners.push(...wins.map(({ bot }) => bot.address));
+    const statuses = await readAll(wins, ({ bot }) =>
+      statusOf(bot, draw.airdropIndex).catch((error: Error) => {
+        bump(claimFailures, `status read: ${error.message}`);
+        return undefined;
+      }),
     );
-    const burst = await submitBurst(claimExtrinsics, api, client, target.rpc, connections, () => Number.MAX_SAFE_INTEGER);
-    claimMs.merge(burst.inclusionMs);
-    for (const [failure, count] of Object.entries(burst.failures)) bump(claimFailures, failure, count);
+    for (const [position, { bot }] of wins.entries()) {
+      const status = statuses[position];
+      if (typeof status === "object") bump(ineligible, status.closed);
+      if (status !== "claimable") continue;
+      const label = `prize claim ${draw.airdropIndex}`;
+      const tx = claimPrizeTx(chain, { gameIndex, airdropIndex: draw.airdropIndex, beneficiary: bot.address }) as Transaction;
+      lanes.push(async (submit) => {
+        const outcome = await claimWithRetry({
+          status: () => statusOf(bot, draw.airdropIndex),
+          send: async () => {
+            const extrinsic = await withTimeout(pool.signOne({ player: bot, chain: "people", signer: "participant", tx }, label), CLAIM_SIGN_MS, `${label} signing`);
+            return dispatchResultOf(await submit(extrinsic));
+          },
+          // A bot has no signing sheet to close.
+          declined: () => false,
+          sleep: async (ms) => void (await sleep(ms)),
+        });
+        if (outcome.kind !== "claimed") bump(claimFailures, `${outcome.kind}: ${outcome.detail}`);
+      });
+    }
+  }
+  console.log(`[draw] game ${gameIndex}: ${winners.length} bot wins, ${lanes.length} claims offered`);
+  const burst = await submitLanes(lanes, api, client, target.rpc, connections, () => Number.MAX_SAFE_INTEGER);
+  let claimCount = 0;
+  for (const { draw, slots } of drawWins) {
     // A claim removes its winner from `Airdrop.Winners`.
     const eventId = gameAirdropEventId({ base, gameIndex, airdropIndex: draw.airdropIndex });
     const winnerEntries = await withTimeout(api.query.Airdrop.Winners.getEntries(eventId, { at: "best" }), DRAW_READ_MS, "winners read");
     const remainingWinners = new Set(winnerEntries.map(({ value }) => slotKey(value)));
-    claimCount += wins.filter(({ slot }) => !remainingWinners.has(slot)).length;
-    winners.push(...wins.map(({ bot }) => bot.address));
-    console.log(`[draw] game ${gameIndex} draw ${draw.airdropIndex}: ${draw.status}, ${wins.length} bots won of ${draw.winningTickets.length} winners`);
+    claimCount += slots.filter((slot) => !remainingWinners.has(slot)).length;
+    console.log(`[draw] game ${gameIndex} draw ${draw.airdropIndex}: ${draw.status}, ${slots.length} bots won of ${draw.winningTickets.length} winners`);
   }
   const balances = await readAll([...new Set(winners)], (winner) => withTimeout(engine.prizeBalances(winner), DRAW_READ_MS, "prize balance read"));
   return {
@@ -131,7 +177,7 @@ export async function claimDrawPrizes(
     ineligible,
     claimCount,
     claimFailures,
-    claimMs: claimMs.summary(),
+    claimMs: burst.inclusionMs.summary(),
     prizeBalance: balances.flat().reduce((sum, balance) => sum + BigInt(balance.amount), 0n).toString(),
   };
 }
