@@ -160,16 +160,50 @@ export async function buildReport(engine: GameEngine, player: Player, playerCoun
   return rounds.every((votes): votes is ReportVote[] => votes !== undefined) ? rounds : undefined;
 }
 
+/**
+ * Every player's report as `buildReport` lays it out, read one player at a time in each of
+ * `lanes`, with the players whose report wasn't built counted by error: a read that fails or gets
+ * no answer in `GROUP_READ_MS` leaves its player without one. A read that timed out still runs on
+ * its connection, so the lane goes on over one from `reconnect`.
+ */
+export async function readReports<Connection extends { engine: GameEngine; client: { destroy(): void } }>(
+  players: Player[],
+  lanes: Array<{ connection: Connection }>,
+  reconnect: () => Connection,
+  playerCount: number,
+  maxGroupSize: number,
+): Promise<{ built: Array<{ player: Player; fullReport: ReportVote[][] }>; notBuilt: Record<string, number> }> {
+  const notBuilt: Record<string, number> = {};
+  const replaceConnection = (lane: { connection: Connection }) => {
+    lane.connection.client.destroy();
+    lane.connection = reconnect();
+  };
+  const entries = await readInLanes(players, lanes, async (lane, player) => ({
+    player,
+    fullReport: await withTimeout(buildReport(lane.connection.engine, player, playerCount, maxGroupSize), GROUP_READ_MS, "seat read", () => replaceConnection(lane)).catch(
+      (error: Error) => {
+        bump(notBuilt, error.message);
+        return undefined;
+      },
+    ),
+  }));
+  return { built: entries.filter((entry): entry is { player: Player; fullReport: ReportVote[][] } => entry.fullReport !== undefined), notBuilt };
+}
+
 /** How long the run reads chain time again, reconnecting, before it gives up on the node. */
 const CHAIN_TIME_WAIT_MS = 600_000;
+
+/** How long the read of the lite bots' deposits may take. */
+const DEPOSIT_READ_MS = 60_000;
 
 /** A chain run that stopped before its result, with the claim steps it never reached. */
 export class ChainStopped extends Error {
   constructor(
     message: string,
     readonly skipped: string[],
+    cause: unknown,
   ) {
-    super(message);
+    super(message, { cause });
   }
 }
 
@@ -299,7 +333,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
     }
     let lite: ChainResult["lite"] = null;
     if (isLite) {
-      const accounts = await api.query.System.Account.getValues(players.map((player) => [player.address]), { at: "best" });
+      const accounts = await withTimeout(api.query.System.Account.getValues(players.map((player) => [player.address]), { at: "best" }), DEPOSIT_READ_MS, "lite deposit read");
       lite = { binds: bind.outcomes, bindMs: bind.durationMs, withDeposit: accounts.filter((account) => account.data.reserved > 0n).length };
       console.log(`[chain] lite sign-ups: ${lite.withDeposit} of ${players.length} lite bots have a deposit reserved`);
       if (lite.withDeposit > 0) findings.push(`sign-up: ${lite.withDeposit} of ${players.length} lite bots have a deposit reserved`);
@@ -314,45 +348,36 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
       findings.push(`shuffle: the game went to ${lastState} instead of Reporting`);
     } else {
       // Built and signed now, while the last turns play, and sent once the last turn is over: over
-      // fresh connections, since the run's own one was idle through the shuffle and a congested
-      // node closes idle subscriptions. Every step ends by the end of reporting.
+      // connections of their own, since reads that share one client queue behind each other.
+      // Every step ends by the end of reporting.
       const reading = connectPeople(target);
       const seatLanes = Array.from({ length: SEAT_READ_CONNECTIONS }, () => ({ connection: connectPeople(target) }));
       let step = "roster read";
-      let reports: Array<{ player: Player; fullReport: ReportVote[][] }> = [];
+      let reports: Player[] = [];
       let reportExtrinsics: string[] = [];
       const prepareReports = async () => {
         const { game: current, playerCount } = await waitForGroups(reading.engine, game.index, Date.now() + 120_000);
         step = "seat reads";
-        const notBuilt: Record<string, number> = {};
-        // A read that timed out still runs on its connection, so the lane goes on over a new one.
-        const replaceConnection = (lane: (typeof seatLanes)[number]) => {
-          lane.connection.client.destroy();
-          lane.connection = connectPeople(target);
-        };
-        const entries = await readInLanes(players, seatLanes, async (lane, player) => ({
-          player,
-          fullReport: await withTimeout(buildReport(lane.connection.engine, player, playerCount, current.max_group_size), GROUP_READ_MS, "seat read", () =>
-            replaceConnection(lane),
-          ).catch((error: Error) => {
-            bump(notBuilt, error.message);
-            return undefined;
-          }),
-        }));
-        const built = entries.filter((entry): entry is { player: Player; fullReport: ReportVote[][] } => entry.fullReport !== undefined);
+        const { built, notBuilt } = await readReports(players, seatLanes, () => connectPeople(target), playerCount, current.max_group_size);
         step = "signing";
         const chain = fromPapi(client, api);
-        const extrinsics = await pool.sign(
-          built.map(({ player, fullReport }) => ({ player, chain: "people" as const, signer: "participant" as const, tx: reportTx(chain, { fullReport }) })),
-          "report",
+        const signingStarted = Date.now();
+        const outcomes = await Promise.allSettled(
+          built.map(({ player, fullReport }) => pool.signOne({ player, chain: "people", signer: "participant", tx: reportTx(chain, { fullReport }) }, "report")),
         );
-        return { current, notBuilt, built, extrinsics };
+        const signed: Array<{ player: Player; extrinsic: string }> = [];
+        for (const [position, outcome] of outcomes.entries()) {
+          if (outcome.status === "fulfilled") signed.push({ player: built[position].player, extrinsic: outcome.value });
+          else bump(notBuilt, (outcome.reason as Error).message);
+        }
+        console.log(`[report] ${signed.length}/${built.length} reports signed in ${((Date.now() - signingStarted) / 1000).toFixed(1)} s on ${pool.size} threads`);
+        return { current, notBuilt, signed };
       };
       try {
         const untilReportEnd = Math.max(0, game.report_ends * 1000 - (await chainNow()));
-        const { current, notBuilt, built, extrinsics } = await withTimeout(prepareReports(), untilReportEnd, "reporting end");
-        reports = built;
-        reportExtrinsics = extrinsics;
+        const { current, notBuilt, signed } = await withTimeout(prepareReports(), untilReportEnd, "reporting end");
+        reports = signed.map(({ player }) => player);
+        reportExtrinsics = signed.map(({ extrinsic }) => extrinsic);
         if (current.rounds !== run.rounds || current.max_group_size !== run.maxGroupSize) {
           findings.push(`game shape: the game plays ${current.rounds} rounds in groups of up to ${current.max_group_size}, the bots' messages assume ${run.rounds} of ${run.maxGroupSize}`);
         }
@@ -382,7 +407,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
       if (run.claim && burst.firstBlock !== null) {
         // The credits arrive on Asset Hub while the game still takes reports.
         try {
-          claim = await claimCredits(target, appClient, players, game.index, burst.firstBlock, run.connections, pool);
+          claim = await claimCredits(target, appClient, players, game.index, { kind: "live", sinceBlock: burst.firstBlock }, run.connections, pool);
           findings.push(...claimFindings(claim));
         } catch (error) {
           findings.push(`claim: stopped on ${(error as Error).message}`);
@@ -468,7 +493,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
     await writeFile(join(run.outDir, `chain.n${players.length}.json`), JSON.stringify(result, null, 2));
     return result;
   } catch (error) {
-    throw new ChainStopped((error as Error).message, [...pending]);
+    throw new ChainStopped((error as Error).message, [...pending], error);
   } finally {
     watching = false;
     watch.client.destroy();

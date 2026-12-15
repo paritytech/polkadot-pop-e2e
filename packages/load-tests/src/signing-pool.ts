@@ -111,20 +111,6 @@ export class SigningPool {
     return this.run({ kind: "turnProof", liteEntropy, productId, genesis });
   }
 
-  /** Every entry signed, in order, logged under `label`. */
-  async sign(entries: SigningEntry[], label: string): Promise<string[]> {
-    const started = Date.now();
-    const signed = await Promise.all(
-      entries.map((entry) =>
-        this.signOne(entry, label).catch((error: Error) => {
-          throw new Error(`${error.message} (${entry.player.address})`);
-        }),
-      ),
-    );
-    console.log(`[${label}] ${signed.length} transactions signed in ${((Date.now() - started) / 1000).toFixed(1)} s on ${this.size} threads`);
-    return signed;
-  }
-
   /** `entry` signed on a worker thread; rejects when its job fails or runs past the worker's time limit. */
   async signOne({ player, chain, signer, tx, nonce }: SigningEntry, label: string): Promise<string> {
     const callData = await tx.getEncodedData();

@@ -8,7 +8,7 @@ import { Histogram, type QuantileSummary } from "./histogram.js";
 import { hostGhostPlayer, hostMnemonic, type Player } from "./keys.js";
 import { bump, total } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
-import { readAll, sleep } from "./time.js";
+import { readAll, sleep, withTimeout } from "./time.js";
 
 /**
  * The first bot index of the lite bots: far above the deposit-backed bots, whose hosts number
@@ -42,6 +42,9 @@ export function deriveLiteBot(seed: string, gameProduct: string, tld: string, in
 }
 
 const LITE_COLLECTION = Binary.toHex(LITE_PEOPLE_IDENTIFIER);
+
+/** How long one People read of `load people` may take before it counts as unanswered. */
+const PEOPLE_READ_MS = 60_000;
 
 /**
  * Lite ring members and revision at the latest finalized block, read once per block and ring
@@ -170,7 +173,11 @@ export async function provisionLitePeople(
   const { attest } = await import("@pop-e2e/chain-tests/src/lib/truapi-host.js");
   const { client, api } = connectPeople(target);
   try {
-    const lite = await api.query.PeopleLite.LitePeople.getValues(bots.map(({ candidate }) => [candidate.address]), { at: "best" });
+    const lite = await withTimeout(
+      api.query.PeopleLite.LitePeople.getValues(bots.map(({ candidate }) => [candidate.address]), { at: "best" }),
+      PEOPLE_READ_MS,
+      "lite people read",
+    );
     const pending = bots.filter((_, position) => lite[position] === undefined);
     console.log(
       `[people] ${bots.length} bots: ${bots.length - pending.length} lite already, ${pending.length} to attest, ${options.concurrency} at a time, about ${Math.ceil(pending.length / ATTESTS_PER_MINUTE)} min at DUB's dotNS rate`,
@@ -219,23 +226,31 @@ export async function provisionLitePeople(
 /**
  * How many bots' lite keys are in a ring root at the finalized block, read again every 6 s until
  * `expected` are or `timeoutMs` has passed. A key is `Included` a block before the ring's root
- * contains it, so a key counts once it is among the ring's included keys.
+ * contains it, so a key counts once it is among the ring's included keys. A check whose read
+ * gets no answer counts as failed, and the last count read stands at the end.
  */
 async function waitForRings(api: PeopleApi, client: PolkadotClient, bots: LiteBot[], expected: number, timeoutMs: number): Promise<number> {
   const { member_from_entropy } = verifiableFor();
   const keys = bots.map(({ player }) => Binary.toHex(member_from_entropy(player.liteEntropy)));
   const until = Date.now() + timeoutMs;
-  let reported = -1;
-  for (;;) {
-    const at = (await client.getFinalizedBlock()).hash;
-    const statuses = await api.query.Members.Members.getValues(keys.map((key) => [LITE_COLLECTION, key]), { at });
+  const read = <T>(promise: Promise<T>, what: string) => withTimeout(promise, PEOPLE_READ_MS, what);
+  const countInRing = async () => {
+    const at = (await read(client.getFinalizedBlock(), "finalized block read")).hash;
+    const statuses = await read(api.query.Members.Members.getValues(keys.map((key) => [LITE_COLLECTION, key]), { at }), "ring membership read");
     const rings = new Set(statuses.flatMap((status) => (status?.type === "Included" ? [status.value.ring_index] : [])));
     const rootKeys = new Set<string>();
-    for (const ring of rings) for (const key of await fetchRingMembers(api, "LitePeople", ring, at)) rootKeys.add(Binary.toHex(key));
-    const inRing = keys.filter((key) => rootKeys.has(key)).length;
-    if (inRing !== reported) console.log(`[people] ${inRing}/${keys.length} lite keys in a ring root at the finalized block`);
-    reported = inRing;
-    if (inRing >= expected || Date.now() > until) return inRing;
+    for (const ring of rings) for (const key of await read(fetchRingMembers(api, "LitePeople", ring, at), `ring ${ring} read`)) rootKeys.add(Binary.toHex(key));
+    return keys.filter((key) => rootKeys.has(key)).length;
+  };
+  let reported = -1;
+  for (;;) {
+    const inRing = await countInRing().catch((error: Error) => {
+      console.warn(`[people] ring check failed: ${error.message}`);
+      return undefined;
+    });
+    if (inRing !== undefined && inRing !== reported) console.log(`[people] ${inRing}/${keys.length} lite keys in a ring root at the finalized block`);
+    reported = inRing ?? reported;
+    if ((inRing !== undefined && inRing >= expected) || Date.now() > until) return Math.max(0, reported);
     await sleep(6_000);
   }
 }

@@ -31,8 +31,8 @@ describe("pickGame", () => {
     expect(plan).toEqual({ index: 358, playsAt: now + 3_600, registrationEnds: now + 3_510, neededMs: (3_600 - 690) * 1000 + 200_000 });
   });
 
-  // The plan job picks the game minutes before the chain job can sign up: game 173's sign-ups
-  // fit when the plan checked them, and no longer did by the time the chain job started.
+  // The plan job picks the game minutes before the chain job can sign up, so a game whose sign-ups
+  // fit at planning time can be out of reach once the chain job starts.
   it("counts the chain job's start-up before its sign-ups", () => {
     const lead = { bindMs: 0, signUpMs: 144_000 };
     expect(pickGame(calendar, undefined, lead).index).toBe(357);

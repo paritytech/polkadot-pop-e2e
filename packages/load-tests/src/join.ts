@@ -13,10 +13,7 @@ import { iso, readAll, sleep, withTimeout } from "./time.js";
 /** Balance per player, its play deposit included: the default 2 UNIT deposit, existential deposit and fees. */
 export const PLAYER_FUNDS = 30_000_000_000n;
 
-/**
- * One sign-up's time on one signing thread, its register reads and its signature: about 0.08 s a
- * sign-up on 4 threads in today's runs.
- */
+/** One sign-up's time on one signing thread: its register reads and its signature. */
 export const SIGN_UP_MS = 320;
 
 /** One lite bot's bind, the binds going out in block-sized waves: 971 s for 1,000 bots on paseo-next-v2. */

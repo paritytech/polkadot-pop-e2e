@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameEngine } from "@jollity/protocol/src/engine";
-import { buildReport } from "./chain.js";
+import { buildReport, readReports } from "./chain.js";
 import { derivePlayer } from "./keys.js";
 
 const player = derivePlayer("chain-test", 0);
+const otherPlayer = derivePlayer("chain-test", 1);
 
 /** The pallet's group of `index`: every `groups`-th index from its residue, below `playerCount`. */
 function palletGroup(index: number, playerCount: number, maxGroupSize: number): number[] {
@@ -45,5 +46,26 @@ describe("buildReport", () => {
   it("builds no report when a group reads back without one of its members", async () => {
     const short = (index: number, playerCount: number, maxGroupSize: number) => palletGroup(index, playerCount, maxGroupSize).slice(1);
     expect(await buildReport(rosterEngine([3, 4], 10, 6, short), player, 10, 6)).toBeUndefined();
+  });
+});
+
+describe("readReports", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // A node that stops answering a connection leaves its reads waiting forever.
+  it("gives up on a seat read that never answers and reads the next player over a new connection", async () => {
+    vi.useFakeTimers();
+    const silent = { playerIndices: () => new Promise(() => {}) } as unknown as GameEngine;
+    const destroyed: string[] = [];
+    const lanes = [{ connection: { engine: silent, client: { destroy: () => destroyed.push("silent") } } }];
+    const reconnect = () => ({ engine: rosterEngine([3, 4], 10, 6), client: { destroy: () => destroyed.push("fresh") } });
+    const reading = readReports([player, otherPlayer], lanes, reconnect, 10, 6);
+    await vi.advanceTimersByTimeAsync(31_000);
+    const { built, notBuilt } = await reading;
+    expect(built.map((entry) => entry.player)).toEqual([otherPlayer]);
+    expect(notBuilt).toEqual({ "seat read: no answer in 30 s": 1 });
+    expect(destroyed).toEqual(["silent"]);
   });
 });
