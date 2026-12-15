@@ -145,6 +145,11 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     const probeMs = stats.healthProbeMs.summary();
     notes.push(`health probes: ${countsText(stats.healthProbes)}, p50 / p95 ${probeMs.p50 ?? "–"} / ${probeMs.p95 ?? "–"} ms`);
   }
+  if (total(stats.drawWatch) > 0) notes.push(`draw pages: ${countsText(stats.drawWatch)}`);
+  if (total(stats.drawNames) > 0) {
+    const nameMs = stats.drawNameMs.summary();
+    notes.push(`draw name lookups through the hosts: ${countsText(stats.drawNames)}, p50 / p95 ${nameMs.p50 ?? "–"} / ${nameMs.p95 ?? "–"} ms`);
+  }
   if (hosts && total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
   if (hosts?.unseated && total(hosts.unseated) > 0) findings.push(`seats: ${total(hosts.unseated)} of ${hosts.ghosts} bots without seats from the chain ${JSON.stringify(hosts.unseated)}`);
   if (stats.linksUp < stats.links) findings.push(`signalling: ${stats.links - stats.linksUp} of ${stats.links} links not up when the game ended`);

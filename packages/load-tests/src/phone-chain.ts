@@ -1,8 +1,10 @@
 // The chain traffic a phone's Jollity app makes through its host during a game, for a bot
 // running inside truapi-host: the same SDK and engine calls, on the app's cadence.
+import { dotnsNames, peopleNames, reviveCall } from "@individuality/name-link";
 import { createChainEngine, createPeopleClientFromProvider } from "@jollity/game-chain";
-import { chainGenesis, network, type EngineSigner, type GameEngine } from "@jollity/protocol";
+import { chainGenesis, network, productAccount as appProductAccount, type EngineSigner, type GameEngine } from "@jollity/protocol";
 import { getAccountsProvider, getHostChainInfo, getHostProvider, type ProductAccountId } from "@parity/product-sdk-host";
+import { createClient, type PolkadotClient } from "polkadot-api";
 import { bump, type SignallingStats } from "./stats.js";
 import { sleep } from "./time.js";
 
@@ -92,6 +94,8 @@ export class HealthProbes {
 
 export interface PhoneChain {
   engine: GameEngine;
+  /** The engine's People client, which the draw's name reads take for usernames as the app's do. */
+  people: PolkadotClient;
   /** The app's health probe: a transaction built and signed through the host, not submitted. */
   probe(): Promise<void>;
 }
@@ -112,9 +116,31 @@ export async function openPhoneChain(account: ProductAccountId): Promise<PhoneCh
   const derivationIndex = account.derivationIndex.tag === "Index" ? account.derivationIndex.value : 0;
   const productAccount = await accounts.getProductAccount(account.dotNsIdentifier, derivationIndex);
   if (productAccount.isErr()) throw new Error(`product account not given: ${JSON.stringify(productAccount.error)}`);
-  const engine = createChainEngine(createPeopleClientFromProvider(provider), { tld: network().dotnsTLD });
+  const people = createPeopleClientFromProvider(provider);
+  const engine = createChainEngine(people, { tld: network().dotnsTLD });
   const signer = accounts.getProductAccountSigner(productAccount.value);
-  return { engine, probe: () => engine.probeChainHealth?.(signer) ?? Promise.reject(new Error("the engine has no health probe")) };
+  return { engine, people: people.client, probe: () => engine.probeChainHealth?.(signer) ?? Promise.reject(new Error("the engine has no health probe")) };
+}
+
+export interface NameReader {
+  names: ReturnType<typeof dotnsNames>;
+  destroy(): void;
+}
+
+/**
+ * The DotNS reader the app's draw page reads ticket names with (jollity-app `lib/player-names.ts`
+ * `dotnsReader`, `lib/engine.ts` `assetHubClient`): Asset Hub through the host's provider, its
+ * genesis from the host's chain discovery, else the network's; usernames from `people`, the
+ * engine's People client. A light-client host syncs Asset Hub on the first read.
+ */
+export async function openNameReader(people: PolkadotClient): Promise<NameReader> {
+  const discovery = await Promise.race([getHostChainInfo(["AssetHub"]).catch(() => null), sleep(DISCOVERY_TIMEOUT_MS).then(() => null)]);
+  const genesis = discovery?.chains?.AssetHub ?? chainGenesis("hubNextV2");
+  if (!genesis) throw new Error("no Asset Hub genesis: the host's chain discovery didn't answer and the network has none");
+  const provider = await getHostProvider(genesis);
+  if (!provider) throw new Error("the host serves no Asset Hub");
+  const assetHub = createClient(provider);
+  return { names: dotnsNames(reviveCall(assetHub), peopleNames(people), appProductAccount()), destroy: () => assetHub.destroy() };
 }
 
 /**

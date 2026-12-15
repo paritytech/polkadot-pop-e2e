@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@individuality/game-outcome": "*",
+    "@individuality/name-link": "*",
     "@individuality/people-chain": "*",
     "@jollity/collectables": "*",
     "@jollity/game-chain": "*",

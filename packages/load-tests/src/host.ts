@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ChainSeats } from "./chain-seats.js";
+import { DRAW_WAIT_MS } from "./draw-watch.js";
 import { hostGhostPlayer, hostMnemonic } from "./keys.js";
 import type { Phase, PhoneModel, SignallingProfile } from "./profile.js";
 import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
@@ -40,6 +41,16 @@ export interface HostGhostPlan {
    * playing, and with video the app's room key, under the app's product account as namespace.
    */
   game?: { seatsPath: string; room?: string };
+  /** With `--watch-draw`, in a game: the players below `watchers` stay on its draw's page `watchMs` once they leave. */
+  drawWatch?: DrawWatchPlan;
+}
+
+/** Who watches the game's draw, as the app's draw page reads it, and for how long. */
+export interface DrawWatchPlan {
+  gameIndex: number;
+  /** Players `0..watchers-1` of the run watch: the lowest indices, which the shards deal round. */
+  watchers: number;
+  watchMs: number;
 }
 
 /** What a host's ghost script writes to `resultPath`. */
@@ -59,6 +70,8 @@ export interface HostOptions {
   stackArgs: string[];
   /** In a game: its index, and a read of the chain's seats of `bots` once the shuffle seats them. */
   game?: { index: number; readSeats(bots: string[]): Promise<ChainSeats> };
+  /** With `--watch-draw`, in a game: how many of the run's players watch its draw, and for how long. */
+  drawWatch?: { watchers: number; watchMs: number };
 }
 
 const SCRIPT = resolve(import.meta.dirname, "host-ghost.ts");
@@ -141,6 +154,8 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     // With video, the app's topics, which real players use too; stand-in links would send them fake descriptions.
     const appRoom = options.game && run.video ? `g${options.game.index}` : undefined;
     const game = options.game && { seatsPath: join(planDir, "seats.json"), ...(appRoom && { room: appRoom }) };
+    const drawWatch: DrawWatchPlan | undefined =
+      options.game && options.drawWatch && options.drawWatch.watchers > 0 ? { gameIndex: options.game.index, ...options.drawWatch } : undefined;
     let joined = 0;
     for (const { host, firstAccount, firstPlayer, ghosts } of owned) {
       const name = `host${host}-${firstAccount}`;
@@ -168,6 +183,7 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
           },
         }),
         ...(game && { game }),
+        ...(drawWatch && { drawWatch }),
       };
       await writeFile(planPath, JSON.stringify(plan));
       resultPaths.push(resultPath);
@@ -237,7 +253,9 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     return {
       stopSending() {},
       async leave() {
-        const deadline = room.window.end + run.timing.drainMs + EXIT_GRACE_MS;
+        // Watchers stay on the draw's page after they leave: its wait for a wheel, then the watch.
+        const watching = drawWatch ? DRAW_WAIT_MS + drawWatch.watchMs : 0;
+        const deadline = room.window.end + run.timing.drainMs + watching + EXIT_GRACE_MS;
         const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, deadline - Date.now()));
         for (const failure of await Promise.all(exits)) if (failure) bump(failures, failure);
         clearTimeout(timer);

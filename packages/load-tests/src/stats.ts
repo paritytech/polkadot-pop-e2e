@@ -140,6 +140,11 @@ export class SignallingStats {
   /** The app's health probes, transaction builds through the host, by outcome; and how long each took, up to its bound. */
   healthProbes: Record<string, number> = {};
   healthProbeMs = new Histogram();
+  /** With `--watch-draw`: the draw pages' waits for a wheel, by outcome (`draw-watch.ts`). */
+  drawWatch: Record<string, number> = {};
+  /** The draw pages' name lookups through the hosts, by outcome, and how long each took. */
+  drawNames: Record<string, number> = {};
+  drawNameMs = new Histogram();
   /** Statements the node accepted whose stamp time falls in the measurement window. */
   acceptedInWindow = 0;
   /** Deliveries those statements owe: for each, the ghosts that listen on its topics. */

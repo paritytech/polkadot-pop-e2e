@@ -388,6 +388,73 @@ sudo and People builds lite rings and draws as it does live. The chain summary t
 for the binds and how many lite bots have a deposit reserved after signing up, and one for the draw's
 tickets, winners and claims.
 
+## Watching the draw
+
+Off by default. `--watch-draw <n>` with `host --follow-game` keeps n of the run's bots on the
+game's prize draw after they leave their room, as a phone's app opens the draw at the game's end,
+for `--watch-draw-for <s>` (default 60) once the draw can be drawn. In CI it goes in `args`. The
+watchers are players `0..n-1`, which the machines deal among themselves in turn, so each machine
+gets n/machines of them. Each watcher reads the way the app does (jollity-app at individuality-apps
+`01868b21`):
+
+- it reads the game's draws through its host every 3 s, up to 60 times, until one has tickets and
+  a target (`lib/draw/draw-load.ts`); each read lists every ticket (`Airdrop.Registrations`);
+- then it reads every ticket's name, its own and the winners' first, 6 at a time, one read per
+  ticket (`lib/draw/wheel/names.ts`, `mount.ts`), until its time is up. A read is
+  `@individuality/name-link`'s DotNS lookup, imported rather than copied: `getUserStore` on Asset
+  Hub, and for a ticket with a store its note (`getValue`), then the root's People username or
+  DotNS name. Asset Hub comes through the bot's host provider as the app's does, so on the light
+  client each bot's smoldot syncs Asset Hub too.
+
+The summary's notes count the draw pages by outcome and the lookups by name-link's reason
+(`no-store`, `named`, …, `no-holder`, `read-failed: <error>`), with their p50 and p95. The watch
+runs after the message window, so it never changes the messages' verdict, and **Host CPU / RSS per
+ghost** doesn't include it. It holds the machines up to 3 minutes plus the watch time longer.
+
+### What it costs
+
+The crowd's tickets have no DotNS store, so each of their lookups is one `ReviveApi.call`. The
+app keeps 6 in flight, so a bot's rate is 6 divided by the lookup time. One truapi-host 0.31.0 on
+the light client against paseo-next-v2 (15 Dec 2026, on an Apple-silicon Mac) took these numbers:
+
+| `getUserStore` through the host | Lookups | p50 / p95 | Rate | CPU per lookup (host and script) |
+|---|---|---|---|---|
+| one at a time | 100 | 120 / 275 ms | 8/s | 14 ms |
+| 6 in flight, as the app | 600 | 98 / 198 ms | 54/s | 6.8 ms (38% of a core) |
+
+An idle light client took about 1.2% of a core. So an unhurried bot looks up about 50 names a
+second, not 25, and reads all 7,000 tickets of a crowd's draw in about 2.5 minutes. Real phones
+are no slower. In the two days to 15 Dec, the app's `draw.name_lookup` in Sentry counted 25,192
+`no-store` lookups (p50 58 ms, p95 539 ms), 116 `named` and 6 `read-failed`, and no `no-holder`:
+the crowd's tickets are held by accounts without a store.
+
+The game of 15 Dec 17:00 UTC (run 49511981336, tag `load-app-261g`, 7,000 lite video bots on the
+light client, 149 a machine on 47 machines) gives the rest:
+
+- **A machine has room.** In the message window a bot took 9.1% of a core and 211 MB (8.8–9.4% over
+  the 47), so 13.6 of 32 vCPU and 31 of 64 GB. After the window video and statements stop, leaving
+  about 28 vCPU. At 1.5–2 times the Mac's CPU per lookup on a c2d vCPU (an estimate, not measured),
+  that is 2,000–2,800 lookups a second: about 40–55 watchers a machine at the app's full rate, or
+  80–110 at 25 a second, not all 149. The machines alone would take about 1,900 to 2,600 watchers
+  at the full rate over 47 of them.
+- **Asset Hub limits first.** Every lookup is a call-proof request to Asset Hub Next's nodes (4
+  bootnode addresses in the light-client spec): the node runs the contract call to prove it, then
+  the bot's smoldot runs it again. 1,000 watchers at the app's rate ask those nodes for about
+  50,000 calls a second, the nodes every product on Asset Hub Next uses. Each watcher is also one
+  more light client on them, where about 500 fit on a node
+  ([devops#5871](https://github.com/paritytech/devops/issues/5871)). In that run, the hosts' own
+  dotNS identity read on Asset Hub, one read a bot at its start, failed for 5,107 of the 7,000 bots
+  ("Asset Hub storage was inaccessible"). So most watchers in a full crowd would count
+  `read-failed`, which measures Asset Hub's light-client capacity, not the names.
+- **The network is already past its limits for messages.** In that run the statement delivery p95
+  was 28 s on every machine (the threshold is 2 s), 51.6% of the due deliveries arrived, and the
+  store clock calibration failed for 6,993 of the 7,000 bots.
+
+So raise n in steps, for example 10, 100, 500, then 1,000. Each step is a run against a live
+network and needs its own go. Between steps read the lookups' failures and p95, and Asset Hub
+Next's block times. The watchers' draw reads every 3 s are People reads as well: a draw of 7,000
+tickets lists them all each time.
+
 ## Running it locally
 
 Against a live network, set `NETWORK` (or `STACK`) as for the chain-tests, and `TEST_MNEMONIC`:

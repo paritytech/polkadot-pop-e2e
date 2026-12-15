@@ -99,6 +99,13 @@ Host (truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
                         Game.Players row, System.Account), co-players' identifiers when they are first
                         heard (in a --follow-game game), and the app's health probes, transaction builds
                         through the host on its cadence
+  --watch-draw <n>      With --follow-game: n of the run's players (default 0, none) stay on the game's
+                        prize draw once they leave, as the app opens it: they read the draw every 3 s,
+                        up to 60 times, until it can be drawn, then every ticket's DotNS name through
+                        their host, theirs and the winners' first, 6 at a time. Each lookup is an Asset
+                        Hub contract call (more for a named ticket); see README "Watching the draw"
+                        for what a machine and Asset Hub take before raising n
+  --watch-draw-for <s>  How long a watcher stays on the draw once it can be drawn (default 60)
 
 Live networks (no root key): players join a scheduled game as regular players
   --game-at <s|iso>     Play time of the game to join (default: the closest scheduled one).
@@ -167,6 +174,8 @@ const { positionals, values } = parseArgs({
     "skip-claim": { type: "boolean", default: false },
     lite: { type: "boolean", default: false },
     draw: { type: "boolean", default: false },
+    "watch-draw": { type: "string", default: "0" },
+    "watch-draw-for": { type: "string", default: "60" },
     "lite-from": { type: "string", default: String(LITE_FIRST_INDEX) },
     "attest-concurrency": { type: "string", default: "3" },
     help: { type: "boolean", short: "h" },
@@ -367,6 +376,12 @@ switch (values.help ? undefined : command) {
       };
     }
     let video: VideoRun | undefined;
+    const watchers = Number(values["watch-draw"]);
+    if (!Number.isInteger(watchers) || watchers < 0) throw new Error(`--watch-draw must be a number of players, not '${values["watch-draw"]}'`);
+    if (watchers > 0 && (!chainGame || values["no-chain-reads"])) {
+      throw new Error("--watch-draw reads the game's draw through each bot's host: it takes host --follow-game, without --no-chain-reads");
+    }
+    const drawWatch = watchers > 0 ? { watchers, watchMs: seconds("watch-draw-for", values["watch-draw-for"]) } : undefined;
     let closeTurn = () => {};
     if (values.video) {
       video = { ice: { stunUrls: values.stun === undefined ? APP_STUN_URLS : list([values.stun]), interfaceAddress: values["ice-address"] }, split };
@@ -438,6 +453,7 @@ switch (values.help ? undefined : command) {
             binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",
             stackArgs,
             game: chainGame,
+            drawWatch,
           })
         : rpcGhosts(run, ghostsPerConnection);
     await runSteps(run, command === "host" ? "host" : "signalling", players);

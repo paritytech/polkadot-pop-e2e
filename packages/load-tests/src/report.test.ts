@@ -116,6 +116,22 @@ describe("summarizeStep", () => {
   });
 });
 
+// The draw watch runs after the message window: its counts are notes across shards, and they
+// never change the step's verdict.
+describe("draw watch notes", () => {
+  it("sums the shards' draw pages and name lookups without touching the verdict", () => {
+    const record = (stats: SignallingStats) => {
+      stats.drawWatch = { wheel: 2 };
+      stats.drawNames = { "no-store": 40, "read-failed: the call failed": 2 };
+      for (let i = 0; i < 42; i++) stats.drawNameMs.add(120);
+    };
+    const summary = summarizeStep([shard(0, 10, 990, 10, record), shard(1, 10, 990, 10, record)], DEFAULT_THRESHOLDS);
+    expect(summary.verdict).toBe("pass");
+    expect(summary.notes).toContainEqual("draw pages: wheel 4");
+    expect(summary.notes).toContainEqual(expect.stringMatching(/^draw name lookups through the hosts: no-store 80, read-failed: the call failed 4, p50 \/ p95 1\d\d \/ 1\d\d ms$/));
+  });
+});
+
 // A subscription that went quiet before the game ended is the store dropping a slow reader;
 // one that never delivered points at the connection or the filter instead.
 describe("countDeliveryGap", () => {

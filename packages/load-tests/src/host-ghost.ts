@@ -14,14 +14,15 @@ import type { WireStatement } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";
 import { SignallingBot } from "./bot.js";
 import type { ChainSeats } from "./chain-seats.js";
-import type { HostGhostPlan, HostGhostResult } from "./host.js";
+import { DRAW_WAIT_MS, waitForWheel, watchNames } from "./draw-watch.js";
+import type { DrawWatchPlan, HostGhostPlan, HostGhostResult } from "./host.js";
 import { communicationIdentifier } from "./keys.js";
 import type { MeasurableStore } from "./measured-store.js";
-import { HealthProbes, openPhoneChain, watchLikeApp, type PhoneChain } from "./phone-chain.js";
+import { HealthProbes, openNameReader, openPhoneChain, watchLikeApp, type NameReader, type PhoneChain } from "./phone-chain.js";
 import { roomOpensAt } from "./profile.js";
 import { tablesOf, timeRounds } from "./seating.js";
 import { SignallingStats, bump } from "./stats.js";
-import { sleep, sleepUntil } from "./time.js";
+import { sleep, sleepUntil, withTimeout } from "./time.js";
 import { botVideo } from "./video/run.js";
 import { VideoGroups } from "./video/stats.js";
 
@@ -200,8 +201,35 @@ async function play(ghost: number): Promise<void> {
   await bot.close();
   await sleepUntil(plan.leaveAt);
   stopWatches?.();
-  chain?.engine.destroy();
   bot.leave();
+  if (chain && plan.drawWatch && index < plan.drawWatch.watchers) await watchDraw(plan.drawWatch, chain, self);
+  chain?.engine.destroy();
+}
+
+/**
+ * The draw's page once the game is over, as the app opens it: its wait for a wheel, then every
+ * ticket's name read through the host for `watch.watchMs`, the player's own and the winners' first.
+ * Over by DRAW_WAIT_MS + watchMs from now whatever the chain does, inside the host's deadline.
+ */
+async function watchDraw(watch: DrawWatchPlan, chain: PhoneChain, self: string): Promise<void> {
+  const end = Date.now() + DRAW_WAIT_MS + watch.watchMs;
+  const draw = await waitForWheel(() => chain.engine.draws(self, watch.gameIndex), stats.drawWatch, end - watch.watchMs);
+  if (!draw) return;
+  const opening = openNameReader(chain.people);
+  let reader: NameReader;
+  try {
+    reader = await withTimeout(opening, Math.max(1, end - Date.now()), "Asset Hub through the host");
+  } catch (error) {
+    bump(stats.drawWatch, `no DotNS reader: ${(error as Error).message.slice(0, 80)}`);
+    // A reader that opens after all must not keep the script alive.
+    void opening.then((late) => late.destroy(), () => {});
+    return;
+  }
+  try {
+    await watchNames(draw, (holder) => reader.names.lookup(holder), Math.max(0, Math.min(watch.watchMs, end - Date.now())), stats);
+  } finally {
+    reader.destroy();
+  }
 }
 
 await Promise.all(Array.from({ length: plan.ghosts }, (_, ghost) => play(ghost)));
