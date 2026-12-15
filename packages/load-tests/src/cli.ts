@@ -66,7 +66,8 @@ Signalling:
   --ramp <s> --warmup <s> --drain <s> --cooldown <s>  Step phases (default 30, 10, 10, 10)
   --profile <name>      ${Object.keys(PROFILES).join(" | ")} (default jollity)
   --phase <name>        phone: each ghost opens the room once its phone would, after the app's camera
-                        start (up to 1.5 s) and TURN credential fetch (up to its 5 s timeout) (default);
+                        start (up to 1.5 s) and its TURN credentials (up to the app's 8 s wait, none
+                        with a cached pass that has 10 minutes left) (default);
                         sync: every ghost at the same instant; random: each up to one heartbeat later
   --link-failures <share>  Without --video: share of co-player pairs whose links never connect, which
                         the app's recovery then re-offers about every 20 s (default 0)
@@ -258,6 +259,11 @@ function chainPlayers(target: Target): Player[] {
 async function printSummary(text: string): Promise<void> {
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+}
+
+/** A command that stops says why on the run's page, as the chain command does. */
+async function summarizeFailure(title: string, error: Error): Promise<void> {
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### ${title}: fail\n\n- ${error.message}\n`);
 }
 
 switch (values.help ? undefined : command) {
@@ -494,8 +500,11 @@ switch (values.help ? undefined : command) {
     const { client, appClient } = connectPeople(target);
     const pool = SigningPool.open(target);
     try {
-      const claim = await claimCredits(target, appClient, players, gameIndex, null, positiveInteger("connections", values.connections), pool);
+      const claim = await claimCredits(target, appClient, players, gameIndex, { kind: "ended" }, positiveInteger("connections", values.connections), pool);
       await printSummary(claimMarkdown(claim, players.length, gameIndex, target.label));
+    } catch (error) {
+      await summarizeFailure(`Claims on ${target.label}`, error as Error);
+      throw error;
     } finally {
       await pool.close();
       client.destroy();
@@ -518,6 +527,9 @@ switch (values.help ? undefined : command) {
       const plan = await planGame(engine, api, gameAt, lead);
       console.log(`[plan] target game ${plan.index ?? "next"} plays at ${iso(plan.playsAt)}, registration ends ${iso(plan.registrationEnds)}, needs ${Math.round(plan.neededMs / 1000)} s`);
       if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `game_at=${plan.playsAt}\n`);
+    } catch (error) {
+      await summarizeFailure(`Target game on ${target.label}`, error as Error);
+      throw error;
     } finally {
       client.destroy();
     }

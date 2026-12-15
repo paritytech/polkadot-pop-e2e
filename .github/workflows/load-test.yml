@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       timing:
-        description: "phone: each bot opens its room after a camera start and a TURN fetch, as phones do. sync: every bot at the same instant. random: each up to one heartbeat later"
+        description: "phone: each bot opens its room after a camera start and its TURN credentials (up to the app's 8 s wait, at once with a cached pass), as phones do. sync: every bot at the same instant. random: each up to one heartbeat later"
         type: choice
         default: phone
         options: [phone, sync, random]
@@ -113,13 +113,13 @@ jobs:
     steps:
       # A run dispatched ahead for a game that isn't scheduled fails now, while someone can still fix it.
       - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
       - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
         # Only whether the game is scheduled counts here: hours ahead, the timing check underrates a
@@ -187,13 +187,13 @@ jobs:
       # The run's game, picked once: the chain job signs up to it and every message machine plays
       # it, whatever game another run has the same bots signed up to.
       - if: ${{ inputs.replay_at == '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - if: ${{ inputs.replay_at == '' }}
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - if: ${{ inputs.replay_at == '' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
       - if: ${{ inputs.replay_at == '' }}
         run: pnpm install --frozen-lockfile
@@ -356,11 +356,11 @@ jobs:
     runs-on: parity-large
     timeout-minutes: 720
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/install-truapi-host
@@ -383,11 +383,11 @@ jobs:
       TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
       CLAIM_GAME: ${{ inputs.claim_game }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - name: Claim the game's credits
