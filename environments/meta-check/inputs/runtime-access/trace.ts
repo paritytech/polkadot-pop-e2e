@@ -175,8 +175,9 @@ function traceReturns(fn: ts.FunctionLikeDeclaration | undefined, follow: Follow
   return merge(results);
 }
 
-/** Resolve the variable behind `{ call }` whether the shorthand reads or assigns it. */
+/** Resolve the variable behind a name. In `{ call }` and `export { call }` the name itself is not the variable. */
 function variableSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+  if (ts.isExportSpecifier(name.parent)) return checker.getExportSpecifierLocalTargetSymbol(name.parent);
   return ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
     ? checker.getShorthandAssignmentValueSymbol(name.parent)
     : checker.getSymbolAtLocation(name);
@@ -283,7 +284,10 @@ function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow
   return merge(sources.map(follow));
 }
 
-/** Find calls in this file. Match local functions by their declaration and methods by name alone. */
+/**
+ * Find calls in this file. Match local functions by their declaration and methods by name alone.
+ * An exported function has none we can rely on: other files can call it too.
+ */
 function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression[] {
   const owner = isFunctionLiteral(fn) ? fn.parent : fn;
   if (ts.isMethodDeclaration(owner) || ts.isPropertyDeclaration(owner) || ts.isPropertyAssignment(owner)) {
@@ -296,15 +300,16 @@ function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression
   const { name } = owner;
   if (!name || !ts.isIdentifier(name)) return [];
   const symbol = found.checker.getSymbolAtLocation(name);
-  if (!symbol) return [];
+  if (!symbol || hasExportKeyword(owner)) return [];
+  // `export { wrap }` and `export default wrap` name the helper without calling it, so they end up here as indirect uses.
   return directCalls(found, (node) =>
-    ts.isIdentifier(node) && node !== name && !isExport(node) && variableSymbol(node, found.checker) === symbol,
+    ts.isIdentifier(node) && node !== name && variableSymbol(node, found.checker) === symbol,
   );
 }
 
-/** `export { wrap }` and `export default wrap` only name the helper. Calls from other files are not seen either way. */
-function isExport(name: ts.Identifier): boolean {
-  return ts.isExportSpecifier(name.parent) || ts.isExportAssignment(name.parent);
+/** True for `export function wrap` and `export const wrap = ...`, including `export default`. */
+function hasExportKeyword(declaration: ts.FunctionDeclaration | ts.VariableDeclaration): boolean {
+  return (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
 }
 
 /**

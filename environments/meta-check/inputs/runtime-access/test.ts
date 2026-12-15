@@ -924,19 +924,72 @@ describe("readsIn: the calls a built call is given", () => {
     }
   });
 
-  it("follows an exported helper the same way in every export form", () => {
+  it("does not follow the parameter of an exported helper: other files can call it too", () => {
     const helper = `function wrap(tx) {
         return api.tx.Sudo.sudo({ call: tx.decodedCall });
       }
       wrap(api.tx.System.remark(x));
     `;
-    assert.deepEqual(followed(`export ${helper}`), [true], "export function wrap");
+    assert.deepEqual(wraps(helper), ["tx:Sudo.sudo@2 call: tx:System.remark@4"]);
+    assert.deepEqual(followed(`export ${helper}`), [false], "export function wrap");
+    assert.deepEqual(followed(`export default ${helper}`), [false], "export default function wrap");
     for (const exported of ["export { wrap };", "export { wrap as sudo };", "export default wrap;", "export = wrap;"]) {
-      assert.deepEqual(followed(helper + exported), [true], exported);
-    }
-    // Inside another value the helper is handed on, so its callers are unknown.
-    for (const exported of ["export default [wrap];", "export const again = wrap;"]) {
       assert.deepEqual(followed(helper + exported), [false], exported);
+    }
+    const arrow = `export const wrap = (tx) => api.tx.Sudo.sudo({ call: tx.decodedCall });\nwrap(api.tx.System.remark(x));`;
+    assert.deepEqual(followed(arrow), [false], "export const wrap");
+    // What an exported helper returns does not depend on who calls it.
+    const returned = `export function build() { return api.tx.System.remark(x); }\napi.tx.Sudo.sudo({ call: build().decodedCall });`;
+    assert.deepEqual(wraps(returned), ["tx:Sudo.sudo@2 call: tx:System.remark@1"]);
+  });
+
+  it("does not follow a helper found by its name when it is also reached another way", () => {
+    const object = (use: string) => `
+      import { other } from "./other";
+      const wrappers = { sudo: (tx) => api.tx.Sudo.sudo({ call: tx.decodedCall }) };
+      wrappers.sudo(api.tx.System.remark(x));
+      ${use}
+    `;
+    assert.deepEqual(wraps(object("")), ["tx:Sudo.sudo@3 call: tx:System.remark@4"]);
+    for (const use of ["wrappers[kind](other);", `wrappers["sudo"](other);`, "const { sudo } = wrappers; sudo(other);"]) {
+      assert.deepEqual(followed(object(use)), [false], use);
+    }
+
+    const method = (use: string) => `
+      import { other } from "./other";
+      class Client {
+        wrap(tx) { return this.api.tx.Sudo.sudo({ call: tx.decodedCall }); }
+        run() { return this.wrap(this.api.tx.System.remark(x)); }
+        also(kind) { ${use} }
+      }
+    `;
+    assert.deepEqual(wraps(method("")), ["tx:Sudo.sudo@4 call: tx:System.remark@5"]);
+    for (const use of ["this[kind](other);", `this["wrap"](other);`, "const { wrap } = this; wrap(other);"]) {
+      assert.deepEqual(followed(method(use)), [false], use);
+    }
+  });
+
+  it("does not follow a function inside an object that is handed to other code", () => {
+    // `subscribe` decides what `next` gets. `subject.next(...)` is a call on another object.
+    const observer = `
+      source.subscribe({ next: (tx) => api.tx.Sudo.sudo({ call: tx.decodedCall }) });
+      subject.next(api.tx.System.remark(x));
+    `;
+    assert.deepEqual(followed(observer), [false]);
+  });
+
+  it("takes either side of `??=`, `||=` and `&&=` when the assignment is used as a value", () => {
+    for (const operator of ["??=", "||=", "&&="]) {
+      assert.deepEqual(
+        wraps(`
+          import { loadCalls } from "./calls";
+          let cached;
+          const extra = () => (cached ${operator} loadCalls());
+          api.tx.Utility.batch({ calls: [api.tx.System.remark(x).decodedCall, ...extra()] });
+        `),
+        ["tx:Utility.batch@5 calls: tx:System.remark@5 (not followed)"],
+        operator,
+      );
     }
   });
 

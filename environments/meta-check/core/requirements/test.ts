@@ -121,6 +121,34 @@ describe("buildRequirements", { skip }, () => {
       assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(probe))).individuality, ["tx:Sudo.sudo pallet"]);
     });
 
+    /** The chains a selector was placed on. */
+    const chainsWith = (set: RequirementSet, selector: string) =>
+      set.chains.filter((c) => c.entries.some((e) => e.selector === selector)).map((c) => c.chain);
+
+    it("stays off a chain that lacks its own pallet when the call it wraps was placed by pallet", async () => {
+      // System is on every chain and Proxy is not on Bulletin. Both go out on one chain, so that chain has both.
+      const proxy = (inner: string) => `api.tx.Proxy.proxy({ real, force_proxy_type: undefined, call: ${inner}.decodedCall });`;
+      const guessed = buildRequirements(await paseo(), accessesOf(proxy(`api.tx.System.remark(x)`)));
+      assert.deepEqual(chainsWith(guessed, "tx:System.remark"), ["individuality", "assetHub", "bulletin"]);
+      assert.deepEqual(chainsWith(guessed, "tx:Proxy.proxy"), ["individuality", "assetHub"]);
+      // When the code names the chain, the wrapper stays there, so the missing pallet gets reported.
+      const named = buildRequirements(await paseo(), accessesOf(proxy(`chain.bulletin.tx.System.remark(x)`)));
+      assert.deepEqual(chainsWith(named, "tx:Proxy.proxy"), ["bulletin"]);
+    });
+
+    it("goes by its pallet when the entry is also handed on and called where the scanner cannot see", async () => {
+      const everywhere = ["individuality", "assetHub", "bulletin"];
+      const throughName = `import { imported } from "./other";
+        api.tx.Utility.batch({ calls: [api.tx.Coinage.transfer(x).decodedCall] });
+        const entry = strict ? api.tx.Utility.batch_all : api.tx.Utility.batch;
+        entry({ calls: imported });`;
+      assert.deepEqual(chainsWith(buildRequirements(await paseo(), accessesOf(throughName)), "tx:Utility.batch"), everywhere);
+      const asArgument = `import { imported, submit } from "./other";
+        api.tx.Sudo.sudo({ call: api.tx.Coinage.transfer(x).decodedCall });
+        submit(api.tx.Sudo.sudo, { call: imported });`;
+      assert.deepEqual(chainsWith(buildRequirements(await paseo(), accessesOf(asArgument)), "tx:Sudo.sudo"), everywhere);
+    });
+
     it("follows only a field that takes a call: bytes made from a call may be for another chain, as in XCM", async () => {
       const set = buildRequirements(await paseo(), accessesOf(`api.tx.System.remark({ remark: ${AUTHORIZE}.getEncodedData() });`));
       assert.deepEqual(placement(set).individuality, ["tx:System.remark pallet"]);
