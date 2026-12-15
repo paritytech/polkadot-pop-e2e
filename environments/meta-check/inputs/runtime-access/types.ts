@@ -21,7 +21,8 @@ export interface RuntimeAccess {
   /**
    * On a call the SDK builds, `api.tx.Sudo.sudo({ call })`: per field of its argument, what
    * reaches it, left out for a plain value. `*` is the whole argument, when it is not written
-   * out field by field. Absent on an entry only referred to (`if (!api.tx.Sudo?.sudo)`).
+   * out field by field, and also stands for an entry handed on as a value, which is called
+   * elsewhere. Absent on an entry that is only tested (`if (!api.tx.Sudo?.sudo)`).
    */
   wraps?: Record<string, Carried>;
 }

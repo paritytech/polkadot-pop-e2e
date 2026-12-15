@@ -43,6 +43,58 @@ export function recordWraps(found: Found): void {
       wraps[field] = previous ? merge([previous, result]) : result;
     }
   }
+
+  // A builder that is handed on gets called where this file does not show it.
+  for (const [builder, transaction] of found.builders) {
+    if (!isHandedOn(builder, found)) continue;
+    const wraps = (transaction.wraps ??= {});
+    wraps["*"] = merge([wraps["*"] ?? UNKNOWN, UNKNOWN]);
+  }
+}
+
+/**
+ * True when a builder is used as a value, as in `submit(api.tx.Sudo.sudo, args)`.
+ * Calling it and testing it, as in `if (!api.tx.Sudo?.sudo)`, are not.
+ */
+function isHandedOn(builder: ts.Node, found: Found): boolean {
+  const value = outermost(builder);
+  const { parent } = value;
+  if (ts.isCallExpression(parent) && parent.expression === value) return false;
+  if (isOnlyTested(value)) return false;
+  if (!ts.isVariableDeclaration(parent) || parent.initializer !== value || !ts.isIdentifier(parent.name)) return true;
+
+  // `const sudo = api.tx.Sudo.sudo` is fine while every use of `sudo` is a call.
+  const { name } = parent;
+  const symbol = found.checker.getSymbolAtLocation(name);
+  if (!symbol || hasExportKeyword(parent) || writesTo(symbol, found).length > 0) return true;
+  const callees = new Set(found.calls.map((call) => unwrap(call.expression)));
+  return found.references.some(
+    (node) => ts.isIdentifier(node) && node !== name && !callees.has(node) && variableSymbol(node, found.checker) === symbol,
+  );
+}
+
+const COMPARES: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
+/** True when a value is only checked, as in `if (!x)`, `x && run()`, `typeof x` or `x == null`, or not used at all. */
+function isOnlyTested(value: ts.Node): boolean {
+  const { parent } = value;
+  if (ts.isExpressionStatement(parent) || ts.isTypeOfExpression(parent)) return true;
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return parent.expression === value;
+  if (ts.isConditionalExpression(parent)) return parent.condition === value;
+  if (!ts.isBinaryExpression(parent)) return false;
+
+  const operator = parent.operatorToken.kind;
+  if (COMPARES.has(operator)) return true;
+  // `x && run()` never passes a usable `x` on. In `flag && x` or `x || other` it can become the result.
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === value) return true;
+  const passesOn = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken];
+  return passesOn.includes(operator) && isOnlyTested(outermost(parent));
 }
 
 /** Find the builder used by a call, either directly or through a variable like `const sudo = api.tx.Sudo.sudo`. */
@@ -329,10 +381,7 @@ function namedAccess(node: ts.Expression): { object: ts.Expression; key: string 
  * Only while the object stays in its variable. Handed on, as in `subscribe({ next })`, other code picks the arguments.
  */
 function objectCallers(object: ts.ObjectLiteralExpression, key: string, found: Found): ts.CallExpression[] {
-  let value: ts.Node = object;
-  while (ts.isParenthesizedExpression(value.parent) || ts.isAsExpression(value.parent) || ts.isSatisfiesExpression(value.parent)) {
-    value = value.parent;
-  }
+  const value = outermost(object);
   const holder = value.parent;
   if (!ts.isVariableDeclaration(holder) || holder.initializer !== value || !ts.isIdentifier(holder.name)) return [];
   const symbol = found.checker.getSymbolAtLocation(holder.name);
@@ -442,6 +491,21 @@ function isDeclaredElsewhere(declaration: ts.VariableDeclaration): boolean {
 /** Recognize arrow functions and `function` expressions that can be passed as values. */
 function isFunctionLiteral(node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression {
   return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
+/** The reverse of `unwrap`: step out to the outermost parentheses or TypeScript assertion around a value. */
+function outermost(value: ts.Node): ts.Node {
+  let { parent } = value;
+  while (
+    ts.isParenthesizedExpression(parent) ||
+    ts.isNonNullExpression(parent) ||
+    ts.isAsExpression(parent) ||
+    ts.isSatisfiesExpression(parent)
+  ) {
+    value = parent;
+    parent = value.parent;
+  }
+  return value;
 }
 
 /** Strip parentheses and TypeScript assertions that leave the runtime value unchanged. */
