@@ -1,0 +1,116 @@
+name: Chain tests
+description: Runs packages/chain-tests against the live network or a stack of it that the caller started.
+inputs:
+  network:
+    description: >
+      The network under test: a manifest under environments/networks/, such as
+      previewnet, paseo-next-v2 or westend.
+    required: true
+  stack_url:
+    description: >
+      URL of the Trinity stack descriptor of the deployment to test, such as a
+      fork of `network`. Empty tests the live network.
+    required: false
+    default: ""
+  tests:
+    description: >
+      chain-tests scripts to run, separated by spaces, such as
+      `test:network-health`. Empty runs the network manifest's `tests`.
+    required: false
+    default: ""
+  test_mnemonic:
+    description: >
+      The funded test account, required on the live network. On a stack whose
+      id ends in -fork the suite signs with //Alice instead.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # From another repo, the suite runs in a checkout of this action's commit. Used
+    # as ./.github/actions/chain-tests, the workspace is this repo already.
+    # github.action_* are read in `env`: the runner leaves them empty in a
+    # composite step's `run` (actions/runner#2473).
+    - id: source
+      shell: bash
+      env:
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        dir=.
+        [ -z "$ACTION_REPOSITORY" ] || dir=polkadot-pop-e2e
+        {
+          echo "repository=$ACTION_REPOSITORY"
+          echo "ref=$ACTION_REF"
+          echo "dir=$dir"
+        } >> "$GITHUB_OUTPUT"
+
+    - if: steps.source.outputs.repository != ''
+      uses: actions/checkout@v7
+      with:
+        repository: ${{ steps.source.outputs.repository }}
+        ref: ${{ steps.source.outputs.ref }}
+        path: ${{ steps.source.outputs.dir }}
+
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: ${{ steps.source.outputs.dir }}/package.json
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: ${{ steps.source.outputs.dir }}/.nvmrc
+        cache: "pnpm"
+        cache-dependency-path: ${{ steps.source.outputs.dir }}/pnpm-lock.yaml
+
+    - shell: bash
+      working-directory: ${{ steps.source.outputs.dir }}
+      run: pnpm install --frozen-lockfile
+
+    - shell: bash
+      working-directory: ${{ steps.source.outputs.dir }}
+      run: .github/actions/install-truapi-host/install.sh
+
+    - name: Check the stack serves its descriptor
+      if: inputs.stack_url != ''
+      shell: bash
+      env:
+        STACK: ${{ inputs.stack_url }}
+      run: |
+        curl -sS --fail --max-time 5 --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$STACK" \
+          || { echo "::error::no Trinity stack descriptor at $STACK"; exit 1; }
+
+    # Idempotent: skips when the counters are already on chain.
+    - name: Deploy counter contract
+      shell: bash
+      working-directory: ${{ steps.source.outputs.dir }}
+      env:
+        NETWORK: ${{ inputs.network }}
+        STACK: ${{ inputs.stack_url }}
+        TEST_MNEMONIC: ${{ inputs.test_mnemonic }}
+      run: pnpm --filter @pop-e2e/chain-tests deploy-counter
+
+    # The suite reads the stack's endpoints and services from STACK, and checks it
+    # is a stack of NETWORK. An empty STACK means the live network.
+    - name: Run the chain-tests
+      shell: bash
+      working-directory: ${{ steps.source.outputs.dir }}
+      env:
+        NETWORK: ${{ inputs.network }}
+        STACK: ${{ inputs.stack_url }}
+        TEST_MNEMONIC: ${{ inputs.test_mnemonic }}
+        TESTS: ${{ inputs.tests }}
+      run: |
+        set -euo pipefail
+        if [ -z "$TESTS" ]; then
+          TESTS=$(node environments/resolve.mjs tests "environments/networks/$NETWORK.json")
+        fi
+        # shellcheck disable=SC2086 # TESTS is deliberately several words
+        environments/run-chain-tests.sh packages/chain-tests/test-results $TESTS
+
+    - name: Upload test results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: chain-tests-results-${{ inputs.network }}-${{ github.run_attempt }}
+        path: ${{ steps.source.outputs.dir }}/packages/chain-tests/test-results/
+        if-no-files-found: warn

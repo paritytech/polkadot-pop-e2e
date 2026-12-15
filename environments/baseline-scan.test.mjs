@@ -1,6 +1,64 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { attribute, scanManifest, applyDrift, renderSummary } from './baseline-scan.mjs';
+import {
+  attribute,
+  scanManifest,
+  applyDrift,
+  readWithRetry,
+  resolveServicePins,
+  renderSummary,
+  rpc,
+} from './baseline-scan.mjs';
+
+// A WebSocket stand-in: every request is answered with `frame`, delivered the way
+// the real socket delivers it (from a later tick, through onmessage).
+async function withFakeSocket(frame, run) {
+  class FakeSocket {
+    constructor() {
+      setImmediate(() => this.onopen?.());
+    }
+    send() {
+      setImmediate(() => this.onmessage?.({ data: frame }));
+    }
+    close() {}
+  }
+  const original = globalThis.WebSocket;
+  globalThis.WebSocket = FakeSocket;
+  try {
+    return await run();
+  } finally {
+    globalThis.WebSocket = original;
+  }
+}
+
+describe('rpc', () => {
+  it('resolves with the result of a well-formed response', async () => {
+    const result = await withFakeSocket('{"id":1,"jsonrpc":"2.0","result":"ok"}', () =>
+      rpc('wss://fake', 'system_version')
+    );
+    assert.equal(result, 'ok');
+  });
+
+  it('rejects, not throws out of the socket callback, on a malformed frame', async () => {
+    await withFakeSocket('{not json', () =>
+      assert.rejects(rpc('wss://fake', 'system_version'), /system_version: malformed response/)
+    );
+  });
+
+  it('rejects on a null frame, which has no error field to read', async () => {
+    await withFakeSocket('null', () => assert.rejects(rpc('wss://fake', 'system_version'), /malformed response/));
+  });
+
+  it('rejects on a frame with no result key', async () => {
+    await withFakeSocket('{}', () => assert.rejects(rpc('wss://fake', 'system_version'), /malformed response/));
+  });
+
+  it('rejects on a JSON-RPC error object', async () => {
+    await withFakeSocket('{"id":1,"jsonrpc":"2.0","error":{"code":-1,"message":"nope"}}', () =>
+      assert.rejects(rpc('wss://fake', 'system_version'), /nope/)
+    );
+  });
+});
 
 const CODE_LIVE = Buffer.from('live-runtime-bytes');
 const CODE_OLD = Buffer.from('old-runtime-bytes!');
@@ -91,8 +149,8 @@ describe('scanManifest', () => {
   const releasesByRepo = {
     // pinned tags exist and carry the OLD bytes; the newer tag carries live bytes
     'paseo-network/runtimes': [
-      { tag: 'v2.4.5', assets: { 'paseo_fast_runtime.compressed.wasm': CODE_LIVE } },
-      { tag: 'v2.4.4', assets: { 'paseo_fast_runtime.compressed.wasm': CODE_OLD } },
+      { tag: 'v2.4.5', assets: { 'paseo_runtime.compressed.wasm': CODE_LIVE } },
+      { tag: 'v2.4.4', assets: { 'paseo_runtime.compressed.wasm': CODE_OLD } },
     ],
     'paritytech/individuality-community': [
       { tag: 'v0.12.1-previewnet', assets: {
@@ -204,6 +262,75 @@ describe('applyDrift', () => {
     assert.deepEqual(changed, ['relay']);
     assert.equal(manifest.chains.relay.runtime, 'paseo-network/runtimes@v2.4.5');
     assert.equal(manifest.chains.people.runtime, 'paritytech/individuality-community@v0.12.0-previewnet');
+  });
+});
+
+describe('resolveServicePins', () => {
+  const LIVE_COMMIT = '6d6e7fd6ceb3b00723e3c49643905f2af205075f';
+  const providerArchive = (tag) => ({
+    [`storage-provider-node-${tag}-x86_64-unknown-linux-gnu.tar.gz`]: CODE_LIVE,
+    [`storage-provider-node-${tag}-x86_64-unknown-linux-gnu.tar.gz.sha256`]: CODE_LIVE,
+  });
+  const releases = [
+    { tag: 'v0.5.3-paseo', commit: LIVE_COMMIT, assets: { 'storage_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
+    { tag: 'v0.5.3-provider', commit: LIVE_COMMIT, assets: providerArchive('v0.5.3-provider') },
+    { tag: 'v0.5.2-provider', commit: 'add1d42aef05f960cbc9a02eb0850a3e7a48997f', assets: providerArchive('v0.5.2-provider') },
+  ];
+  const resolve = (pinTag, readVersion) =>
+    resolveServicePins(
+      { ...previewnetManifest(), services: { 'storage-provider-node': `paritytech/web3-storage@${pinTag}` } },
+      {
+        ...fakeIo({ releasesByRepo: { 'paritytech/web3-storage': releases } }),
+        readVersion,
+        getCommitSha: async (_repo, tag) => releases.find((release) => release.tag === tag).commit,
+      }
+    );
+
+  it('pins the provider release at the live commit, because the gate forks production with the pin; a runtime release at that commit has no provider archive', async () => {
+    const { pins } = await resolve('v0.5.2-provider', async () => '0.5.3-6d6e7fd6ceb');
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.5.3-provider' });
+  });
+
+  it('keeps the pin while the live provider reports no commit, because a release that production does not run yet is not the baseline', async () => {
+    const { pins, hasReadFailure } = await resolve('v0.5.2-provider', async () => '0.1.0');
+    assert.deepEqual([pins, hasReadFailure], [{}, false]);
+  });
+
+  it('keeps the pin and prints the commit when no release is at the live commit, so a human can find the build', async () => {
+    const { pins, lines } = await resolve('v0.5.2-provider', async () => '0.5.4-0123456789a');
+    assert.deepEqual(pins, {});
+    assert.match(lines.join('\n'), /0123456789a/);
+  });
+
+  it('keeps a pin that is the live release', async () => {
+    const { pins } = await resolve('v0.5.3-provider', async () => '0.5.3-6d6e7fd6ceb');
+    assert.deepEqual(pins, {});
+  });
+
+  it('reports a read failure, because the workflow closes the bump PR only after a complete scan', async () => {
+    const { pins, hasReadFailure } = await resolve('v0.5.2-provider', async () => {
+      throw new Error('HTTP 502');
+    });
+    assert.deepEqual([pins, hasReadFailure], [{}, true]);
+  });
+});
+
+describe('readWithRetry', () => {
+  const failing = (times) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      if (calls <= times) throw new Error(`read ${calls} failed`);
+      return 'observed';
+    };
+  };
+
+  it('reads again after one failed read', async () => {
+    assert.equal(await readWithRetry('wss://fake', failing(1), 0), 'observed');
+  });
+
+  it('fails with the second error when both reads fail', async () => {
+    await assert.rejects(readWithRetry('wss://fake', failing(2), 0), /read 2 failed/);
   });
 });
 

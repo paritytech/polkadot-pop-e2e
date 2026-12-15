@@ -385,7 +385,7 @@ switch (values.help ? undefined : command) {
         if (turnOffsets.length > 0) {
           // Loaded on use, as for stackArgs above: the module reads STACK or NETWORK when it loads.
           const config = (await import("@pop-e2e/chain-tests/src/config/networks.js")).getNetworkConfig();
-          const issuer = values["turn-issuer"] ?? config.identityBackend;
+          const issuer = values["turn-issuer"] ?? config.deviceUniquenessBackend;
           if (!issuer) throw new Error(`${target.label} has no identity backend to issue TURN credentials: pass --turn-issuer`);
           const liteEntropies = new Map(deriveLiteBots(target, turnOffsets).map(({ player }, position) => [turnOffsets[position], player.liteEntropy]));
           const turn = await openLiteTurnPasses(target, liteEntropies, productId, issuer);

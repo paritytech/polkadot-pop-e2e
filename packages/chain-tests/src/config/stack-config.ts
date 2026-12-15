@@ -18,7 +18,7 @@ export interface NetworkFeatures {
   /** DotNS is deployed at the addresses product-sdk pins. */
   dotns: boolean;
   /**
-   * Attestation through the stack's identity backend, with the truapi-host CLI preset of the
+   * Attestation through the stack's device uniqueness backend, with the truapi-host CLI preset of the
    * same name: previewnet and paseo-next-v2 have one.
    */
   identity: boolean;
@@ -31,6 +31,14 @@ export interface NetworkFeatures {
    * the relay chain's PAPI descriptor and the test account is funded on the relay and Asset Hub.
    */
   systemFlows: boolean;
+  /** The stack runs a Web3 Storage chain and its storage provider. */
+  web3Storage: boolean;
+  /**
+   * DotnsGateway.DispatcherAddress points at a RootGatewayDispatcher, which product-sdk's address
+   * discovery walks (TARGET() → protocolRegistry()). Previewnet's points at the PoP controller
+   * itself, so discovery cannot work there yet (#116).
+   */
+  dotnsDiscovery: boolean;
 }
 
 export interface BulletinConfig {
@@ -54,7 +62,13 @@ export interface NetworkConfig {
   people: { ws: string };
   /** Null on a network without Bulletin (`features.bulletin`). */
   bulletin: BulletinConfig | null;
-  identityBackend: string | null;
+  /** Null on a network without Web3 Storage (`features.web3Storage`). */
+  web3Storage: {
+    ws: string;
+    /** The storage provider's HTTP API, without a trailing slash. */
+    provider: string;
+  } | null;
+  deviceUniquenessBackend: string | null;
   /** The dotNS TLD the person's identities derive under. */
   tld: string;
   features: NetworkFeatures;
@@ -80,14 +94,14 @@ export const NETWORKS: Record<string, NetworkEntry> = {
       url: "https://stack-paseo-next.parity-testnet.parity.io/.well-known/trinity-stack.json",
       key: "0x2b89d8ca74aa2e11ab55f5af1168cd6929b88d1998aecd979b42cfc1078d5377",
     },
-    features: { resources: true, pgas: true, hop: true, dotns: true, identity: true, game: true, bulletin: true, systemFlows: false },
+    features: { resources: true, pgas: true, hop: true, dotns: true, identity: true, game: true, bulletin: true, systemFlows: false, web3Storage: false, dotnsDiscovery: true },
   },
   previewnet: {
     stack: {
       url: "https://previewnet.substrate.dev/.well-known/trinity-stack.json",
       key: "0x4d43362f03d5511632a210632d1fb7760b5a663580f12ffca34619f79357e239",
     },
-    features: { resources: true, pgas: true, hop: true, dotns: true, identity: true, game: true, bulletin: true, systemFlows: false },
+    features: { resources: true, pgas: true, hop: true, dotns: true, identity: true, game: true, bulletin: true, systemFlows: false, web3Storage: true, dotnsDiscovery: false },
   },
   // The community-operated Polkadot Products Devnet: the REAL Paseo system chains
   // (Asset Hub 1000, People 1004) plus Bulletin 1010 on the public relay —
@@ -100,13 +114,13 @@ export const NETWORKS: Record<string, NetworkEntry> = {
       url: "https://stack.api.polkadotcommunity.foundation/.well-known/trinity-stack.json",
       key: "0x1fbc5eed0deb09fe4eeefdf45350b4b4cf36370d9bbb93ca2818b076737a0ed3",
     },
-    features: { resources: false, pgas: false, hop: false, dotns: false, identity: false, game: true, bulletin: true, systemFlows: false },
+    features: { resources: false, pgas: false, hop: false, dotns: false, identity: false, game: true, bulletin: true, systemFlows: false, web3Storage: false, dotnsDiscovery: false },
   },
   // Westend: relay, Asset Hub (1000) and People (1004). People runs none of the Individuality
   // pallets and there is no Bulletin, so the chain-level tests and the system flows run.
   westend: {
     stack: { url: "https://stack-westend.parity-testnet.parity.io/.well-known/trinity-stack.json" },
-    features: { resources: false, pgas: false, hop: false, dotns: false, identity: false, game: false, bulletin: false, systemFlows: true },
+    features: { resources: false, pgas: false, hop: false, dotns: false, identity: false, game: false, bulletin: false, systemFlows: true, web3Storage: false, dotnsDiscovery: false },
   },
 };
 
@@ -151,8 +165,8 @@ export function selectNetwork(
 }
 
 /**
- * A known network's capability flags with a stack's chains, HOP endpoint, identity backend
- * and IPFS gateway. The identity backend is null when the network does not attest or the
+ * A known network's capability flags with a stack's chains, HOP endpoint, device uniqueness backend
+ * and IPFS gateway. The device uniqueness backend is null when the network does not attest or the
  * stack doesn't run one, and attestation-dependent tests then skip. Bulletin and the relay are
  * null where the network's features leave them out; fails when a feature's chain or service is
  * missing from the stack. On a PPN fork `//Alice` is the test account: sudo by bite override,
@@ -161,7 +175,7 @@ export function selectNetwork(
 export function buildNetworkConfig(entry: NetworkEntry, descriptor: Descriptor): NetworkConfig {
   const optionalUrl = (kind: string) =>
     descriptor.services.find((entry) => entry.kind === kind)?.urls[0]?.replace(/\/$/, "");
-  const identityBackend = entry.features.identity ? (optionalUrl("dub") ?? null) : null;
+  const deviceUniquenessBackend = entry.features.identity ? (optionalUrl("dub") ?? null) : null;
   const hopWs = optionalUrl("hop");
   return {
     name: descriptor.name,
@@ -175,7 +189,13 @@ export function buildNetworkConfig(entry: NetworkEntry, descriptor: Descriptor):
           ipfsGateway: service(descriptor, "ipfs-gateway").urls[0].replace(/\/$/, ""),
         }
       : null,
-    identityBackend,
+    web3Storage: entry.features.web3Storage
+      ? {
+          ws: chain(descriptor, "Web3Storage").rpc[0],
+          provider: service(descriptor, "storage-provider").urls[0].replace(/\/$/, ""),
+        }
+      : null,
+    deviceUniquenessBackend,
     tld: descriptor.tld,
     features: entry.features,
     ...(FORK_ID.test(descriptor.id) && { testAccountUri: "//Alice" }),

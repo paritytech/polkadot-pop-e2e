@@ -87,8 +87,7 @@ describe.skipIf(!getNetworkConfig().bulletin)("Storage: Bulletin Chain", () => {
       );
     }
     if (!needsAttestation()) {
-      // No IB deployed for this network: only the chain-liveness check runs.
-      console.log(`[storage] No Identity Backend configured — skipping attested-account setup`);
+      console.log("[storage] The network doesn't attest — skipping attested-account setup");
       return;
     }
     const creds = await ensureAttested();

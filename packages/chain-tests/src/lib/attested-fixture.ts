@@ -6,7 +6,7 @@
  * and caches it to `.test-credentials.json`;
  * subsequent calls — from this test file OR any other in the same run —
  * read that file and return the cached account. Tests that don't need
- * an attested account never touch the IB at all by simply not importing
+ * an attested account never touch the DUB at all by simply not importing
  * this module.
  *
  * Vitest loads each test file in its own module context, so the
@@ -52,29 +52,29 @@ function parseAttested(path: string): AttestedCredentials | null {
 let inflight: Promise<AttestedCredentials> | null = null;
 // Permanent failure marker. vitest's poolOptions=singleFork keeps module
 // state across test files within one run, so once the first ensureAttested
-// call has determined IB is broken, every subsequent caller (in any later
+// call has determined DUB is broken, every subsequent caller (in any later
 // test file's beforeAll) can fail-fast off this rather than re-paying the
 // attestation AND surfacing as a misleading "PGAS/Statement/Storage
 // failed" signal. The cascaded failure carries an explicit prefix so the
-// matrix-message renderer can group it under the IB-health line instead of
+// matrix-message renderer can group it under the DUB health line instead of
 // listing it as an independent failure.
 let cachedFailure: Error | null = null;
-const IB_CASCADE_PREFIX =
-  "[ib-cascade] Identity Backend attestation already failed earlier in this run — see Identity Backend Health probe for the real signal";
+const DUB_CASCADE_PREFIX =
+  "[dub-cascade] Device uniqueness backend attestation already failed earlier in this run — see the device uniqueness backend health probe for the real signal";
 
 /**
- * Capability check: does the active network advertise an Identity Backend
+ * Capability check: does the active network advertise a device uniqueness backend
  * we can attest against? Use this in `describe.skipIf` / `it.skipIf` to
- * skip attestation-dependent tests cleanly on networks where IB isn't
+ * skip attestation-dependent tests cleanly on networks where DUB isn't
  * deployed yet — same pattern as `features.pgas` for Revive-paid tests.
  *
- * Treat IB presence as a capability, not a hard requirement: a missing IB
+ * Treat DUB presence as a capability, not a hard requirement: a missing DUB
  * is a known-network-state, not a test failure. Tests that bypass this
  * gate and call `ensureAttested()` directly will still throw a loud error
  * (see below) so the omission shows up as a fixable bug, not a silent skip.
  */
 export function needsAttestation(): boolean {
-  return getNetworkConfig().identityBackend !== null;
+  return getNetworkConfig().deviceUniquenessBackend !== null;
 }
 
 export function ensureAttested(): Promise<AttestedCredentials> {
@@ -83,11 +83,11 @@ export function ensureAttested(): Promise<AttestedCredentials> {
   inflight = doEnsureAttested().catch((err) => {
     inflight = null;
     // Tag the error so downstream consumers (and the report renderer) can
-    // distinguish "IB is broken" from "the test of PGAS/Statement/etc. is
+    // distinguish "DUB is broken" from "the test of PGAS/Statement/etc. is
     // broken". The first failure carries the original attested-fixture
     // message; later callers see a short cascade marker.
     if (err instanceof Error && err.message.includes("[attested-fixture]")) {
-      cachedFailure = new Error(`${IB_CASCADE_PREFIX}\n\nFirst failure was:\n${err.message}`);
+      cachedFailure = new Error(`${DUB_CASCADE_PREFIX}\n\nFirst failure was:\n${err.message}`);
     } else {
       cachedFailure = err instanceof Error ? err : new Error(String(err));
     }
@@ -107,19 +107,19 @@ async function doEnsureAttested(): Promise<AttestedCredentials> {
   }
 
   const network = getNetworkConfig();
-  if (!network.identityBackend) {
+  if (!network.deviceUniquenessBackend) {
     // Reaching this branch means a test forgot to gate itself with
     // `needsAttestation()` / `describe.skipIf(!needsAttestation())`. Loud
     // throw is the desired behavior — the gate is the contract.
     throw new Error(
-      `[attested-fixture] Network ${network.name} has no identityBackend configured. ` +
+      `[attested-fixture] Network ${network.name} doesn't have a deviceUniquenessBackend. ` +
         "Gate attestation-dependent tests with `describe.skipIf(!needsAttestation())` " +
         "or `it.skipIf(!needsAttestation())`.",
     );
   }
 
   console.log(`[attested-fixture] Network: ${network.name}`);
-  console.log(`[attested-fixture] Identity backend: ${network.identityBackend}`);
+  console.log(`[attested-fixture] Device uniqueness backend: ${network.deviceUniquenessBackend}`);
 
   await assertPinnedVersion();
 
@@ -149,7 +149,7 @@ async function doEnsureAttested(): Promise<AttestedCredentials> {
     );
   }
 
-  await waitForSearchable(network.identityBackend, identity.liteUsername);
+  await waitForSearchable(network.deviceUniquenessBackend, identity.liteUsername);
 
   writeFileSync(
     CREDENTIALS_PATH,
@@ -170,7 +170,7 @@ function randomLetters(n: number): string {
 }
 
 /**
- * GET /api/v1/usernames/search?prefix= — IBv2's indexer projection, which hosts
+ * GET /api/v1/usernames/search?prefix= — DUB's username indexer projection, which hosts
  * use to find people by username.
  */
 async function searchUsername(backendUrl: string, username: string): Promise<boolean> {

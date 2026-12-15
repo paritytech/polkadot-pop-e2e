@@ -18,16 +18,18 @@
 // The gate itself never uses these endpoints — its forks get state from the
 // engine's bite. The scan exists so the manifests (and the downgrade guard
 // that trusts them) stop rotting between human edits. It reads only public
-// RPCs and GitHub releases; GITHUB_TOKEN is needed for private pinned repos.
+// endpoints and GitHub releases; GITHUB_TOKEN is needed for private pinned repos.
 
 import fs from 'node:fs';
-import { CHAINS, findAsset, runtimePlan, validateManifest } from './release-map.mjs';
-import { getRelease, listReleases, downloadAssetBytes } from './github.mjs';
+import { CHAINS, SERVICES, findAsset, runtimePlan, validateManifest } from './release-map.mjs';
+import { getCommitSha, getRelease, listReleases, downloadAssetBytes } from './github.mjs';
 import { runtimeSpecOf } from './wasm-spec.mjs';
+import { parseCommit, scanNodes, renderNodeSummary, sdkTagLoader } from './node-scan.mjs';
 
 const CODE_KEY = '0x3a636f6465'; // ":code"
 const RPC_TIMEOUT_MS = 20_000;
-const RELEASE_WALK = 15; // newest-first releases per repo the attribution walk inspects
+const RELEASE_WALK = 15; // newest-first releases per repo a scan walk inspects
+const READ_RETRY_MS = 15_000;
 
 /** One JSON-RPC call over a fresh WebSocket (public endpoints often cap sessions). */
 export async function rpc(url, method, params = []) {
@@ -38,8 +40,16 @@ export async function rpc(url, method, params = []) {
       ws.onopen = () => ws.send(JSON.stringify({ id: 1, jsonrpc: '2.0', method, params }));
       ws.onmessage = (m) => {
         clearTimeout(t);
-        const body = JSON.parse(m.data);
-        body.error ? reject(new Error(`${method}: ${JSON.stringify(body.error)}`)) : resolve(body.result);
+        // A malformed frame must reject this call. Thrown from the socket callback it
+        // would crash the scan: later chains go unreported and --write skips later manifests.
+        try {
+          const body = JSON.parse(m.data);
+          if (body.error) reject(new Error(`${method}: ${JSON.stringify(body.error)}`));
+          else if (body.result === undefined) reject(new Error(`${method}: malformed response: no result`));
+          else resolve(body.result);
+        } catch (err) {
+          reject(new Error(`${method}: malformed response: ${err.message}`));
+        }
       };
       ws.onerror = () => {
         clearTimeout(t);
@@ -64,6 +74,17 @@ export async function observeChain(ws) {
     block: parseInt(header.number, 16),
     code: Buffer.from(codeHex.slice(2), 'hex'),
   };
+}
+
+/** `read(url)`, read once more after a pause when it fails: public endpoints drop single connections. */
+export async function readWithRetry(url, read, pauseMs = READ_RETRY_MS) {
+  try {
+    return await read(url);
+  } catch (err) {
+    console.error(`${url}: ${err.message}, reading again in ${pauseMs / 1000} s`);
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    return read(url);
+  }
 }
 
 /**
@@ -101,7 +122,10 @@ function specMatches(artifact, live) {
 }
 
 /** Scan one manifest against production. Returns per-chain verdicts; mutates nothing. */
-export async function scanManifest(manifest, io = { observeChain, getRelease, downloadAssetBytes, attribute }) {
+export async function scanManifest(
+  manifest,
+  io = { observeChain: (ws) => readWithRetry(ws, observeChain), getRelease, downloadAssetBytes, attribute }
+) {
   const known = CHAINS[manifest.network];
   const results = [];
   for (const entry of runtimePlan(manifest)) {
@@ -159,6 +183,65 @@ export function applyDrift(manifest, results) {
   return changed;
 }
 
+/** The `version` field of a service's `GET /health` response. */
+async function readHealthVersion(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const version = (await res.json())?.version;
+  if (typeof version !== 'string') throw new Error('the response has no version');
+  return version;
+}
+
+async function releaseAtCommit(repos, asset, commit, io) {
+  for (const repo of repos) {
+    for (const release of await io.listReleases(repo, RELEASE_WALK)) {
+      if (!findAsset(release, asset)) continue;
+      if ((await io.getCommitSha(repo, release.tag_name)).startsWith(commit)) return `${repo}@${release.tag_name}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * One summary line per manifest service with a SERVICES `liveBuild`, and in `pins` the release
+ * of the live build when the manifest pins another one. The pin stays when the live version
+ * ends in no commit, when no recent release is at that commit, and when the read fails;
+ * `hasReadFailure` is true in the last case.
+ */
+export async function resolveServicePins(
+  manifest,
+  io = { readVersion: (url) => readWithRetry(url, readHealthVersion), listReleases, getCommitSha }
+) {
+  const pins = {};
+  const lines = [];
+  let hasReadFailure = false;
+  for (const [name, { liveBuild, repos }] of Object.entries(SERVICES[manifest.network] ?? {})) {
+    const currentPin = manifest.services?.[name];
+    if (!liveBuild || !currentPin) continue;
+    let version;
+    try {
+      version = await io.readVersion(liveBuild.healthUrl);
+    } catch (err) {
+      hasReadFailure = true;
+      lines.push(`  ? ${name}: GET ${liveBuild.healthUrl} fails: ${err.message}; the pin stays at ${currentPin}`);
+      continue;
+    }
+    const commit = parseCommit(version);
+    const livePin = commit && (await releaseAtCommit(repos, liveBuild.asset, commit, io));
+    if (!commit) {
+      lines.push(`  - ${name}: live version "${version}" ends in no commit; the pin stays at ${currentPin}`);
+    } else if (!livePin) {
+      lines.push(`  ! ${name}: no recent release with ${liveBuild.asset} is at commit ${commit} (live: ${version}); the pin stays at ${currentPin}`);
+    } else if (livePin === currentPin) {
+      lines.push(`  ✓ ${name}: ${currentPin} (live: ${version})`);
+    } else {
+      lines.push(`  ↻ ${name}: ${currentPin} → ${livePin} (live: ${version})`);
+      pins[name] = livePin;
+    }
+  }
+  return { pins, lines, hasReadFailure };
+}
+
 export function renderSummary(network, results) {
   const mark = { match: '✓', drift: '↻', unattributed: '✗', unreachable: '?', 'no-endpoint': '-' };
   const lines = [`${network}:`];
@@ -191,20 +274,55 @@ if (isMain) {
 
   let sawDrift = false;
   let sawBroken = false;
+  let hasReadFailure = false;
+  let nodeTags; // one polkadot-sdk tag listing per run, loaded on first use (#53)
   for (const p of manifests) {
     const manifest = validateManifest(JSON.parse(fs.readFileSync(p, 'utf8')));
     const results = await scanManifest(manifest);
     console.log(renderSummary(manifest.network, results));
-    if (results.some((r) => r.verdict === 'unattributed' || r.verdict === 'unreachable')) sawBroken = true;
-    if (results.some((r) => r.verdict === 'drift')) {
+    const unreachable = results.some((r) => r.verdict === 'unreachable');
+    if (unreachable || results.some((r) => r.verdict === 'unattributed')) sawBroken = true;
+    if (unreachable) hasReadFailure = true;
+    const changed = applyDrift(manifest, results);
+    const services = await resolveServicePins(manifest);
+    for (const line of services.lines) console.log(line);
+    if (services.hasReadFailure) hasReadFailure = true;
+    Object.assign(manifest.services ?? {}, services.pins);
+    changed.push(...Object.keys(services.pins));
+    if (changed.length) {
       sawDrift = true;
       if (write) {
-        const changed = applyDrift(manifest, results);
         fs.writeFileSync(p, `${JSON.stringify(manifest, null, 2)}\n`);
         console.log(`  wrote ${p} (${changed.join(', ')})`);
       }
     }
+    // A failed tag listing leaves the binary pins as they are and doesn't fail the scan.
+    try {
+      nodeTags ??= sdkTagLoader();
+      const nodes = await scanNodes(manifest, {
+        rpc: (url, method) => readWithRetry(url, (endpoint) => rpc(endpoint, method)),
+        loadTags: nodeTags,
+      });
+      console.log(renderNodeSummary(manifest.network, nodes.lines));
+      if (nodes.hasReadFailure) hasReadFailure = true;
+      const slots = Object.keys(nodes.pins);
+      for (const slot of slots) console.log(`  ↻ ${slot}: ${manifest.binaries[slot]} → ${nodes.pins[slot]}`);
+      if (slots.length) {
+        sawDrift = true;
+        if (write) {
+          Object.assign(manifest.binaries, nodes.pins);
+          fs.writeFileSync(p, `${JSON.stringify(manifest, null, 2)}\n`);
+          console.log(`  wrote ${p} (${slots.join(', ')})`);
+        }
+      }
+    } catch (err) {
+      hasReadFailure = true;
+      console.log(`- ${manifest.network} nodes: skipped (${err?.message ?? err})`);
+    }
   }
+  // complete=false when a runtime read, a node read or a release lookup failed; the workflow
+  // closes the bump PR only after a complete scan without drift.
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `complete=${!hasReadFailure}\n`);
   // Exit contract for the workflow: 0 = record is true (or was just rewritten),
   // 1 = something needs a human (unpublished code on production, dead endpoint).
   // Drift alone is not a failure when --write ran — the auto-PR is the fix.

@@ -1,4 +1,4 @@
-import { AccountId, Binary, type PolkadotClient } from "polkadot-api";
+import { AccountId, Binary, type PolkadotClient, type Transaction } from "polkadot-api";
 import { mergeUint8 } from "@polkadot-api/utils";
 import { ss58Address } from "@polkadot-labs/hdkd-helpers";
 import { claimPrizeTx, fromPapi, gameAirdropEventId } from "@parity/product-sdk-individuality";
@@ -86,7 +86,9 @@ export async function claimDrawPrizes(
   }
   const bots = new Map(players.map((player) => [Binary.toHex(player.publicKey), player]));
   const botOf = (holder: string | undefined) => (holder === undefined ? undefined : bots.get(Binary.toHex(accountId.enc(holder))));
-  const chain = fromPapi(client, api);
+  // The descriptors are previewnet's, whose `Recognized` carries `{ id, newly_recognized }`; the
+  // app's SDK, pinned here, reads paseo-next-v2's `Recognized(id)`, which these runs play on.
+  const chain = fromPapi(client, api) as unknown as Parameters<typeof claimPrizeTx>[0];
   const base = await api.constants.Game.airdrop_event_id_base();
   const claimMs = new Histogram();
   const winners: string[] = [];
@@ -107,7 +109,7 @@ export async function claimDrawPrizes(
       else bump(ineligible, eligibility.reason ?? "unknown");
     }
     const claimExtrinsics = await pool.sign(
-      eligible.map(({ bot }) => ({ player: bot, chain: "people" as const, signer: "participant" as const, tx: claimPrizeTx(chain, { gameIndex, airdropIndex: draw.airdropIndex, beneficiary: bot.address }) })),
+      eligible.map(({ bot }) => ({ player: bot, chain: "people" as const, signer: "participant" as const, tx: claimPrizeTx(chain, { gameIndex, airdropIndex: draw.airdropIndex, beneficiary: bot.address }) as Transaction })),
       `prize claim ${draw.airdropIndex}`,
     );
     const burst = await submitBurst(claimExtrinsics, api, client, target.rpc, connections, () => Number.MAX_SAFE_INTEGER);
