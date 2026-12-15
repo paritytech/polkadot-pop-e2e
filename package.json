@@ -5,7 +5,7 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "postinstall": "pnpm --filter @pop-e2e/papi generate",
-    "test:environments": "node --test environments/*.test.mjs && node --import tsx --test environments/meta-check/cli/test.ts environments/meta-check/core/*/test.ts environments/meta-check/inputs/*/test.ts environments/meta-check/model/*/test.ts",
+    "test:environments": "node --test environments/*.test.mjs && node --import tsx --test environments/sdk-compat/cli/test.ts environments/sdk-compat/core/*/test.ts environments/sdk-compat/inputs/*/test.ts environments/sdk-compat/model/*/test.ts",
     "resolve:environment": "node environments/resolve.mjs",
     "scan:baseline": "node environments/baseline-scan.mjs",
     "typecheck:environments": "tsc -p environments"
@@ -33,7 +33,7 @@
     "@polkadot-api/metadata-compatibility": "^0.7.2",
     "@polkadot-api/substrate-bindings": "^0.21.2",
     "@polkadot-api/wasm-executor": "^0.2.3",
-    "@types/node": "^26.6.11",
+    "@types/node": "^24.19.4",
     "fzstd": "^0.1.1",
     "polkadot-api": "^3.3.0",
     "tsx": "^4.21.0",

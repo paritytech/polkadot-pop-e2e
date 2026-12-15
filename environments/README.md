@@ -51,6 +51,7 @@ The engine's own pins are its business (per-network `networks/<name>.json`; `con
 
 - **PR touching `environments/**`** — the normal path; review the pin bump, CI gates it.
 - **Actions → Release Gate → Run workflow** — ad-hoc runs; one field per pin, two client fields for product-sdk and truapi builds, plus an advanced overlay whose `ppn_ref` key picks the engine ref (defaults to the previewnet-engine release in [`engine-ref`](./engine-ref)). A future UI needs nothing more than these two: render the manifest, write the PR or fire the dispatch.
+- **`.github/actions/chain-tests`**: only the suite, against the live network or a stack the caller started. The action describes its inputs. testenv's fork gate runs it as a step after it starts each fork on env-manager, and CI's live suite runs it through `.github/workflows/chain-tests.yml`. A stack whose id doesn't end in `-fork`, such as the live network, requires the `test_mnemonic` input.
 - **Locally** — resolve, then drive the engine by hand:
 
   ```bash
@@ -60,27 +61,27 @@ The engine's own pins are its business (per-network `networks/<name>.json`; `con
   STACK=http://127.0.0.1:8090/.well-known/trinity-stack.json pnpm --filter @pop-e2e/chain-tests test:network-health
   ```
 
-## The metadata check
+## The SDK compatibility check
 
-A failing run names the tests that failed; the metadata check says which runtime change can break product-sdk. The code is in [`meta-check/`](./meta-check), and [`meta-check/README.md`](./meta-check/README.md) describes its types and flow.
+A failing run names the tests that failed; the SDK compatibility check says which runtime change can break product-sdk. The code is in [`sdk-compat/`](./sdk-compat), and [`sdk-compat/README.md`](./sdk-compat/README.md) describes its types and flow.
 
 Before the upgrade, while the fork still runs the code it took from live, `capture live` reads each upgraded chain's `:code` from the fork, and `capture candidate` takes the candidate blobs from the upgrade plan. After the tests, `report` builds the SDK's requirements from the pinned `@parity/product-sdk-descriptors` (the descriptor chain whose endpoint matches the release map's) and the reads and writes found by scanning the installed SDK code. It checks both runtimes against those requirements with polkadot-api's compatibility check, and grades each entry and transaction-extension pipeline: an entry polkadot-api would not accept for every value (below `BackwardsCompatible`) on the candidate is **breaking** when live fit better, and **pre-existing** when live fit no better; everything else is **ok**. Chains the SDK does not read (the relay) are skipped.
 
-The report goes to the job summary, and `report.md`, `report.json` and both sides' runtimes go to the `release-gate-meta-check-<network>-<candidate>` artifact. Neither step can fail the gate.
+The report goes to the job summary, and `report.md`, `report.json` and both sides' runtimes go to the `release-gate-sdk-compat-<network>-<candidate>` artifact. Neither step can fail the gate.
 
-The gate's last job, `runtime-diff-summary`, sums every candidate's metadata check and exposes three outputs to the calling workflow. It reads the `summary` in each `report.json` with [`sum-reports.ts`](./sum-reports.ts). `runtime_diff_breaking` counts what breaks product-sdk: each entry and each transaction-extension version graded **breaking**. `runtime_diff_lock_violations` counts transaction-extension versions the candidate changed in place, whether or not that breaks the SDK, so one version can count in both. `runtime_diff_unknown` counts checks that could not be made: a candidate whose runtimes were not captured or whose report did not finish, a chain that could not be checked, a planned candidate that uploaded no check, and one for a plan that failed. Every candidate is summed, including non-gating cross-term candidates, so one change can count more than once. None of the outputs can fail the gate. A calling workflow, such as the nightly, can alert on them.
+The gate's last job, `runtime-diff-summary`, sums every candidate's SDK compatibility check and exposes three outputs to the calling workflow. It reads the `summary` in each `report.json` with [`sum-reports.ts`](./sum-reports.ts). `runtime_diff_breaking` counts what breaks product-sdk: each entry and each transaction-extension version graded **breaking**. `runtime_diff_lock_violations` counts transaction-extension versions the candidate changed in place, whether or not that breaks the SDK, so one version can count in both. `runtime_diff_unknown` counts checks that could not be made: a candidate whose runtimes were not captured or whose report did not finish, a chain that could not be checked, a planned candidate that uploaded no check, and one for a plan that failed. Every candidate is summed, including non-gating cross-term candidates, so one change can count more than once. None of the outputs can fail the gate. A calling workflow, such as the nightly, can alert on them.
 
 vitest writes `test-results/junit.xml` again on every run, and the gate runs a manifest's test scripts one after another. [`run-chain-tests.sh`](./run-chain-tests.sh) renames it to `junit-<script>.xml` after each script, so no script's results replace another's.
 
 The code is TypeScript, run with `tsx` and checked with `pnpm typecheck:environments`. Locally, against a running fork or any RPC:
 
 ```bash
-cli=environments/meta-check/cli/main.ts
-pnpm exec tsx $cli capture live --out meta-check --ports ppn/config/ports.env --chains-from upgrades.env
+cli=environments/sdk-compat/cli/main.ts
+pnpm exec tsx $cli capture live --out sdk-compat --ports ppn/config/ports.env --chains-from upgrades.env
                                                     # or --rpc people=https://…
-pnpm exec tsx $cli capture candidate --out meta-check --plan upgrades.env
+pnpm exec tsx $cli capture candidate --out sdk-compat --plan upgrades.env
                                                     # or --release paseo-network/runtimes@v2.4.4 --network previewnet
-pnpm exec tsx $cli report --in meta-check --sdk packages/chain-tests --network previewnet
+pnpm exec tsx $cli report --in sdk-compat --sdk packages/chain-tests --network previewnet
 ```
 
 ## Advisory workflow calls
@@ -130,7 +131,7 @@ Two honest exceptions: the public Paseo relay is upstream-operated and its deplo
 
 Binary pins follow the nodes. Every chain's `system_version` ends in the polkadot-sdk commit its node was built from, and the scan maps that commit to the polkadot-sdk tags at it. When all chains a binary slot runs agree on a tag other than the pinned one, the slot is pinned to the release under that tag that carries every linux file of the slot (`polkadot` with its two PVF workers), from the pinned repo first and else the slot's other allowed repo. A slot whose chains run different builds, or a build without a tag, stays as pinned and doesn't fail the scan. eth-rpc pins don't move this way yet. The scan's own PR gates only the target candidate: it records what production already runs in both dimensions, so the rollout-order cross terms don't apply.
 
-The storage provider's live build isn't readable, so its pin follows the Web3 Storage runtime pin instead: every scan pins `storage-provider-node` to the Web3 Storage release carrying the provider with the highest version no higher than the runtime's (v0.5.3-paseo pairs with v0.5.2-provider), and the bump PR's gate run checks the pair (`pairing` in `SERVICES`).
+The storage provider's pin follows the live provider. From v0.5.3-provider on, its `GET /health` reports `<version>-<commit>`, and every scan pins `storage-provider-node` to the Web3 Storage release that has the provider archive and whose tag is at that commit (`liveBuild` in `SERVICES`). An older provider reports `0.1.0`, which identifies no release, so the pin stays as it is. It also stays when no recent release is at the commit. A read failure leaves the scan incomplete.
 
 The scan goes red only when a human is needed: **unattributed** (production runs bytes/spec no allow-listed release carries — someone deployed unpublished code) or a scan endpoint that fails twice, 15 s apart. Drift alone is not a failure; the auto-PR is the fix. The gate never uses the scan's endpoints — forks get state from the engine's bite; the pre-existing downgrade guard stays as the backstop for the hours between scans.
 

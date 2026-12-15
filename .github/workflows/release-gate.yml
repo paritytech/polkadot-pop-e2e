@@ -165,25 +165,25 @@ on:
     outputs:
       runtime_diff_breaking:
         description: >
-          Changes that break product-sdk, summed over every candidate's metadata check.
-          Counted: each runtime entry and each transaction-extension version the SDK uses
-          that the check grades breaking. Every candidate is summed, including non-gating
-          cross-term candidates, so one change can count more than once. Never fails the
-          gate.
+          Changes that break product-sdk, summed over every candidate's SDK compatibility
+          check. Counted: each runtime entry and each transaction-extension version the SDK
+          uses that the check grades breaking. Every candidate is summed, including
+          non-gating cross-term candidates, so one change can count more than once. Never
+          fails the gate.
         value: ${{ jobs.runtime-diff-summary.outputs.breaking }}
       runtime_diff_lock_violations:
         description: >
           Transaction-extension versions the candidate changed in place, summed over
-          every candidate's metadata check. Counted whether or not the change breaks
-          product-sdk, so a version can count here and in runtime_diff_breaking. Never
-          fails the gate.
+          every candidate's SDK compatibility check. Counted whether or not the change
+          breaks product-sdk, so a version can count here and in runtime_diff_breaking.
+          Never fails the gate.
         value: ${{ jobs.runtime-diff-summary.outputs.lock_violations }}
       runtime_diff_unknown:
         description: >
-          Metadata checks that could not be made, summed over every candidate. Counted:
-          a candidate whose runtimes were not captured or whose report did not finish, a
-          chain that could not be checked, a planned candidate that uploaded no check,
-          and one for a plan that failed. Never fails the gate.
+          SDK compatibility checks that could not be made, summed over every candidate.
+          Counted: a candidate whose runtimes were not captured or whose report did not
+          finish, a chain that could not be checked, a planned candidate that uploaded no
+          check, and one for a plan that failed. Never fails the gate.
         value: ${{ jobs.runtime-diff-summary.outputs.unknown }}
 
   # One field per override, mirroring the "Release gate request" issue form — the
@@ -321,9 +321,12 @@ on:
         default: parity-large
 
 concurrency:
+  # When another repo calls this workflow, `github.workflow` is the caller's
+  # workflow name. Without the `release-gate-` prefix, this group can be the
+  # same as the caller's own group, and GitHub cancels the gate as a deadlock.
   # A caller's dispatches all run on one ref, so only runs of the same PR of a
   # caller replace each other.
-  group: ${{ github.workflow }}-${{ github.repository == 'paritytech/polkadot-pop-e2e' && github.ref || github.event.pull_request.number || github.run_id }}
+  group: release-gate-${{ github.workflow }}-${{ github.repository == 'paritytech/polkadot-pop-e2e' && github.ref || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -359,7 +362,7 @@ jobs:
       # back EMPTY in the github context (measured 2026-08-28) — they exist only
       # in OIDC claims. So a caller pinning @v1 runs main's logic; that is a real
       # limitation, not an oversight.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           # Use the PR commit: a fork's branch name does not exist in this repo.
@@ -368,9 +371,9 @@ jobs:
           # the caller's PR, not a change to the gate.
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # Fold the dispatch form's fields into the one sparse overlay the resolver
       # takes, and lift `ppn_ref` and the client builds back out of it. The pin
@@ -537,7 +540,7 @@ jobs:
       # in OIDC claims. So a caller pinning @v1 runs main's logic; that is a real
       # limitation, not an oversight.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           # Use the PR commit: a fork's branch name does not exist in this repo.
@@ -564,17 +567,17 @@ jobs:
       # relative path, so the `file:` pins in the candidate manifest resolve.
 
       - name: Checkout the engine (previewnet-engine)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/previewnet-engine
           ref: ${{ needs.plan.outputs.ppn_ref }}
           path: ppn
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
 
       - name: Install make and jq
@@ -591,7 +594,7 @@ jobs:
 
       - name: Download the requested product-sdk build
         if: needs.plan.outputs.product_sdk_artifact != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.plan.outputs.product_sdk_artifact }}
           path: ${{ runner.temp }}/product-sdk-build
@@ -633,7 +636,7 @@ jobs:
 
       - name: Download the supplied build artifacts
         if: steps.supplied.outputs.pattern != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: ${{ steps.supplied.outputs.pattern }}
           path: incoming
@@ -784,16 +787,16 @@ jobs:
       # Before the upgrade: the last point the fork still runs live's code. The bite's
       # chains count too: the engine's enactment waits out the relay's upgrade delay.
       # Diagnosis only, never fails the gate; environments/README.md explains the check.
-      - name: Capture the runtimes for the metadata check
+      - name: Capture the runtimes for the SDK compatibility check
         continue-on-error: true
         timeout-minutes: 10
         run: |
           cat upgrades.env bite-upgrades.env > diff-plan.env
           # Both sides, even when one fails: capture keeps every chain it could read.
           rc=0
-          pnpm exec tsx environments/meta-check/cli/main.ts capture live --out meta-check \
+          pnpm exec tsx environments/sdk-compat/cli/main.ts capture live --out sdk-compat \
             --ports ppn/config/ports.env --chains-from diff-plan.env || rc=1
-          pnpm exec tsx environments/meta-check/cli/main.ts capture candidate --out meta-check \
+          pnpm exec tsx environments/sdk-compat/cli/main.ts capture candidate --out sdk-compat \
             --plan diff-plan.env || rc=1
           exit $rc
 
@@ -901,22 +904,22 @@ jobs:
         env:
           NETWORK_NAME: ${{ matrix.candidate.manifest.network }}
         run: |
-          [ -f meta-check/candidate.env ] || { echo "Metadata check: no runtimes captured; nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          pnpm exec tsx environments/meta-check/cli/main.ts report --in meta-check \
+          [ -f sdk-compat/candidate.env ] || { echo "SDK compatibility check: no runtimes captured; nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          pnpm exec tsx environments/sdk-compat/cli/main.ts report --in sdk-compat \
             --sdk packages/chain-tests --network "$NETWORK_NAME" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the metadata check
+      - name: Upload the SDK compatibility check
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: release-gate-meta-check-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
-          path: meta-check/
+          name: release-gate-sdk-compat-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
+          path: sdk-compat/
           retention-days: 7
           if-no-files-found: ignore
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-test-results-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: packages/chain-tests/test-results/
@@ -929,7 +932,7 @@ jobs:
 
       - name: Upload fork logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-gate-fork-logs-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
           path: |
@@ -938,8 +941,9 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Sums every candidate's metadata check, whatever the tests did, as outputs. Never gates.
-  # Runs after the gate, so a failed candidate's check still counts; skipped only on cancel.
+  # Sums every candidate's SDK compatibility check, whatever the tests did, as outputs.
+  # Never gates. Runs after the gate, so a failed candidate's check still counts; skipped
+  # only on cancel.
   runtime-diff-summary:
     needs: [plan, gate]
     if: ${{ !cancelled() }}
@@ -955,28 +959,31 @@ jobs:
     steps:
       # The gate's own code, so the summing script matches the gate.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: paritytech/polkadot-pop-e2e
           ref: ${{ (github.event_name == 'pull_request' && github.repository == 'paritytech/polkadot-pop-e2e') && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.repository == 'paritytech/polkadot-pop-e2e') && github.sha || inputs.gate_ref || 'main' }}
-          sparse-checkout: environments/sum-reports.ts
+          # .nvmrc is for setup-node. Without cone mode only the listed files are checked out.
+          sparse-checkout: |
+            .nvmrc
+            environments/sum-reports.ts
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
 
       # Each candidate's artifact is in its own directory. See the sum step for unknowns.
-      - name: Download the metadata checks
+      - name: Download the SDK compatibility checks
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
-          pattern: release-gate-meta-check-*
-          path: meta-checks
+          pattern: release-gate-sdk-compat-*
+          path: sdk-compat-checks
 
       # The script writes breaking=, lock_violations= and unknown= to GITHUB_OUTPUT. The planned
       # count is the plan's matrix (one entry per candidate). No matrix means plan failed, so one unknown.
-      - name: Sum the metadata checks
+      - name: Sum the SDK compatibility checks
         id: sum
         env:
           MATRIX: ${{ needs.plan.outputs.matrix }}
@@ -996,4 +1003,4 @@ jobs:
               console.log(n);
             ')
           fi
-          node environments/sum-reports.ts meta-checks --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+          node environments/sum-reports.ts sdk-compat-checks --expected "$EXPECTED" >> "$GITHUB_STEP_SUMMARY"

@@ -16,10 +16,10 @@
     ]
   },
   "include": [
-    "meta-check/**/*.ts",
+    "sdk-compat/**/*.ts",
     "sum-reports.ts"
   ],
   "exclude": [
-    "meta-check/fixtures"
+    "sdk-compat/fixtures"
   ]
 }

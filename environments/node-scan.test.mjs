@@ -18,7 +18,11 @@ const manifest = {
   network: 'previewnet',
   chains: { relay: {}, people: {} },
   binaries: { polkadot: 'paritytech/polkadot-sdk@polkadot-stable2509' },
-  services: { 'eth-rpc': 'paritytech/polkadot-sdk@polkadot-stable2509', kubo: 'ipfs/kubo@v0.30.0' },
+  services: {
+    'eth-rpc': 'paritytech/polkadot-sdk@polkadot-stable2509',
+    'storage-provider-node': 'paritytech/web3-storage@v0.5.3-provider',
+    kubo: 'ipfs/kubo@v0.30.0',
+  },
 };
 const versions = { relay: `1.20.0-${STABLE2509_COMMIT.slice(0, 11)}`, people: `1.21.0-weekly2026w38-${STABLE2512_COMMIT.slice(0, 7)}` };
 const rpc = async (url, method) => {

@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const SCRIPT = path.join(import.meta.dirname, 'sum-reports.ts');
-const ARTIFACT = 'release-gate-meta-check-previewnet-target';
-const OTHER = 'release-gate-meta-check-paseo-next-v2-target';
+const ARTIFACT = 'release-gate-sdk-compat-previewnet-target';
+const OTHER = 'release-gate-sdk-compat-paseo-next-v2-target';
 // What `capture candidate` writes. Its being there says the runtimes were captured.
 const CAPTURED = 'people=candidate/people.wasm\n';
 const report = (summary) => ({ schemaVersion: 1, chains: [], summary });
@@ -111,7 +111,7 @@ describe('sum-reports', () => {
       const result = run([dir], { out: outFile() });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.written, written(0, 0, 0));
-      has(result.stdout, 'Found no metadata check artifacts');
+      has(result.stdout, 'Found no SDK compatibility check artifacts');
     }
     const unset = run([empty]);
     assert.equal(unset.status, 0, unset.stderr);
@@ -124,8 +124,8 @@ describe('sum-reports', () => {
     artifact(root, OTHER, { 'candidate.env': CAPTURED });
     const cases = [
       // [planned, unknown, note]. Two directories are present, one of them unknown.
-      [4, 3, '2 planned candidates have no metadata check artifact, so they are unknown.'],
-      [3, 2, '1 planned candidate has no metadata check artifact, so it is unknown.'],
+      [4, 3, '2 planned candidates have no SDK compatibility check artifact, so they are unknown.'],
+      [3, 2, '1 planned candidate has no SDK compatibility check artifact, so it is unknown.'],
       [2, 1, null],
       [1, 1, null],
     ];

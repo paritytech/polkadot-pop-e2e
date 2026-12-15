@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Prefer a PAT: on a PR the default token opens or updates, the release-gate
           # run that validates it waits until someone with write access approves it.
@@ -37,10 +37,10 @@ jobs:
           # checkout treats an empty token as a hard error.
           token: ${{ secrets.GH_PAT_REFRESH || github.token }}
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
 

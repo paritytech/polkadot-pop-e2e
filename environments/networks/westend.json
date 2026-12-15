@@ -10,7 +10,7 @@
       "runtime": "paritytech/polkadot-sdk@polkadot-stable2611"
     },
     "asset-hub": {
-      "runtime": "paritytech/release-automation@polkadot-weekly2026w49-rc1"
+      "runtime": "paritytech/release-automation@polkadot-weekly2026w50-rc1"
     },
     "people": {
       "runtime": "paritytech/polkadot-sdk@polkadot-stable2611"

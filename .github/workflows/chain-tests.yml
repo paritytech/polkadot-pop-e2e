@@ -1,0 +1,57 @@
+name: Chain tests
+
+# Runs .github/actions/chain-tests in a job of its own. CI's live suite calls it, and
+# the ruleset on main requires the check that call reports.
+
+on:
+  workflow_call:
+    inputs:
+      network:
+        description: >
+          The network under test: a manifest under environments/networks/, such as
+          previewnet, paseo-next-v2 or westend.
+        type: string
+        required: true
+      stack_url:
+        description: >
+          URL of the Trinity stack descriptor of the deployment to test, such as a
+          fork of `network`. Empty tests the live network.
+        type: string
+        required: false
+        default: ""
+      tests:
+        description: >
+          chain-tests scripts to run, separated by spaces, such as
+          `test:network-health`. Empty runs the network manifest's `tests`.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      TEST_MNEMONIC:
+        description: >
+          The funded test account, required on the live network. On a stack whose
+          id ends in -fork the suite signs with //Alice instead.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: chain-tests (${{ inputs.network }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # A reusable workflow's checkout takes the caller's repository by default,
+      # so a call from another repo sets this repository and its commit.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+
+      - uses: ./.github/actions/chain-tests
+        with:
+          network: ${{ inputs.network }}
+          stack_url: ${{ inputs.stack_url }}
+          tests: ${{ inputs.tests }}
+          test_mnemonic: ${{ secrets.TEST_MNEMONIC }}

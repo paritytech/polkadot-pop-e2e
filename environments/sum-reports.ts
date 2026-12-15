@@ -1,6 +1,6 @@
-// Sums the metadata check artifacts of one gate run: the breaking changes and version-lock
+// Sums the SDK compatibility check artifacts of one gate run: the breaking changes and version-lock
 // violations they report, and what could not be checked. The workflow downloads every
-// `release-gate-meta-check-*` artifact into one directory, each in its own subdirectory.
+// `release-gate-sdk-compat-*` artifact into one directory, each in its own subdirectory.
 //
 //   node environments/sum-reports.ts <dir> [--expected <n>]
 //
@@ -11,12 +11,12 @@
 // A missing <dir> means none.
 //
 // Plain node runs this file by stripping its types, so the job needs no install.
-// The summary type is meta-check's: a change to it fails `pnpm typecheck:environments` here.
+// The summary type is sdk-compat's: a change to it fails `pnpm typecheck:environments` here.
 
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import type { ChainSummary, Summary } from "./meta-check/core/report/summary.ts";
+import type { ChainSummary, Summary } from "./sdk-compat/core/report/summary.ts";
 
 const usage = (): never => {
   console.error("usage: sum-reports.ts <dir> [--expected <n>]");
@@ -56,7 +56,7 @@ const isChain = (value: unknown): value is ChainSummary => {
   return typeof chain?.chain === "string" && isCount(chain.breaking) && isCount(chain.lockViolations);
 };
 
-// The summary meta-check writes into report.json, or null when there is none to read.
+// The summary sdk-compat writes into report.json, or null when there is none to read.
 // The file comes from another job, so its shape is checked here, not trusted.
 function summaryOf(file: string): Summary | null {
   try {
@@ -118,9 +118,9 @@ const breaking = total("breaking");
 const lockViolations = total("lockViolations");
 const unknown = total("unknown") + missing;
 
-const lines = ["### Metadata check: breaking changes", ""];
+const lines = ["### SDK compatibility check: breaking changes", ""];
 if (artifacts.length === 0) {
-  lines.push("Found no metadata check artifacts, so nothing was checked.", "");
+  lines.push("Found no SDK compatibility check artifacts, so nothing was checked.", "");
 } else {
   lines.push(
     `**${breaking} breaking, ${lockViolations} version-lock violation${lockViolations === 1 ? "" : "s"}, ${unknown} unknown** ` +
@@ -140,7 +140,7 @@ if (artifacts.length === 0) {
 }
 if (missing > 0) {
   const one = missing === 1;
-  lines.push(`${missing} planned candidate${one ? " has" : "s have"} no metadata check artifact, so ${one ? "it is" : "they are"} unknown.`, "");
+  lines.push(`${missing} planned candidate${one ? " has" : "s have"} no SDK compatibility check artifact, so ${one ? "it is" : "they are"} unknown.`, "");
 }
 console.log(lines.join("\n"));
 

@@ -45,6 +45,14 @@ export async function listReleases(repo, perPage = 15) {
   return res.json();
 }
 
+/** The full SHA of the commit a tag or branch of a repo is at. */
+export async function getCommitSha(repo, ref) {
+  const url = `${API}/repos/${repo}/commits/${encodeURIComponent(ref)}`;
+  const res = await fetchWithRetry(url, { headers: ghHeaders('application/vnd.github.sha') });
+  if (!res.ok) throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
+  return (await res.text()).trim();
+}
+
 // The asset API endpoint + octet-stream, not browser_download_url: the latter 404s on
 // private repos.
 // The retry covers the BODY, not just the request: a runtime blob is megabytes
