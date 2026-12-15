@@ -437,14 +437,32 @@ describe("renderMarkdown", () => {
     assert.equal(renderMarkdown({ reports: [], unplaced: [], failed: [] }), "### ⚪ Metadata check: no runtime upgraded in this run");
   });
 
-  it("names the chains it could not check, under the headline", () => {
+  it("names the chains it could not check, in the headline and under it", () => {
     const markdown = renderMarkdown({ reports: [report({})], unplaced: [], failed: [{ chain: "people", error: "no live runtime" }] });
     assert.deepEqual(markdown.split("\n").slice(0, 4), [
-      "### 🟢 Metadata check: no breaking change for the product-sdk",
+      "### ⚠️ Metadata check: no breaking change for the product-sdk; `people` not checked",
       "",
       "> ⚠️ `people` was not checked: no live runtime",
       "",
     ]);
+  });
+
+  it("keeps a breaking headline red when a chain could not be checked", () => {
+    const markdown = renderMarkdown({
+      reports: [report({ entries: [entry("query:Game.Players", "breaking", "Identical", "Missing")] })],
+      unplaced: [],
+      failed: [{ chain: "people", error: "no live runtime" }],
+    });
+    assert.equal(markdown.split("\n")[0], "### 🔴 Metadata check: 1 breaking change for the product-sdk; `people` not checked");
+  });
+
+  it("claims no verdict when no chain could be checked", () => {
+    const failed = [
+      { chain: "people", error: "no descriptor" },
+      { chain: "asset-hub", error: "no descriptor" },
+    ];
+    const markdown = renderMarkdown({ reports: [], unplaced: [], failed });
+    assert.equal(markdown.split("\n")[0], "### ⚠️ Metadata check: `people`, `asset-hub` not checked");
   });
 
   it("lists the reads on chains the run does not check", async () => {

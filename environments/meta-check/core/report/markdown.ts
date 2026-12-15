@@ -321,10 +321,12 @@ export default function renderMarkdown(run: Run): string {
     ...(breaking > 0 ? [`${breaking} breaking change${breaking === 1 ? "" : "s"} for the product-sdk`] : []),
     ...(violations > 0 ? [violationCount(violations)] : []),
   ];
-  const headline =
-    problems.length > 0
-      ? `### 🔴 Metadata check: ${problems.join(", ")}`
-      : "### 🟢 Metadata check: no breaking change for the product-sdk";
+  const verdict = problems.length > 0 ? problems.join(", ") : "no breaking change for the product-sdk";
+  const unchecked = run.failed.length > 0 ? `${names(run.failed.map(({ chain }) => chain))} not checked` : "";
+  // With no report nothing was graded, so only the unchecked chains are named.
+  const said = [...(run.reports.length > 0 ? [verdict] : []), ...(unchecked ? [unchecked] : [])];
+  const mark = problems.length > 0 ? MARK.breaking : unchecked ? "⚠️" : MARK.ok;
+  const headline = `### ${mark} Metadata check: ${said.join("; ")}`;
   const failed = run.failed.map(({ chain, error }) => `> ⚠️ ${code(chain)} was not checked: ${error}`);
   // Not graded, so the headline stays as it is; but the SDK may build one of these versions.
   const stopsAccepting = run.reports.flatMap(({ chain, extrinsicVersions }) => {
