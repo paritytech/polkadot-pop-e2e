@@ -310,9 +310,11 @@ function unplaced(accesses: RuntimeAccess[]): string[] {
   ];
 }
 
-export default function renderMarkdown(run: Run): string {
+/** `warnings`: what the run could not cover, as an SDK package without dist/. They go under the headline. */
+export default function renderMarkdown(run: Run, warnings: string[] = []): string {
+  const warned = warnings.map((warning) => `> ⚠️ ${warning}`);
   if (run.reports.length === 0 && run.failed.length === 0) {
-    return "### ⚪ Metadata check: no runtime upgraded in this run";
+    return ["### ⚪ Metadata check: no runtime upgraded in this run", ...(warned.length > 0 ? ["", ...warned] : [])].join("\n");
   }
   const breaking = run.reports.reduce((sum, report) => sum + count(report, "breaking"), 0);
   // Counted apart: a version changed in place need not break the SDK, and one that does counts as both.
@@ -335,7 +337,7 @@ export default function renderMarkdown(run: Run): string {
     const versions = `extrinsic version${removed.length === 1 ? "" : "s"} ${names(removed.map(String))}`;
     return [`> ⚪ ${CHAIN[chain]}: the candidate stops accepting ${versions} (not graded)`];
   });
-  const notes = [...failed, ...stopsAccepting];
+  const notes = [...failed, ...warned, ...stopsAccepting];
   const descriptors = run.reports.map((r) => `${code(r.descriptor.chain)} from ${code(shortHash(r.descriptor.codeHash))}`);
   return [
     headline,

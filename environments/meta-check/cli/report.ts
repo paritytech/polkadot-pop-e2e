@@ -162,8 +162,7 @@ export async function main(args: string[]): Promise<number> {
     for (const { chain, error } of run.failed) console.error(`${chain}: not checked: ${error}`);
 
     // stdout is the job summary, so the warnings go in the report too.
-    const notes = warnings.map((warning) => `> ⚠️ ${warning}`);
-    const markdown = [renderMarkdown(run), ...(notes.length > 0 ? ["", ...notes] : [])].join("\n");
+    const markdown = renderMarkdown(run, warnings);
     const out = values.out ?? values.in;
     fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(path.join(out, "report.md"), `${markdown}\n`);

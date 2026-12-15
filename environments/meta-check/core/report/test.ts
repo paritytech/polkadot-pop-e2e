@@ -465,6 +465,26 @@ describe("renderMarkdown", () => {
     assert.equal(markdown.split("\n")[0], "### ⚠️ Metadata check: `people`, `asset-hub` not checked");
   });
 
+  it("puts the warnings under the headline, after the chains it could not check", () => {
+    const markdown = renderMarkdown(
+      { reports: [report({})], unplaced: [], failed: [{ chain: "people", error: "no live runtime" }] },
+      ["relay: the SDK does not read this chain; not checked"],
+    );
+    assert.deepEqual(markdown.split("\n").slice(1, 5), [
+      "",
+      "> ⚠️ `people` was not checked: no live runtime",
+      "> ⚠️ relay: the SDK does not read this chain; not checked",
+      "",
+    ]);
+  });
+
+  it("keeps the warnings when no runtime was upgraded", () => {
+    assert.equal(
+      renderMarkdown({ reports: [], unplaced: [], failed: [] }, ["relay: the SDK does not read this chain; not checked"]),
+      "### ⚪ Metadata check: no runtime upgraded in this run\n\n> ⚠️ relay: the SDK does not read this chain; not checked",
+    );
+  });
+
   it("lists the reads on chains the run does not check", async () => {
     const markdown = renderMarkdown({
       reports: [report({})],

@@ -223,9 +223,8 @@ describe("report", { skip }, () => {
     const breaking = captured({ people: "0.3.4" }, { people: "nightly-3004007", relay: "0.3.4" });
     assert.equal(await quietly(["--in", breaking, "--sdk", PACKAGES, "--network", "paseo-next-v2"]), 0);
     const markdown = fs.readFileSync(path.join(breaking, "report.md"), "utf8");
-    assert.match(markdown, /^### 🔴 Metadata check: 1 breaking change/);
-    // A warning ends the report: the job summary gets stdout only.
-    assert.match(markdown, /\n\n> ⚠️ relay: the SDK does not read this chain; not checked\n$/);
+    // A warning is in the report, under the headline: the job summary gets stdout only.
+    assert.match(markdown, /^### 🔴 Metadata check: 1 breaking change[^\n]*\n\n> ⚠️ relay: the SDK does not read this chain; not checked\n/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(breaking, "report.json"), "utf8")).schemaVersion, 1);
 
     const unchecked = captured({}, { people: "nightly-3004007" });
