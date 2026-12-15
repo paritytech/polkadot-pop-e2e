@@ -41,7 +41,7 @@ describe("forkRpc", () => {
   });
 });
 
-// Fixture setup: see Testing in meta-check/README.md.
+// Fixture setup: see Testing in sdk-compat/README.md.
 const FIXTURES = path.join(import.meta.dirname, "..", "fixtures");
 const skip = fs.existsSync(FIXTURES) ? false : "fixtures/ not downloaded";
 
@@ -224,7 +224,7 @@ describe("report", { skip }, () => {
     assert.equal(await quietly(["--in", breaking, "--sdk", PACKAGES, "--network", "paseo-next-v2"]), 0);
     const markdown = fs.readFileSync(path.join(breaking, "report.md"), "utf8");
     // A warning is in the report, under the headline: the job summary gets stdout only.
-    assert.match(markdown, /^### 🔴 Metadata check: 1 breaking change[^\n]*\n\n> ⚠️ relay: the SDK does not read this chain; not checked\n/);
+    assert.match(markdown, /^### 🔴 SDK compatibility check: 1 breaking change[^\n]*\n\n> ⚠️ relay: the SDK does not read this chain; not checked\n/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(breaking, "report.json"), "utf8")).schemaVersion, 1);
 
     const unchecked = captured({}, { people: "nightly-3004007" });

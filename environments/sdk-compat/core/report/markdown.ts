@@ -314,7 +314,7 @@ function unplaced(accesses: RuntimeAccess[]): string[] {
 export default function renderMarkdown(run: Run, warnings: string[] = []): string {
   const warned = warnings.map((warning) => `> ⚠️ ${warning}`);
   if (run.reports.length === 0 && run.failed.length === 0) {
-    return ["### ⚪ Metadata check: no runtime upgraded in this run", ...(warned.length > 0 ? ["", ...warned] : [])].join("\n");
+    return ["### ⚪ SDK compatibility check: no runtime upgraded in this run", ...(warned.length > 0 ? ["", ...warned] : [])].join("\n");
   }
   const breaking = run.reports.reduce((sum, report) => sum + count(report, "breaking"), 0);
   // Counted apart: a version changed in place need not break the SDK, and one that does counts as both.
@@ -328,7 +328,7 @@ export default function renderMarkdown(run: Run, warnings: string[] = []): strin
   // With no report nothing was graded, so only the unchecked chains are named.
   const said = [...(run.reports.length > 0 ? [verdict] : []), ...(unchecked ? [unchecked] : [])];
   const mark = problems.length > 0 ? MARK.breaking : unchecked ? "⚠️" : MARK.ok;
-  const headline = `### ${mark} Metadata check: ${said.join("; ")}`;
+  const headline = `### ${mark} SDK compatibility check: ${said.join("; ")}`;
   const failed = run.failed.map(({ chain, error }) => `> ⚠️ ${code(chain)} was not checked: ${error}`);
   // Not graded, so the headline stays as it is; but the SDK may build one of these versions.
   const stopsAccepting = run.reports.flatMap(({ chain, extrinsicVersions }) => {

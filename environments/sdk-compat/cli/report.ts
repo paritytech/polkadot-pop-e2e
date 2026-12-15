@@ -173,7 +173,7 @@ export async function main(args: string[]): Promise<number> {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`report failed: ${message}`);
     // stdout is the job summary: say there that the check did not run.
-    console.log(`### ⚠️ Metadata check could not run: ${message}`);
+    console.log(`### ⚠️ SDK compatibility check could not run: ${message}`);
     return 1;
   }
 }

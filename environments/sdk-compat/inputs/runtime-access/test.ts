@@ -339,7 +339,7 @@ describe("RuntimeAccesses.scan", () => {
   });
 });
 
-// Fixture setup: see Testing in meta-check/README.md.
+// Fixture setup: see Testing in sdk-compat/README.md.
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures");
 const skip = fs.existsSync(FIXTURES) ? false : "fixtures/ not downloaded";
 

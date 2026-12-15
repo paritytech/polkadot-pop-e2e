@@ -61,13 +61,13 @@ The engine's own pins are its business (per-network `networks/<name>.json`; `con
   STACK=http://127.0.0.1:8090/.well-known/trinity-stack.json pnpm --filter @pop-e2e/chain-tests test:network-health
   ```
 
-## The metadata check
+## The SDK compatibility check
 
-A failing run names the tests that failed; the metadata check says which runtime change can break product-sdk. The code is in [`meta-check/`](./meta-check), and [`meta-check/README.md`](./meta-check/README.md) describes its types and flow.
+A failing run names the tests that failed; the SDK compatibility check says which runtime change can break product-sdk. The code is in [`sdk-compat/`](./sdk-compat), and [`sdk-compat/README.md`](./sdk-compat/README.md) describes its types and flow.
 
 Before the upgrade, while the fork still runs the code it took from live, `capture live` reads each upgraded chain's `:code` from the fork, and `capture candidate` takes the candidate blobs from the upgrade plan. After the tests, `report` builds the SDK's requirements from the pinned `@parity/product-sdk-descriptors` (the descriptor chain whose endpoint matches the release map's) and the reads and writes found by scanning the installed SDK code. It checks both runtimes against those requirements with polkadot-api's compatibility check, and grades each entry and transaction-extension pipeline: an entry polkadot-api would not accept for every value (below `BackwardsCompatible`) on the candidate is **breaking** when live fit better, and **pre-existing** when live fit no better; everything else is **ok**. Chains the SDK does not read (the relay) are skipped.
 
-The report goes to the job summary, and `report.md`, `report.json` and both sides' runtimes go to the `release-gate-meta-check-<network>-<candidate>` artifact. Neither step can fail the gate.
+The report goes to the job summary, and `report.md`, `report.json` and both sides' runtimes go to the `release-gate-sdk-compat-<network>-<candidate>` artifact. Neither step can fail the gate.
 
 The gate's last job, `runtime-diff-summary`, sums every candidate's runtime diff (`summary.ts`, read by `sum-reports.mjs`) and exposes two outputs to the calling workflow. `runtime_diff_breaking` counts breaking changes: breaking entries, SDK surfaces the candidate no longer has, and, on chains with an SDK descriptor, breaking transaction-extension versions and removed extrinsic versions. Failing-test links are not counted. Every candidate is summed, including non-gating cross-term candidates, so one change can count more than once. `runtime_diff_unknown` counts runtime diffs that could not be checked: a diff that was not captured, a chain that could not be diffed, every chain when the SDK could not be read, a planned candidate that uploaded no diff, and one for a plan that failed. Neither output can fail the gate. A calling workflow, such as the nightly, can alert on them.
 
@@ -76,12 +76,12 @@ vitest writes `test-results/junit.xml` again on every run, and the gate runs a m
 The code is TypeScript, run with `tsx` and checked with `pnpm typecheck:environments`. Locally, against a running fork or any RPC:
 
 ```bash
-cli=environments/meta-check/cli/main.ts
-pnpm exec tsx $cli capture live --out meta-check --ports ppn/config/ports.env --chains-from upgrades.env
+cli=environments/sdk-compat/cli/main.ts
+pnpm exec tsx $cli capture live --out sdk-compat --ports ppn/config/ports.env --chains-from upgrades.env
                                                     # or --rpc people=https://…
-pnpm exec tsx $cli capture candidate --out meta-check --plan upgrades.env
+pnpm exec tsx $cli capture candidate --out sdk-compat --plan upgrades.env
                                                     # or --release paseo-network/runtimes@v2.4.4 --network previewnet
-pnpm exec tsx $cli report --in meta-check --sdk packages/chain-tests --network previewnet
+pnpm exec tsx $cli report --in sdk-compat --sdk packages/chain-tests --network previewnet
 ```
 
 ## Advisory workflow calls

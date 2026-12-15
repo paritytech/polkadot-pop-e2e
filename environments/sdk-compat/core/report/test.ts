@@ -113,7 +113,7 @@ describe("renderMarkdown", () => {
       ),
     );
     const lines = markdown.split("\n");
-    assert.equal(lines[0], "### 🔴 Metadata check: 1 breaking change for the product-sdk");
+    assert.equal(lines[0], "### 🔴 SDK compatibility check: 1 breaking change for the product-sdk");
     assert.ok(lines.includes("| People | 1 → 2 | 1 | 0 | 1 | 2 |"));
     assert.ok(lines.includes("| Asset Hub | 1 → 2 | 0 | 0 | 0 | 1 |"));
     assert.ok(lines.includes("#### People: 1 breaking"));
@@ -123,7 +123,7 @@ describe("renderMarkdown", () => {
 
   it("says so when nothing breaks", async () => {
     const markdown = renderMarkdown(run(report({ entries: [entry("query:Game.Players", "ok", "Identical", "Identical")] })));
-    assert.ok(markdown.startsWith("### 🟢 Metadata check: no breaking change for the product-sdk\n"));
+    assert.ok(markdown.startsWith("### 🟢 SDK compatibility check: no breaking change for the product-sdk\n"));
     assert.ok(!markdown.includes("####"));
   });
 
@@ -231,7 +231,7 @@ describe("renderMarkdown", () => {
       ),
     );
     const lines = markdown.split("\n");
-    assert.equal(lines[0], "### 🔴 Metadata check: 1 version-lock violation");
+    assert.equal(lines[0], "### 🔴 SDK compatibility check: 1 version-lock violation");
     assert.ok(lines.includes("| People | 1 → 2 | 0 | 1 | 0 | 0 |"));
     assert.ok(lines.includes("#### People: 1 version-lock violation"));
     const at = lines.indexOf("**Transaction extensions v1: changed in place** (existing versions must stay unchanged)  ");
@@ -255,7 +255,7 @@ describe("renderMarkdown", () => {
       ),
     );
     const lines = markdown.split("\n");
-    assert.equal(lines[0], "### 🔴 Metadata check: 2 breaking changes for the product-sdk, 2 version-lock violations");
+    assert.equal(lines[0], "### 🔴 SDK compatibility check: 2 breaking changes for the product-sdk, 2 version-lock violations");
     assert.ok(lines.includes("| People | 1 → 2 | 2 | 1 | 0 | 0 |"));
     assert.ok(lines.includes("| Asset Hub | 1 → 2 | 0 | 1 | 0 | 0 |"));
     assert.ok(lines.includes("#### People: 2 breaking, 1 version-lock violation"));
@@ -281,7 +281,7 @@ describe("renderMarkdown", () => {
         }),
       ),
     );
-    assert.ok(markdown.startsWith("### 🟢 Metadata check: no breaking change for the product-sdk\n"));
+    assert.ok(markdown.startsWith("### 🟢 SDK compatibility check: no breaking change for the product-sdk\n"));
     assert.ok(markdown.includes("#### People\n"));
     assert.ok(markdown.includes("| People | 1 → 2 | 0 | 0 | 0 | 3 |"));
     assert.ok(!markdown.includes("version-lock") && !markdown.includes("changed in place"));
@@ -374,7 +374,7 @@ describe("renderMarkdown", () => {
   it("says under the headline when a candidate stops accepting an extrinsic version, without grading it", () => {
     const markdown = renderMarkdown(run(report({ extrinsicVersions: { live: [4, 5], candidate: [5], added: [], removed: [4] } })));
     assert.deepEqual(markdown.split("\n").slice(0, 4), [
-      "### 🟢 Metadata check: no breaking change for the product-sdk",
+      "### 🟢 SDK compatibility check: no breaking change for the product-sdk",
       "",
       "> ⚪ People: the candidate stops accepting extrinsic version `4` (not graded)",
       "",
@@ -434,13 +434,13 @@ describe("renderMarkdown", () => {
   });
 
   it("says when no runtime was upgraded", () => {
-    assert.equal(renderMarkdown({ reports: [], unplaced: [], failed: [] }), "### ⚪ Metadata check: no runtime upgraded in this run");
+    assert.equal(renderMarkdown({ reports: [], unplaced: [], failed: [] }), "### ⚪ SDK compatibility check: no runtime upgraded in this run");
   });
 
   it("names the chains it could not check, in the headline and under it", () => {
     const markdown = renderMarkdown({ reports: [report({})], unplaced: [], failed: [{ chain: "people", error: "no live runtime" }] });
     assert.deepEqual(markdown.split("\n").slice(0, 4), [
-      "### ⚠️ Metadata check: no breaking change for the product-sdk; `people` not checked",
+      "### ⚠️ SDK compatibility check: no breaking change for the product-sdk; `people` not checked",
       "",
       "> ⚠️ `people` was not checked: no live runtime",
       "",
@@ -453,7 +453,7 @@ describe("renderMarkdown", () => {
       unplaced: [],
       failed: [{ chain: "people", error: "no live runtime" }],
     });
-    assert.equal(markdown.split("\n")[0], "### 🔴 Metadata check: 1 breaking change for the product-sdk; `people` not checked");
+    assert.equal(markdown.split("\n")[0], "### 🔴 SDK compatibility check: 1 breaking change for the product-sdk; `people` not checked");
   });
 
   it("claims no verdict when no chain could be checked", () => {
@@ -462,7 +462,7 @@ describe("renderMarkdown", () => {
       { chain: "asset-hub", error: "no descriptor" },
     ];
     const markdown = renderMarkdown({ reports: [], unplaced: [], failed });
-    assert.equal(markdown.split("\n")[0], "### ⚠️ Metadata check: `people`, `asset-hub` not checked");
+    assert.equal(markdown.split("\n")[0], "### ⚠️ SDK compatibility check: `people`, `asset-hub` not checked");
   });
 
   it("puts the warnings under the headline, after the chains it could not check", () => {
@@ -481,7 +481,7 @@ describe("renderMarkdown", () => {
   it("keeps the warnings when no runtime was upgraded", () => {
     assert.equal(
       renderMarkdown({ reports: [], unplaced: [], failed: [] }, ["relay: the SDK does not read this chain; not checked"]),
-      "### ⚪ Metadata check: no runtime upgraded in this run\n\n> ⚠️ relay: the SDK does not read this chain; not checked",
+      "### ⚪ SDK compatibility check: no runtime upgraded in this run\n\n> ⚠️ relay: the SDK does not read this chain; not checked",
     );
   });
 
@@ -625,7 +625,7 @@ describe("assembleReport", () => {
   });
 });
 
-// Fixture setup: see Testing in meta-check/README.md.
+// Fixture setup: see Testing in sdk-compat/README.md.
 
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures");
 const skip = fs.existsSync(FIXTURES) ? false : "fixtures/ not downloaded";
@@ -693,7 +693,7 @@ describe("assembleReport on the fixtures", { skip }, () => {
     assert.deepEqual(breaking(r), []);
     assert.deepEqual(violated(r), ["v0 ok"]);
     const lines = renderMarkdown({ reports: [r], unplaced: [], failed: [] }).split("\n");
-    assert.equal(lines[0], "### 🔴 Metadata check: 1 version-lock violation");
+    assert.equal(lines[0], "### 🔴 SDK compatibility check: 1 version-lock violation");
     assert.ok(lines.includes("**Transaction extensions v0: changed in place** (existing versions must stay unchanged)  "));
     assert.ok(lines.includes("Adds `CheckMetadataHash`  "));
     // The next upgrade leaves both versions as they are.
@@ -765,7 +765,7 @@ describe("renderMarkdown on demo 1", { skip }, () => {
     assert.equal(
       markdown,
       [
-        "### 🔴 Metadata check: 1 breaking change for the product-sdk",
+        "### 🔴 SDK compatibility check: 1 breaking change for the product-sdk",
         "",
         "| Chain | Runtime (live → candidate) | 🔴 Breaking | 🔴 Version lock | 🟡 Pre-existing | 🟢 OK |",
         "|---|---|---|---|---|---|",

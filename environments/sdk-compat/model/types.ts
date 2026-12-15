@@ -1,4 +1,4 @@
-/** Shared metadata-check types. See README.md for the model and flow. */
+/** Shared SDK compatibility check types. See README.md for the model and flow. */
 
 import type { Var } from "@polkadot-api/metadata-builders";
 import type { CompatibilityLevel, EntryPoint } from "@polkadot-api/metadata-compatibility";

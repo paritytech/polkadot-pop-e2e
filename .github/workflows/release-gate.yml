@@ -781,16 +781,16 @@ jobs:
       # Before the upgrade: the last point the fork still runs live's code. The bite's
       # chains count too: the engine's enactment waits out the relay's upgrade delay.
       # Diagnosis only, never fails the gate; environments/README.md explains the check.
-      - name: Capture the runtimes for the metadata check
+      - name: Capture the runtimes for the SDK compatibility check
         continue-on-error: true
         timeout-minutes: 10
         run: |
           cat upgrades.env bite-upgrades.env > diff-plan.env
           # Both sides, even when one fails: capture keeps every chain it could read.
           rc=0
-          pnpm exec tsx environments/meta-check/cli/main.ts capture live --out meta-check \
+          pnpm exec tsx environments/sdk-compat/cli/main.ts capture live --out sdk-compat \
             --ports ppn/config/ports.env --chains-from diff-plan.env || rc=1
-          pnpm exec tsx environments/meta-check/cli/main.ts capture candidate --out meta-check \
+          pnpm exec tsx environments/sdk-compat/cli/main.ts capture candidate --out sdk-compat \
             --plan diff-plan.env || rc=1
           exit $rc
 
@@ -898,16 +898,16 @@ jobs:
         env:
           NETWORK_NAME: ${{ matrix.candidate.manifest.network }}
         run: |
-          [ -f meta-check/candidate.env ] || { echo "Metadata check: no runtimes captured; nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          pnpm exec tsx environments/meta-check/cli/main.ts report --in meta-check \
+          [ -f sdk-compat/candidate.env ] || { echo "SDK compatibility check: no runtimes captured; nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          pnpm exec tsx environments/sdk-compat/cli/main.ts report --in sdk-compat \
             --sdk packages/chain-tests --network "$NETWORK_NAME" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the metadata check
+      - name: Upload the SDK compatibility check
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: release-gate-meta-check-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
-          path: meta-check/
+          name: release-gate-sdk-compat-${{ matrix.candidate.manifest.network }}-${{ matrix.candidate.id }}
+          path: sdk-compat/
           retention-days: 7
           if-no-files-found: ignore
 

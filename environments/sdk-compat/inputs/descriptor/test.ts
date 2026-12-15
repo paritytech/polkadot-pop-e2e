@@ -1,4 +1,4 @@
-// Fixture setup: see Testing in meta-check/README.md.
+// Fixture setup: see Testing in sdk-compat/README.md.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";

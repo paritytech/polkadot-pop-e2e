@@ -15,9 +15,9 @@
     ]
   },
   "include": [
-    "meta-check/**/*.ts"
+    "sdk-compat/**/*.ts"
   ],
   "exclude": [
-    "meta-check/fixtures"
+    "sdk-compat/fixtures"
   ]
 }

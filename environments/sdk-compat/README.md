@@ -71,7 +71,7 @@ export declare function totalScore(): Promise<number>;
 
 **The SDK builds, but its public contract changed.** Existing consumers expecting a `bigint` are not checked when compiling the SDK alone.
 
-### Current metadata check
+### Current SDK compatibility check
 
 Keeping the published SDK’s metadata as the expectation, the result was:
 
@@ -85,12 +85,12 @@ It catches the mismatch between what the **existing SDK expects** and what the c
 
 ## Testing
 
-Run `pnpm test:environments` from the repository root after installing dependencies. Tests that use real runtimes and SDK sources are skipped when `environments/meta-check/fixtures/` is absent.
+Run `pnpm test:environments` from the repository root after installing dependencies. Tests that use real runtimes and SDK sources are skipped when `environments/sdk-compat/fixtures/` is absent.
 
 To run those tests too, populate the ignored fixture directory using Git, the GitHub CLI, and npm. The SDK source tags don't include the `.scale` files, so use the pinned metadata from the published descriptor packages rather than regenerating it from a live chain.
 
 ```sh
-fixtures="$PWD/environments/meta-check/fixtures"
+fixtures="$PWD/environments/sdk-compat/fixtures"
 mkdir -p "$fixtures"
 
 download_runtime() {
