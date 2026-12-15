@@ -266,46 +266,52 @@ describe('applyDrift', () => {
 });
 
 describe('resolveServicePins', () => {
-  // The provider ships on its own releases since v0.5, and the runtime on others; a
-  // provider can be published before the runtime that goes with it is deployed.
-  const io = fakeIo({
-    releasesByRepo: {
-      'paritytech/web3-storage': [
-        { tag: 'v0.6.0-provider', assets: {
-          'storage-provider-node-v0.6.0-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
-        } },
-        { tag: 'v0.5.3-paseo', assets: { 'storage_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
-        { tag: 'v0.5.2-provider', assets: {
-          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz': CODE_LIVE,
-          'storage-provider-node-v0.5.2-provider-x86_64-unknown-linux-gnu.tar.gz.sha256': CODE_LIVE,
-        } },
-        { tag: 'v0.4.1-paseo', assets: {
-          'storage-provider-node-v0.4.1-paseo-x86_64-unknown-linux-gnu.tar.gz': CODE_OLD,
-          'storage_paseo_runtime.compact.compressed.wasm': CODE_OLD,
-        } },
-      ],
-    },
+  const LIVE_COMMIT = '6d6e7fd6ceb3b00723e3c49643905f2af205075f';
+  const providerArchive = (tag) => ({
+    [`storage-provider-node-${tag}-x86_64-unknown-linux-gnu.tar.gz`]: CODE_LIVE,
+    [`storage-provider-node-${tag}-x86_64-unknown-linux-gnu.tar.gz.sha256`]: CODE_LIVE,
   });
-  const manifest = (runtime, provider) => {
-    const base = previewnetManifest();
-    base.chains['web3-storage'].runtime = `paritytech/web3-storage@${runtime}`;
-    return { ...base, services: { 'storage-provider-node': `paritytech/web3-storage@${provider}` } };
-  };
+  const releases = [
+    { tag: 'v0.5.3-paseo', commit: LIVE_COMMIT, assets: { 'storage_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
+    { tag: 'v0.5.3-provider', commit: LIVE_COMMIT, assets: providerArchive('v0.5.3-provider') },
+    { tag: 'v0.5.2-provider', commit: 'add1d42aef05f960cbc9a02eb0850a3e7a48997f', assets: providerArchive('v0.5.2-provider') },
+  ];
+  const resolve = (pinTag, readVersion) =>
+    resolveServicePins(
+      { ...previewnetManifest(), services: { 'storage-provider-node': `paritytech/web3-storage@${pinTag}` } },
+      {
+        ...fakeIo({ releasesByRepo: { 'paritytech/web3-storage': releases } }),
+        readVersion,
+        getCommitSha: async (_repo, tag) => releases.find((release) => release.tag === tag).commit,
+      }
+    );
 
-  // A runtime bump without the provider that reads it fails the gate's Web3 Storage test.
-  it('pins the provider to the highest release no newer than the Web3 Storage runtime', async () => {
-    const { pins } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.4.1-paseo'), io);
-    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.5.2-provider' });
+  it('pins the provider release at the live commit, because the gate forks production with the pin; a runtime release at that commit has no provider archive', async () => {
+    const { pins } = await resolve('v0.5.2-provider', async () => '0.5.3-6d6e7fd6ceb');
+    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.5.3-provider' });
   });
 
-  it('follows the runtime back down', async () => {
-    const { pins } = await resolveServicePins(manifest('v0.4.1-paseo', 'v0.5.2-provider'), io);
-    assert.deepEqual(pins, { 'storage-provider-node': 'paritytech/web3-storage@v0.4.1-paseo' });
+  it('keeps the pin while the live provider reports no commit, because a release that production does not run yet is not the baseline', async () => {
+    const { pins, hasReadFailure } = await resolve('v0.5.2-provider', async () => '0.1.0');
+    assert.deepEqual([pins, hasReadFailure], [{}, false]);
   });
 
-  it('leaves a provider already paired with its runtime', async () => {
-    const { pins, lines } = await resolveServicePins(manifest('v0.5.3-paseo', 'v0.5.2-provider'), io);
-    assert.deepEqual([pins, lines], [{}, []]);
+  it('keeps the pin and prints the commit when no release is at the live commit, so a human can find the build', async () => {
+    const { pins, lines } = await resolve('v0.5.2-provider', async () => '0.5.4-0123456789a');
+    assert.deepEqual(pins, {});
+    assert.match(lines.join('\n'), /0123456789a/);
+  });
+
+  it('keeps a pin that is the live release', async () => {
+    const { pins } = await resolve('v0.5.3-provider', async () => '0.5.3-6d6e7fd6ceb');
+    assert.deepEqual(pins, {});
+  });
+
+  it('reports a read failure, because the workflow closes the bump PR only after a complete scan', async () => {
+    const { pins, hasReadFailure } = await resolve('v0.5.2-provider', async () => {
+      throw new Error('HTTP 502');
+    });
+    assert.deepEqual([pins, hasReadFailure], [{}, true]);
   });
 });
 

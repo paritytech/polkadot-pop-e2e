@@ -2,18 +2,18 @@
   "network": "previewnet",
   "base": "fork",
   "binaries": {
-    "polkadot": "paritytech/release-automation@polkadot-weekly2026w48-rc1",
-    "polkadot-omni-node": "paritytech/release-automation@polkadot-weekly2026w48-rc1"
+    "polkadot": "paritytech/release-automation@polkadot-weekly2026w50-rc1",
+    "polkadot-omni-node": "paritytech/release-automation@polkadot-weekly2026w50-rc1"
   },
   "chains": {
     "relay": {
       "runtime": "paseo-network/runtimes@v2.4.4"
     },
     "asset-hub": {
-      "runtime": "paritytech/individuality-community@v0.3.6"
+      "runtime": "paritytech/individuality-community@v0.3.7"
     },
     "people": {
-      "runtime": "paritytech/individuality-community@v0.3.6"
+      "runtime": "paritytech/individuality-community@v0.3.7"
     },
     "bulletin": {
       "runtime": "paritytech/polkadot-bulletin-chain@v0.0.30-paseo"
@@ -24,7 +24,7 @@
   },
   "services": {
     "eth-rpc": "paritytech/release-automation@polkadot-weekly2026w33-rc2",
-    "storage-provider-node": "paritytech/web3-storage@v0.5.2-provider",
+    "storage-provider-node": "paritytech/web3-storage@v0.5.3-provider",
     "kubo": "ipfs/kubo@v0.39.0"
   },
   "tests": [

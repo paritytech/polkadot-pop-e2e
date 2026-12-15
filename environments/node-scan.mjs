@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { getRelease } from './github.mjs';
-import { CHAINS, NODE_BINARIES, findAsset, parseReleaseRef } from './release-map.mjs';
+import { CHAINS, NODE_BINARIES, SERVICES, findAsset, parseReleaseRef } from './release-map.mjs';
 
 const SDK_REPO_URL = 'https://github.com/paritytech/polkadot-sdk';
 const DEADLINE_MS = 60_000; // per read
@@ -75,7 +75,9 @@ export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetc
   if (ethUrl && services.includes('eth-rpc')) {
     targets.push({ name: 'eth-rpc', pin: manifest.services['eth-rpc'], read: () => ethClientVersion(ethUrl, fetchFn) });
   }
-  const notScanned = services.filter((name) => name !== 'eth-rpc' || !ethUrl);
+  const notScanned = services.filter(
+    (name) => (name !== 'eth-rpc' || !ethUrl) && !SERVICES[manifest.network]?.[name]?.liveBuild
+  );
   const [tags, ...versions] = await Promise.all([loadTags(), ...targets.map((target) => target.read().catch((err) => err))]);
   const rows = targets.map((target, index) => ({ ...target, version: versions[index], live: liveTags(versions[index], tags) }));
   const lines = rows.map(line);
