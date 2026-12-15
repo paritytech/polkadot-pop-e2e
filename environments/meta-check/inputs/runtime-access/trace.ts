@@ -182,10 +182,10 @@ function traceField(field: ts.Expression, found: Found): Carried {
   return visit(field, 0);
 }
 
-/** Trace whichever side can supply the result. For `a ?? b`, either side can. */
+/** Trace whichever side can supply the result. For `a ?? b` and `a ??= b`, either side can. */
 function traceBinary(value: ts.BinaryExpression, follow: Follow): Carried {
   const operator = value.operatorToken.getText();
-  if (["??", "||", "&&"].includes(operator)) return merge([follow(value.left), follow(value.right)]);
+  if (["??", "||", "&&", "??=", "||=", "&&="].includes(operator)) return merge([follow(value.left), follow(value.right)]);
   if (operator === "," || operator === "=") return follow(value.right);
   return NO_CALLS;
 }
