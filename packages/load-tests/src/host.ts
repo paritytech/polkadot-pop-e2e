@@ -35,12 +35,16 @@ export interface HostGhostPlan {
   resultPath: string;
   /** With video: the run's ICE settings, and each ghost's group and TURN servers. */
   video?: { ice: RunIce; bots: BotIce[] };
-  /**
-   * In a game: where the runner writes the chain's seats, which the ghosts wait for before
-   * playing, and with video the app's room key, under the app's product account as namespace.
-   */
-  game?: { seatsPath: string; room?: string };
+  game?: HostGame;
 }
+
+/**
+ * A game's seats, at `seatsPath` once the runner writes them, which the ghosts wait for before
+ * playing. With video the ghosts play on the app's own room under the app's product account as
+ * namespace, where real players answer too; without it, on the run's topics among the bots alone,
+ * where stand-in links send no real player a fake description.
+ */
+export type HostGame = { seatsPath: string; room: { key: string } } | { seatsPath: string; botsOnly: true };
 
 /** What a host's ghost script writes to `resultPath`. */
 export interface HostGhostResult {
@@ -138,9 +142,9 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     const exits: Array<Promise<string | null>> = [];
     const processes: Array<{ child: ChildProcess; ghosts: number }> = [];
     const resultPaths: string[] = [];
-    // With video, the app's topics, which real players use too; stand-in links would send them fake descriptions.
-    const appRoom = options.game && run.video ? `g${options.game.index}` : undefined;
-    const game = options.game && { seatsPath: join(planDir, "seats.json"), ...(appRoom && { room: appRoom }) };
+    const seatsPath = join(planDir, "seats.json");
+    const game: HostGame | undefined =
+      options.game && (run.video ? { seatsPath, room: { key: `g${options.game.index}` } } : { seatsPath, botsOnly: true });
     let joined = 0;
     for (const { host, firstAccount, firstPlayer, ghosts } of owned) {
       const name = `host${host}-${firstAccount}`;
@@ -148,7 +152,7 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
       const planPath = join(planDir, `${name}.plan.json`);
       const plan: HostGhostPlan = {
         profile: room.profile,
-        namespace: appRoom ? options.productId : room.namespace,
+        namespace: game && "room" in game ? options.productId : room.namespace,
         accounts: accounts.slice(0, count),
         phase: room.phase,
         phone: room.phone,

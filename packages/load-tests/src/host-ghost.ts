@@ -164,12 +164,12 @@ async function play(ghost: number): Promise<void> {
   const self = accounts[index];
   const seats = chainSeats && (await chainSeats);
   if (chainSeats && !seats) return;
-  const room = plan.game?.room;
+  const room = plan.game && "room" in plan.game ? plan.game.room.key : undefined;
   const identifiers = await seatIdentifiers;
   // In a game, the chain's groups; else the run's own tables. Off the app's topics, only bots answer.
   const seated = seats ? seats.rounds[self] : tablesOf(index, accounts.length, profile).map((group) => group.map((other) => accounts[other]));
   if (!seated) return;
-  const groups = seats && !room ? seated.map((group) => group.filter((peer) => bots.has(peer))) : seated;
+  const groups = plan.game && "botsOnly" in plan.game ? seated.map((group) => group.filter((peer) => bots.has(peer))) : seated;
   const roster = [...new Set(groups.flat())];
   const account = host.productAccount(plan.firstAccount + ghost);
   await sleepUntil(plan.joinAt[ghost]);
@@ -193,7 +193,7 @@ async function play(ghost: number): Promise<void> {
     video: video && botVideo(video.ice, video.bots[ghost], video.stats, timeRounds(groups, profile, plan.gameStart)),
   });
   void bot.calibrate();
-  await sleepUntil(roomOpensAt(plan.phase, plan.gameStart));
+  await sleepUntil(roomOpensAt(plan.phase, plan.gameStart, video?.bots[ghost].turnExpiresAt));
   bot.open();
   await sleepUntil(plan.stopAt);
   probes?.stop();

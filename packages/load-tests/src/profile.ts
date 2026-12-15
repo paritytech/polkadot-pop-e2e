@@ -42,8 +42,8 @@ export function gameMs(profile: SignallingProfile): number {
 
 /**
  * How a room's statements line up in time. `phone` opens each player's room once its phone
- * would: the app's room waits for the camera and the TURN credential fetch, side by side, before
- * it subscribes and says hello. `sync` opens every room at the same instant, the pre-connect's
+ * would: the app's room waits for the camera and its TURN credentials, side by side, before it
+ * subscribes and says hello. `sync` opens every room at the same instant, the pre-connect's
  * start; `random` up to one heartbeat later.
  */
 export type Phase = "phone" | "sync" | "random";
@@ -55,16 +55,19 @@ const HEARTBEAT_MS = 8_000;
 /** A phone's camera start, from one already live to a cold start. */
 const CAMERA_START_MS = 1_500;
 
-/** The app's TURN credential fetch timeout (jollity-app `lib/webrtc/ice.ts`). A phone whose
- *  cached credentials still have 10 minutes left skips the fetch; every phone fetching gives the
- *  widest spread the app's waits allow. */
-const TURN_FETCH_TIMEOUT_MS = 5_000;
+/** With no pass cached, the app's mesh waits this long for TURN credentials before it starts on
+ *  STUN only (`FIRST_START_MS`, jollity-app `lib/webrtc/ice.ts`). */
+const FIRST_START_MS = 8_000;
 
-/** When a player opens the room that opens at `openAt` for everyone in `sync`. */
-export function roomOpensAt(phase: Phase, openAt: number): number {
+/** A cached pass with this long left starts the mesh at once (the app's `REFRESH_BELOW_S`). */
+const CACHED_PASS_MIN_MS = 10 * 60_000;
+
+/** When a player opens the room that opens at `openAt` for everyone in `sync`; `turnExpiresAt` is when the player's cached TURN pass runs out. */
+export function roomOpensAt(phase: Phase, openAt: number, turnExpiresAt?: number): number {
   if (phase === "sync") return openAt;
   if (phase === "random") return openAt + Math.random() * HEARTBEAT_MS;
-  return openAt + Math.max(Math.random() * CAMERA_START_MS, Math.random() * TURN_FETCH_TIMEOUT_MS);
+  const cached = turnExpiresAt !== undefined && turnExpiresAt - openAt >= CACHED_PASS_MIN_MS;
+  return openAt + Math.max(Math.random() * CAMERA_START_MS, cached ? 0 : Math.random() * FIRST_START_MS);
 }
 
 /** How the bots behave like phones beyond the app's statement transport. */

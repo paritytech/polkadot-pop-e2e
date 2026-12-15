@@ -33,6 +33,11 @@ export class ReceiveStream {
     private readonly requestKeyframe: () => void,
   ) {}
 
+  /** Video from the co-player has arrived on this link. */
+  get receiving(): boolean {
+    return this.packets > 0;
+  }
+
   /** The co-player's camera comes on for this bot at `now`; frames are due once the video is negotiated. */
   activate(now: number): void {
     if (this.activationTime !== undefined) return;

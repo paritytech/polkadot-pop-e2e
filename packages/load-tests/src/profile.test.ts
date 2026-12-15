@@ -23,7 +23,7 @@ describe("jollity profile", () => {
   });
 });
 
-// Phones open their rooms after the camera and the TURN credential fetch, which spreads the
+// Phones open their rooms after the camera and their TURN credentials, which spreads the
 // opening burst; sync keeps the old perfectly synchronized start.
 describe("roomOpensAt", () => {
   const openAt = 1_000_000;
@@ -38,10 +38,17 @@ describe("roomOpensAt", () => {
     expect(opened).toBeLessThan(openAt + 8_000);
   });
 
-  it("spreads the rooms over the camera start and the 5 s TURN fetch timeout in phone", () => {
+  it("spreads the rooms over the camera start and the 8 s wait for TURN credentials in phone", () => {
     const opened = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt) - openAt);
     expect(Math.min(...opened)).toBeGreaterThanOrEqual(0);
-    expect(Math.max(...opened)).toBeLessThan(5_000);
-    expect(Math.max(...opened)).toBeGreaterThan(4_000);
+    expect(Math.max(...opened)).toBeLessThan(8_000);
+    expect(Math.max(...opened)).toBeGreaterThan(7_000);
+  });
+
+  it("opens after the camera alone with a cached pass that has 10 minutes left, and waits for credentials with less", () => {
+    const cached = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt, openAt + 10 * 60_000) - openAt);
+    expect(Math.max(...cached)).toBeLessThan(1_500);
+    const expiring = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt, openAt + 9 * 60_000) - openAt);
+    expect(Math.max(...expiring)).toBeGreaterThan(7_000);
   });
 });

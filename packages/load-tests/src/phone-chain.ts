@@ -17,6 +17,22 @@ const PRE_GAME_PROBE_MS = 20_000;
 const ROUND_FIRST_PROBE_MS = 10_000;
 const ROUND_PROBE_MS = 10_000;
 const ROUND_HEALTHY_PROBE_MS = 30_000;
+/** A first timeout's retry window, the waits after later timeouts in a row, and the window a timeout marks the host stuck for (jollity-app `lib/chain-health.ts`). */
+const ROUND_TIMEOUT_RETRY_MS = 2_000;
+const ROUND_TIMEOUT_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
+const HOST_STUCK_WINDOW_MS = 30_000;
+
+/** The app's `roundRecheckDelayMs`: `random` in [0, 1) spreads the first retry over 0-2 s and the later ones ±20%. */
+export function roundRecheckDelayMs(samples: { healthyInARow: number; timeoutsInARow: number; hostStuck: boolean }, random: number): number {
+  const { healthyInARow, timeoutsInARow, hostStuck } = samples;
+  if (timeoutsInARow === 1) return Math.floor(ROUND_TIMEOUT_RETRY_MS * random);
+  if (timeoutsInARow > 1) {
+    const base = ROUND_TIMEOUT_BACKOFF_MS[Math.min(timeoutsInARow - 2, ROUND_TIMEOUT_BACKOFF_MS.length - 1)]!;
+    return Math.round(base * (0.8 + 0.4 * random));
+  }
+  if (hostStuck) return ROUND_PROBE_MS;
+  return healthyInARow >= 2 ? ROUND_HEALTHY_PROBE_MS : ROUND_PROBE_MS;
+}
 
 export type ProbeOutcome = "healthy" | "timeout" | "error";
 
@@ -33,6 +49,7 @@ export class HealthProbes {
   constructor(
     private readonly build: () => Promise<void>,
     private readonly record: (outcome: ProbeOutcome, ms: number) => void,
+    private readonly random: () => number = Math.random,
   ) {}
 
   probe(): Promise<ProbeOutcome> {
@@ -54,14 +71,19 @@ export class HealthProbes {
     this.after(Math.max(0, at - Date.now()), () => void this.probe());
   }
 
-  /** A round's probes from `start` to `end`: 10 s in, then every 10 s, every 30 s after two healthy in a row, and at once after a timeout. */
+  /** A round's probes from `start` to `end`: 10 s in, then on `roundRecheckDelayMs`'s schedule. */
   round(start: number, end: number): void {
-    let healthy = 0;
+    let healthyInARow = 0;
+    let timeoutsInARow = 0;
+    let lastTimeoutAt = -Infinity;
     const fire = () => {
       if (Date.now() >= end) return;
       void this.probe().then((outcome) => {
-        healthy = outcome === "healthy" ? healthy + 1 : 0;
-        this.after(outcome === "timeout" ? 0 : healthy >= 2 ? ROUND_HEALTHY_PROBE_MS : ROUND_PROBE_MS, fire);
+        healthyInARow = outcome === "healthy" ? healthyInARow + 1 : 0;
+        timeoutsInARow = outcome === "timeout" ? timeoutsInARow + 1 : 0;
+        if (outcome === "timeout") lastTimeoutAt = Date.now();
+        const hostStuck = Date.now() - lastTimeoutAt <= HOST_STUCK_WINDOW_MS;
+        this.after(roundRecheckDelayMs({ healthyInARow, timeoutsInARow, hostStuck }, this.random()), fire);
       });
     };
     this.after(Math.max(0, start - Date.now()) + ROUND_FIRST_PROBE_MS, fire);

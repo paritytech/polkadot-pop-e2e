@@ -75,11 +75,14 @@ export class VideoGroups {
   relayOnly = new VideoStats();
   turnAndDirect = new VideoStats();
   stunOnly = new VideoStats();
+  /** The links and streams from bots to real players in the app's room, reported apart and not judged. */
+  players = new VideoStats();
 
   /** Adds the counts of `other`, a `VideoGroups` or its JSON. */
   add(other: VideoGroups): void {
     this.relayOnly.add(other.relayOnly);
     this.turnAndDirect.add(other.turnAndDirect);
     this.stunOnly.add(other.stunOnly);
+    this.players.add(other.players);
   }
 }

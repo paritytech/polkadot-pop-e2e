@@ -134,6 +134,14 @@ export class TurnPasses {
     return pass && turnPassLeftMs(pass, Date.now()) > 0 ? pass.turn : [];
   }
 
+  /** When bot `index`'s latest pass runs out, if it has one. */
+  expiryOf(index: number): number | undefined {
+    const pass = this.passes.get(index);
+    if (!pass) return undefined;
+    const now = Date.now();
+    return now + turnPassLeftMs(pass, now);
+  }
+
   /** Adds each bot's fetch counts since the last call to `statsOf(index)`, so each step's results contain each fetch once. */
   takeStats(statsOf: (index: number) => VideoStats): void {
     for (const [index, stats] of this.stats) statsOf(index).add(stats);

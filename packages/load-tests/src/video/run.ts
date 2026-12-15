@@ -29,6 +29,8 @@ export interface VideoRun {
 export interface BotIce {
   group: VideoGroup;
   turn: TurnServer[];
+  /** When the bot's cached TURN pass runs out; absent without one. */
+  turnExpiresAt?: number;
 }
 
 function nonNegativeInteger(name: string, text: string): number {
@@ -66,7 +68,8 @@ export function turnOffsetsOf(offsets: number[], split: BotSplit): number[] {
 /** Lite bot `offset`'s group in `video` and its TURN servers: none in the STUN-only group or without a valid pass. */
 export function botIceOf(video: VideoRun, offset: number): BotIce {
   const group = videoGroupOf(offset, video.split);
-  return { group, turn: group === "stunOnly" ? [] : (video.turn?.serversOf(offset) ?? []) };
+  if (group === "stunOnly") return { group, turn: [] };
+  return { group, turn: video.turn?.serversOf(offset) ?? [], turnExpiresAt: video.turn?.expiryOf(offset) };
 }
 
 let clip: Clip | undefined;
@@ -78,5 +81,6 @@ export function botVideo(ice: RunIce, bot: BotIce, stats: VideoGroups, rounds: B
     clip: (clip ??= loadClip()),
     ice: { ...ice, turn: bot.turn, relay: bot.group === "relayOnly" },
     stats: stats[bot.group],
+    playerStats: stats.players,
   };
 }

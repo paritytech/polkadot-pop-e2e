@@ -49,6 +49,8 @@ export interface VideoGroupSummaries {
   withoutTurn: VideoSummary;
   relayOnly: VideoSummary;
   free: VideoSummary;
+  /** Links and streams from bots to real players, apart from the step's findings. */
+  players: VideoSummary;
 }
 
 export function summarizeVideoGroups(groups: VideoGroups): VideoGroupSummaries {
@@ -63,6 +65,7 @@ export function summarizeVideoGroups(groups: VideoGroups): VideoGroupSummaries {
     withoutTurn: summarizeVideo(groups.stunOnly),
     relayOnly: summarizeVideo(groups.relayOnly),
     free: merged(groups.turnAndDirect, groups.stunOnly),
+    players: summarizeVideo(groups.players),
   };
 }
 
@@ -163,6 +166,7 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
     sides.every(([, video]) => video.bots > 0) ? sides.map(([label, video]) => row(players, label, video)) : [];
   const rows = steps.flatMap(({ players, video }) => [
     row(players, "all", video.all),
+    ...(video.players.links ? [row(players, "to real players, from", { ...video.players, bots: video.all.bots })] : []),
     ...split(players, [
       ["with TURN", video.withTurn],
       ["without TURN", video.withoutTurn],

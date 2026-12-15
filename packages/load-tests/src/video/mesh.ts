@@ -35,6 +35,8 @@ export interface BotVideo {
   clip: Clip;
   ice: IceSetup;
   stats: VideoStats;
+  /** Where the links and streams to real players count, apart from the bots'. */
+  playerStats: VideoStats;
 }
 
 export interface VideoMeshOptions extends BotVideo, LinkWire {
@@ -42,11 +44,15 @@ export interface VideoMeshOptions extends BotVideo, LinkWire {
   window: { start: number; end: number };
   /** Where the link recovery counts its actions. */
   recoveryCounts: Record<string, number>;
+  /** Whether a co-player is one of the run's bots; absent, every co-player is. */
+  isBot?: (peer: string) => boolean;
 }
 
 interface Link {
   peer: string;
   pc: RTCPeerConnection;
+  /** The bots' counts, or the real players' for a link to one. */
+  stats: VideoStats;
   /** The lower id offers first, on the statement transport and then on the lane, and ignores an offer that crosses its own, as the app's mesh decides. */
   initiator: boolean;
   /** This connection's statement offer and lane video offer are this side's: the initiator's, or either side's after a rebuild. */
@@ -117,6 +123,7 @@ export class VideoMesh implements PeerLinks {
   private readonly recovery: LinkRecovery;
   private readonly timers: NodeJS.Timeout[] = [];
   private linksUp = 0;
+  private linksUpToPlayers = 0;
   private closed = false;
 
   constructor(private readonly options: VideoMeshOptions) {
@@ -134,6 +141,11 @@ export class VideoMesh implements PeerLinks {
             remoteDescription: pc.remoteDescription !== undefined,
             hasChannel: channel !== undefined,
             laneOpen: channel?.readyState === "open",
+            mediaSeen: link.receive.receiving,
+            srflxOrRelaySeen: (link.localCandidates.srflx ?? 0) + (link.localCandidates.relay ?? 0) > 0,
+            gatheringComplete: pc.iceGatheringState === "complete",
+            turnConfigured: this.options.ice.turn.length > 0,
+            relayOnly: this.options.ice.relay,
           };
         },
         replace: (peer, offer) => {
@@ -153,7 +165,7 @@ export class VideoMesh implements PeerLinks {
   open(peers: string[]): void {
     const { rounds, stats, self } = this.options;
     stats.bots++;
-    stats.links += peers.length;
+    for (const peer of peers) this.statsOf(peer).links++;
     if (this.options.ice.turn.length > 0) stats.botsWithTurn++;
     this.camera.start();
     const now = Date.now();
@@ -196,16 +208,32 @@ export class VideoMesh implements PeerLinks {
     this.camera.stop();
     await Promise.all([...this.links.values()].map((link) => this.closeLink(link, "end")));
     this.options.stats.linksUp += this.linksUp;
+    this.options.playerStats.linksUp += this.linksUpToPlayers;
     return this.linksUp;
+  }
+
+  /** Links to real players up until they closed. */
+  get playerLinksUp(): number {
+    return this.linksUpToPlayers;
+  }
+
+  private isBot(peer: string): boolean {
+    return this.options.isBot?.(peer) ?? true;
+  }
+
+  private statsOf(peer: string): VideoStats {
+    return this.isBot(peer) ? this.options.stats : this.options.playerStats;
   }
 
   /** A link to `peer`; with `offers`, it opens the data channel and makes the first offer. */
   private createLink(peer: string, standby: boolean, initiator: boolean, now: number, offers = initiator): Link {
-    const { stats, window } = this.options;
+    const { window } = this.options;
+    const stats = this.statsOf(peer);
     const pc = new RTCPeerConnection(peerConfig(this.options.ice));
     const link: Link = {
       peer,
       pc,
+      stats,
       initiator,
       offers,
       createTime: now,
@@ -268,20 +296,21 @@ export class VideoMesh implements PeerLinks {
       await link.pc.setLocalDescription(await link.pc.createOffer());
       this.sendLane(link, { tag: "Offer", value: link.pc.localDescription!.sdp });
     } catch (error) {
-      bump(this.options.stats.failures, `ICE restart: ${describe(error)}`);
+      bump(link.stats.failures, `ICE restart: ${describe(error)}`);
     }
   }
 
   private async offer(link: Link): Promise<void> {
     try {
       await link.pc.setLocalDescription(await link.pc.createOffer());
+      this.recovery.localDescribed(link.peer);
       if (this.closed) return;
       this.options.signal(link.peer, { rtc: { desc: { type: "offer", sdp: link.pc.localDescription!.sdp } } });
       link.descriptionSent = true;
       this.recovery.offerSent(link.peer);
       countSdpCandidates(link.localCandidates, link.pc.localDescription!.sdp);
     } catch (error) {
-      bump(this.options.stats.failures, `offer: ${describe(error)}`);
+      bump(link.stats.failures, `offer: ${describe(error)}`);
     }
   }
 
@@ -296,7 +325,7 @@ export class VideoMesh implements PeerLinks {
     if (this.closed || this.links.get(link.peer) !== link || link.remoteSdp === sdp) return;
     if (link.pc.signalingState !== "stable") {
       if (link.initiator) {
-        bump(this.options.stats.failures, "offer ignored in glare");
+        bump(link.stats.failures, "offer ignored in glare");
         return;
       }
       await waitForStable(link.pc, 5_000);
@@ -308,12 +337,13 @@ export class VideoMesh implements PeerLinks {
       this.recovery.descriptionApplied(link.peer);
       await this.flushCandidates(link);
       await link.pc.setLocalDescription(await link.pc.createAnswer());
+      this.recovery.localDescribed(link.peer);
       if (this.closed) return;
       this.options.signal(link.peer, { rtc: { desc: { type: "answer", sdp: link.pc.localDescription!.sdp }, gen } });
       link.descriptionSent = true;
       countSdpCandidates(link.localCandidates, link.pc.localDescription!.sdp);
     } catch (error) {
-      bump(this.options.stats.failures, `answer: ${describe(error)}`);
+      bump(link.stats.failures, `answer: ${describe(error)}`);
     }
   }
 
@@ -326,7 +356,7 @@ export class VideoMesh implements PeerLinks {
       this.recovery.descriptionApplied(link.peer);
       await this.flushCandidates(link);
     } catch (error) {
-      bump(this.options.stats.failures, `apply answer: ${describe(error)}`);
+      bump(link.stats.failures, `apply answer: ${describe(error)}`);
     }
   }
 
@@ -335,7 +365,7 @@ export class VideoMesh implements PeerLinks {
       link.pendingCandidates.push(candidate);
       return;
     }
-    await link.pc.addIceCandidate(candidate).catch((error) => bump(this.options.stats.failures, `candidate: ${describe(error)}`));
+    await link.pc.addIceCandidate(candidate).catch((error) => bump(link.stats.failures, `candidate: ${describe(error)}`));
   }
 
   private async flushCandidates(link: Link): Promise<void> {
@@ -355,7 +385,7 @@ export class VideoMesh implements PeerLinks {
 
   private onChannelOpen(link: Link): void {
     if (link.up || this.closed) return;
-    const { stats } = this.options;
+    const { stats } = link;
     link.up = true;
     stats.connectMs.add(Date.now() - link.createTime);
     const pair = link.pc.iceTransports[0]?.getSelectedCandidatePair();
@@ -372,7 +402,7 @@ export class VideoMesh implements PeerLinks {
       await link.pc.setLocalDescription(await link.pc.createOffer());
       this.sendLane(link, { tag: "Offer", value: link.pc.localDescription!.sdp });
     } catch (error) {
-      bump(this.options.stats.failures, `video offer: ${describe(error)}`);
+      bump(link.stats.failures, `video offer: ${describe(error)}`);
     }
   }
 
@@ -385,7 +415,7 @@ export class VideoMesh implements PeerLinks {
       return;
     }
     if (frame.id === USE_CASE_KEYFRAME_REQUEST) {
-      this.options.stats.keyframeRequestsReceived++;
+      link.stats.keyframeRequestsReceived++;
       this.camera.requestKeyframe();
     } else if (frame.id === USE_CASE_RENEGOTIATION) void this.onLane(link, decodePeerConnectionSignal(frame.data));
   }
@@ -409,7 +439,7 @@ export class VideoMesh implements PeerLinks {
         }
       }
     } catch (error) {
-      bump(this.options.stats.failures, `lane ${signal.tag}: ${describe(error)}`);
+      bump(link.stats.failures, `lane ${signal.tag}: ${describe(error)}`);
     }
   }
 
@@ -417,13 +447,13 @@ export class VideoMesh implements PeerLinks {
   private recordVideoNegotiation(link: Link): void {
     if (link.videoNegotiated) return;
     link.videoNegotiated = true;
-    this.options.stats.linksWithVideo++;
+    link.stats.linksWithVideo++;
     link.receive.markNegotiated(Date.now());
   }
 
   private watchVideo(link: Link, transceiver: RTCRtpTransceiver): void {
     link.transceiver = transceiver;
-    const { stats } = this.options;
+    const { stats } = link;
     transceiver.sender.onPictureLossIndication.subscribe(() => {
       stats.pliReceived++;
       this.camera.requestKeyframe();
@@ -448,6 +478,7 @@ export class VideoMesh implements PeerLinks {
   /** The next round's group gets the camera: standby ends for it, and links with no round left close. */
   private startRound(round: VideoRound): void {
     if (this.closed) return;
+    this.recovery.newRound();
     const now = Date.now();
     const later = this.options.rounds.filter((next) => next.activeFrom > round.activeFrom).flatMap((next) => next.group);
     for (const link of [...this.links.values()]) {
@@ -460,7 +491,7 @@ export class VideoMesh implements PeerLinks {
       link.standby = !active;
       if (active) link.receive.activate(now);
       else link.receive.deactivate(now);
-      link.transceiver?.sender.replaceTrack(active ? this.camera.track : null).catch((error) => bump(this.options.stats.failures, `standby: ${describe(error)}`));
+      link.transceiver?.sender.replaceTrack(active ? this.camera.track : null).catch((error) => bump(link.stats.failures, `standby: ${describe(error)}`));
     }
   }
 
@@ -473,7 +504,7 @@ export class VideoMesh implements PeerLinks {
     if (this.links.get(link.peer) !== link) return;
     this.links.delete(link.peer);
     link.receive.finish(Date.now());
-    const { stats } = this.options;
+    const { stats } = link;
     for (const [type, count] of Object.entries(link.localCandidates)) bump(stats.localCandidates, type, count);
     for (const [type, count] of Object.entries(link.remoteCandidates)) bump(stats.remoteCandidates, type, count);
     // TURN servers that gave this link no relay candidate, such as with the server's relay ports all
@@ -485,7 +516,10 @@ export class VideoMesh implements PeerLinks {
     if (link.up && when !== "rebuild") {
       // A co-player with no round left closes its side at the same moment, so a link closed by
       // the round switch may already read closed here: only a failed connection counts as down.
-      if (link.pc.connectionState !== "failed") this.linksUp++;
+      if (link.pc.connectionState !== "failed") {
+        if (this.isBot(link.peer)) this.linksUp++;
+        else this.linksUpToPlayers++;
+      }
       if (when === "end") this.options.onLinked(link.peer, false);
     }
     await link.pc.close().catch(() => {});

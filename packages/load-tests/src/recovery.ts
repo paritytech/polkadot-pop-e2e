@@ -1,6 +1,9 @@
 import { RECOVERY_GRACE_MS } from "@jollity/statement-core";
 import { bump } from "./stats.js";
 
+/** The seat's Can't-connect budget (jollity-app `lib/webrtc/seat-state.ts`). */
+const RECONNECT_BUDGET_MS = 20_000;
+
 /** The app's link supervisor timings (jollity-app `lib/webrtc/supervisor-timing.ts`). */
 export const RECOVERY = {
   superviseMs: 3_000,
@@ -14,6 +17,8 @@ export const RECOVERY = {
   backoffMaxMs: 20_000,
   restartTries: 1,
   restartRebuildAfterMs: 2_500,
+  connectedWithoutChannelMs: RECONNECT_BUDGET_MS + 3_000,
+  gatherStallMs: 5_000,
 } as const;
 
 /** How long after an attempt the next may come: 3, 6, 12, then 20 s. */
@@ -30,13 +35,21 @@ export interface LinkSnapshot {
   remoteDescription: boolean;
   hasChannel: boolean;
   laneOpen: boolean;
+  /** Video from the co-player arrived on this connection. Absent: the link models no media. */
+  mediaSeen?: boolean;
+  /** A srflx or relay candidate was gathered; absent where the link gathers none. */
+  srflxOrRelaySeen?: boolean;
+  gatheringComplete?: boolean;
+  /** The connection was made with a TURN server, and with relay candidates only. */
+  turnConfigured?: boolean;
+  relayOnly?: boolean;
 }
 
 /**
  * `rebuild` and `reinitiate` replace the connection with one this side offers on, `yield` with
  * one that waits for the co-player's offer.
  */
-export type RecoveryAction = "rebuild" | "restart-ice" | "yield" | "reinitiate";
+export type RecoveryAction = "rebuild" | "restart-ice" | "yield" | "reinitiate" | "channel-never-opened" | "gathering-stalled";
 
 /** One co-player's recovery clock, as the app's peer actor keeps it (`lib/state-machines/peer-actor.ts`). */
 export interface PeerRecovery {
@@ -54,6 +67,13 @@ export interface PeerRecovery {
   lastRecvDescAt: number | null;
   disconnectedAt: number | null;
   yieldedAt: number | null;
+  /** When the current connection first read connected. */
+  upAt: number | null;
+  localDescribedAt: number | null;
+  remoteDescribedAt: number | null;
+  /** The round's one rebuild of a connected link with no channel, and of a stalled gathering. */
+  noVideoRebuilds: number;
+  gatherStallRebuilds: number;
 }
 
 export const peerRecovery = (initiator: boolean, now: number): PeerRecovery => ({
@@ -71,21 +91,37 @@ export const peerRecovery = (initiator: boolean, now: number): PeerRecovery => (
   lastRecvDescAt: null,
   disconnectedAt: null,
   yieldedAt: null,
+  upAt: null,
+  localDescribedAt: null,
+  remoteDescribedAt: null,
+  noVideoRebuilds: 0,
+  gatherStallRebuilds: 0,
 });
 
 const after = (at: number | null, ms: number) => (at === null ? null : at + ms);
 
 /**
- * The app's sweep decision for one co-player (`decideClock`), without its media, away and
- * gathering-stall rules: a connection not up 18 s after the co-player was heard is rebuilt (an
- * offering side whose offer is unanswered waits 30 s for it), a failed one at once and a
- * disconnected one after 2 s, the first of those with an ICE restart while its channel is open;
- * every attempt waits the backoff after the last.
+ * The app's sweep decision for one co-player (`decideClock`), without its media-stall and away
+ * rules: a connected link with no channel and no video 23 s after it came up is rebuilt once a
+ * round; a connection not up 18 s after the co-player was heard is rebuilt (an offering side
+ * whose offer is unanswered waits 30 s for it), a failed one at once and a disconnected one after
+ * 2 s, the first of those with an ICE restart while its channel is open; a connection made with
+ * TURN, not relay-only, whose gathering has no srflx or relay candidate and hasn't completed 5 s
+ * after both descriptions is rebuilt once a round; every attempt waits the backoff after the last.
  */
 export function decideRecovery(peer: PeerRecovery, now: number, snapshot: LinkSnapshot): RecoveryAction | undefined {
-  if (snapshot.state === "connected") return undefined;
   const reached = (deadline: number | null) => deadline !== null && now >= deadline;
   const before = (deadline: number | null) => deadline !== null && now < deadline;
+  // After the one ICE restart of a link still down, the rebuild comes at the next sweep.
+  const restartedStillDown =
+    peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.disconnectedAt <= peer.lastAttemptAt && peer.lastAttemptAt === peer.restartAt;
+  const waitMs = restartedStillDown && peer.failCount === RECOVERY.restartTries ? RECOVERY.restartRebuildAfterMs : backoffMs(peer.failCount);
+  const nextAttemptAt = after(peer.lastAttemptAt, waitMs);
+  const backedOff = nextAttemptAt === null || now >= nextAttemptAt;
+  if (snapshot.state === "connected") {
+    const neverOpened = snapshot.mediaSeen === false && !snapshot.laneOpen && reached(after(peer.upAt, RECOVERY.connectedWithoutChannelMs));
+    return neverOpened && peer.noVideoRebuilds === 0 && backedOff ? "channel-never-opened" : undefined;
+  }
   if (!before(after(peer.lastSignalAt, RECOVERY.presenceFreshMs)) && !before(after(peer.downAt, RECOVERY.dropChaseMs))) return undefined;
   if (reached(after(peer.yieldedAt, RECOVERY.answerWaitMs)) && !snapshot.localDescription && !snapshot.remoteDescription) {
     return snapshot.hasChannel ? undefined : "reinitiate";
@@ -98,16 +134,21 @@ export function decideRecovery(peer: PeerRecovery, now: number, snapshot: LinkSn
     reached(connectBy) &&
     !(heardBack && before(after(peer.lastRecvDescAt, RECOVERY.negotiationQuietMs))) &&
     (peer.initiator ? heardBack || !before(unansweredBy) : !heardBack);
-  const due = snapshot.state === "failed" || (snapshot.state === "disconnected" && reached(after(peer.disconnectedAt, RECOVERY.disconnectGraceMs + 1))) || connectByDue;
+  const describedAt =
+    peer.localDescribedAt === null || peer.remoteDescribedAt === null ? null : Math.max(peer.localDescribedAt, peer.remoteDescribedAt);
+  const gatherStallBy = peer.link !== "connecting" || peer.gatherStallRebuilds > 0 ? null : after(describedAt, RECOVERY.gatherStallMs);
+  const gatherStalled =
+    reached(gatherStallBy) && snapshot.srflxOrRelaySeen === false && snapshot.gatheringComplete === false && snapshot.turnConfigured === true && snapshot.relayOnly === false;
+  const due =
+    snapshot.state === "failed" ||
+    (snapshot.state === "disconnected" && reached(after(peer.disconnectedAt, RECOVERY.disconnectGraceMs + 1))) ||
+    connectByDue ||
+    gatherStalled;
   const unanswered = !due && peer.everConnected && !snapshot.laneOpen && snapshot.haveLocalOffer && reached(unansweredBy);
-  // After the one ICE restart of a link still down, the rebuild comes at the next sweep.
-  const restartedStillDown =
-    peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.disconnectedAt <= peer.lastAttemptAt && peer.lastAttemptAt === peer.restartAt;
-  const waitMs = restartedStillDown && peer.failCount === RECOVERY.restartTries ? RECOVERY.restartRebuildAfterMs : backoffMs(peer.failCount);
-  const nextAttemptAt = after(peer.lastAttemptAt, waitMs);
-  if ((!due && !unanswered) || (nextAttemptAt !== null && now < nextAttemptAt)) return undefined;
+  if ((!due && !unanswered) || !backedOff) return undefined;
   if (unanswered) return "yield";
-  if (snapshot.state === "disconnected" && snapshot.laneOpen && peer.failCount + 1 <= RECOVERY.restartTries) return "restart-ice";
+  if (!gatherStalled && snapshot.state === "disconnected" && snapshot.laneOpen && peer.failCount + 1 <= RECOVERY.restartTries) return "restart-ice";
+  if (gatherStalled && snapshot.state !== "failed") return "gathering-stalled";
   return "rebuild";
 }
 
@@ -159,7 +200,20 @@ export class LinkRecovery {
   /** A description of `peer`'s was applied to the current connection. */
   descriptionApplied(peer: string): void {
     const state = this.peers.get(peer);
-    if (state) state.lastRecvDescAt = this.now();
+    if (!state) return;
+    state.lastRecvDescAt = this.now();
+    state.remoteDescribedAt ??= state.lastRecvDescAt;
+  }
+
+  /** This side's description was set on the current connection. */
+  localDescribed(peer: string): void {
+    const state = this.peers.get(peer);
+    if (state) state.localDescribedAt ??= this.now();
+  }
+
+  /** A new round: the once-a-round rebuilds are available again. */
+  newRound(): void {
+    for (const state of this.peers.values()) state.noVideoRebuilds = state.gatherStallRebuilds = 0;
   }
 
   /** The current connection to `peer` reads `connectionState`. */
@@ -168,10 +222,12 @@ export class LinkRecovery {
     if (!state) return;
     const now = this.now();
     if (connectionState === "connected") {
+      state.upAt ??= now;
       Object.assign(state, { link: "connected", everConnected: true, disconnectedAt: null, downAt: null, failCount: 0 });
     } else if (connectionState === "connecting") {
       state.disconnectedAt = null;
     } else {
+      state.upAt = null;
       if (connectionState === "disconnected") state.disconnectedAt ??= now;
       if (state.everConnected) state.downAt ??= now;
       state.link = "link-down";
@@ -194,6 +250,8 @@ export class LinkRecovery {
       if (!action) continue;
       bump(this.counts, action);
       if (action !== "reinitiate") state.failCount++;
+      if (action === "channel-never-opened") state.noVideoRebuilds = 1;
+      if (action === "gathering-stalled") state.gatherStallRebuilds = 1;
       if (action === "restart-ice") {
         state.lastAttemptAt = state.restartAt = now;
         this.links.restartIce(peer);
@@ -219,6 +277,9 @@ export class LinkRecovery {
       lastRecvDescAt: null,
       disconnectedAt: null,
       yieldedAt: null,
+      upAt: null,
+      localDescribedAt: null,
+      remoteDescribedAt: null,
     });
   }
 }

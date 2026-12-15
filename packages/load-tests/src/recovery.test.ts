@@ -94,6 +94,74 @@ describe("LinkRecovery", () => {
       ["offer", 9],
     ]);
   });
+
+  it("rebuilds a connected link with no channel or video 23 s after it came up, once a round", () => {
+    const { recovery, actions, set } = supervise(true);
+    recovery.heard("peer");
+    set({ state: "connected", laneOpen: false, mediaSeen: false });
+    recovery.observe("peer", "connected");
+    vi.advanceTimersByTime(60_000);
+    expect(actions).toEqual([["offer", 24]]);
+    recovery.newRound();
+    set({ state: "connecting" });
+    recovery.observe("peer", "connecting");
+    set({ state: "connected" });
+    recovery.observe("peer", "connected");
+    vi.advanceTimersByTime(30_000);
+    expect(actions).toEqual([
+      ["offer", 24],
+      ["offer", 84],
+    ]);
+  });
+
+  it("leaves a connected link alone once video arrives on it", () => {
+    const { recovery, actions, set } = supervise(true);
+    recovery.heard("peer");
+    set({ state: "connected", laneOpen: false, mediaSeen: true });
+    recovery.observe("peer", "connected");
+    vi.advanceTimersByTime(60_000);
+    expect(actions).toEqual([]);
+  });
+
+  it("rebuilds a TURN connection whose gathering stalled 5 s after both descriptions, once a round", () => {
+    const { recovery, actions, set } = supervise(true);
+    set({ srflxOrRelaySeen: false, gatheringComplete: false, turnConfigured: true, relayOnly: false });
+    recovery.heard("peer");
+    recovery.offerSent("peer");
+    recovery.localDescribed("peer");
+    vi.advanceTimersByTime(1_000);
+    recovery.descriptionApplied("peer");
+    for (let second = 1; second < 30; second++) {
+      vi.advanceTimersByTime(1_000);
+      recovery.heard("peer");
+      // The fresh connection's descriptions come at once.
+      if (actions.at(-1)?.[1] === second - 1) {
+        recovery.localDescribed("peer");
+        recovery.descriptionApplied("peer");
+      }
+    }
+    // The second connection waits for the 18 s connect deadline, as the round's early rebuild is spent.
+    expect(actions).toEqual([
+      ["offer", 6],
+      ["offer", 24],
+    ]);
+  });
+
+  it("waits out a stalled gathering without TURN, relay-only, or one that found a srflx candidate", () => {
+    for (const stall of [{ turnConfigured: false }, { relayOnly: true }, { srflxOrRelaySeen: true }]) {
+      const { recovery, actions, set } = supervise(true);
+      set({ srflxOrRelaySeen: false, gatheringComplete: false, turnConfigured: true, relayOnly: false, ...stall });
+      recovery.heard("peer");
+      recovery.localDescribed("peer");
+      recovery.descriptionApplied("peer");
+      for (let second = 0; second < 15; second++) {
+        vi.advanceTimersByTime(1_000);
+        recovery.heard("peer");
+      }
+      expect(actions).toEqual([]);
+      recovery.close();
+    }
+  });
 });
 
 /** Two bots' stand-in links to each other, signalling through a 50 ms wire, and the offers each sent. */
