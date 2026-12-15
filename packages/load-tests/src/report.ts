@@ -140,6 +140,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     Object.entries(counts)
       .map(([key, count]) => `${key} ${count}`)
       .join(", ");
+  if (stats.playerLinks > 0) notes.push(`links to real players: ${stats.playerLinksUp} of ${stats.playerLinks} up when the game ended`);
   if (total(stats.recoveries) > 0) notes.push(`link recovery: ${countsText(stats.recoveries)}`);
   if (total(stats.chainEvents) > 0) notes.push(`chain watches through the hosts: ${countsText(stats.chainEvents)}`);
   if (total(stats.identifierReads) > 0) notes.push(`co-players' identifiers read: ${countsText(stats.identifierReads)}`);

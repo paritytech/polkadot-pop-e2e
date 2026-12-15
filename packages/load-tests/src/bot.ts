@@ -68,10 +68,14 @@ export class SignallingBot {
     return this.options.game?.room ?? ROOM;
   }
 
+  /** A co-player that is one of the run's bots: every co-player off the app's topics. */
+  private isBot(peer: string): boolean {
+    return !this.options.game || this.options.game.bots.has(peer);
+  }
+
   constructor(private readonly options: BotOptions) {
     const { roster, game, namespace, self, stats } = options;
-    const isBot = (peer: string) => !game || game.bots.has(peer);
-    const botPeers = roster.filter(isBot).length;
+    const botPeers = roster.filter((peer) => this.isBot(peer)).length;
     this.counter = new DeliveryCounter(stats, options.window, self);
     const botSigners = game && new Set([...game.bots].map((bot) => toHex(accountId.enc(bot)).toLowerCase()));
     const measured = botSigners && ((signer: string | undefined) => signer === undefined || botSigners.has(signer.toLowerCase()));
@@ -81,7 +85,7 @@ export class SignallingBot {
     const hashTopic = async (suffix: string) => toHex(await sha256(`${namespace}|${JOLLITY_WIRE.labelPrefix}:${this.room}:${suffix}`));
     const recipientsByTopic = Promise.all([
       hashTopic(`from:${self}`).then((topic) => [topic, botPeers] as const),
-      ...roster.map((peer) => hashTopic(`inbox:${peer}`).then((topic) => [topic, isBot(peer) ? 1 : 0] as const)),
+      ...roster.map((peer) => hashTopic(`inbox:${peer}`).then((topic) => [topic, this.isBot(peer) ? 1 : 0] as const)),
     ]).then((entries) => new Map(entries));
     const countRecipients = async (topics: string[]) => {
       const byTopic = await recipientsByTopic;
@@ -125,13 +129,15 @@ export class SignallingBot {
         if (!/store live|subscribed/.test(message)) console.warn(`[${self}] ${message}`);
       },
     });
-    stats.links += roster.length;
+    const botPeers = roster.filter((peer) => this.isBot(peer)).length;
+    stats.links += botPeers;
+    stats.playerLinks += roster.length - botPeers;
     const wire: LinkWire = {
       signal: (peer, payload) => this.transport?.send(peer, payload),
       onLinked: (peer, linked) => this.transport?.setLinked?.(peer, linked),
     };
     const links = video
-      ? new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries })
+      ? new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries, isBot: (peer) => this.isBot(peer) })
       : new StandInLinks({ self, profile, wire, failureShare: this.options.linkFailureShare, recoveries: stats.recoveries });
     this.links = links;
     this.transport = signalling({
@@ -159,6 +165,7 @@ export class SignallingBot {
     if (this.links) {
       const linksUp = await this.links.close();
       this.options.stats.linksUp += linksUp;
+      if (this.links instanceof VideoMesh) this.options.stats.playerLinksUp += this.links.playerLinksUp;
     }
     this.transport?.close();
   }

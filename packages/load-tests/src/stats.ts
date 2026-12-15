@@ -132,6 +132,9 @@ export class SignallingStats {
   /** Links the ghosts' rooms negotiate, and those up when the game ended. */
   links = 0;
   linksUp = 0;
+  /** Links to real players in the app's room, and those up when the game ended: reported, not judged. */
+  playerLinks = 0;
+  playerLinksUp = 0;
   /** What the links' recovery did, as the app's supervisor would: rebuilds, ICE restarts, yields. */
   recoveries: Record<string, number> = {};
   /** Updates and failures of the app's per-block chain watches, by watch, read through the bots' hosts. */

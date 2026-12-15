@@ -177,6 +177,7 @@ describe("SignallingBot", () => {
           clip,
           ice: { stunUrls: [], turn: [], relay: false, interfaceAddress: "127.0.0.1" },
           stats: video,
+          playerStats: groups.players,
         },
       });
     });
