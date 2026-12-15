@@ -1,3 +1,4 @@
+import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { Binary, type PolkadotClient } from "polkadot-api";
 import { mnemonicToEntropy } from "@polkadot-labs/hdkd-helpers";
 import { productContext, type PersonhoodProver } from "@parity/product-sdk-individuality";
@@ -20,23 +21,22 @@ export const LITE_FIRST_INDEX = 100_000;
 export interface LiteBot {
   /** The wallet's mnemonic, which truapi-host attests as a phone's host does. */
   mnemonic: string;
-  /** The game account, product account 0 of `dim2.<tld>`, which signs up and plays. */
+  /** The game account, the app's sign-up account (`signupAccountIndex`) of `dim2.<tld>`, which signs up and plays. */
   player: Player & { liteEntropy: Uint8Array };
   /** The identity account, product account 0 of `peopl.<tld>`, which DUB makes a lite person. */
   candidate: IdentityKey;
 }
 
 /**
- * Bot `index` of `seed`: the wallet of host `index` with one ghost each, so its game account is
- * the one truapi-host signs with for `--ghosts-per-host 1`. Every key follows from the seed and
- * index alone, so a later run finds the same lite people on chain.
+ * Bot `index` of `seed`: the wallet of host `index` with one ghost, the app's sign-up account.
+ * Every key follows from the seed and index alone, so a later run finds the same lite people on chain.
  */
 export function deriveLiteBot(seed: string, gameProduct: string, tld: string, index: number): LiteBot {
   const mnemonic = hostMnemonic(seed, index);
   const entropy = mnemonicToEntropy(mnemonic);
   return {
     mnemonic,
-    player: { ...hostGhostPlayer(seed, gameProduct, 1, index), liteEntropy: liteRingEntropy(entropy, tld) },
+    player: { ...hostGhostPlayer(seed, gameProduct, 1, signupAccountIndex(), index), liteEntropy: liteRingEntropy(entropy, tld) },
     candidate: identityKey(entropy, tld),
   };
 }

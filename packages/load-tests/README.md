@@ -316,7 +316,7 @@ The messages table has one row per run:
 A lite bot plays the way a phone with a lite person does: it signs up free, without a deposit,
 once its game account is bound to its lite person. Each lite bot has a wallet of its own, the one
 truapi-host derives for host `<index>` with one ghost: its identity account (`peopl.<tld>` product
-account 0) is the lite person, its game account (`dim2.<tld>` account 0) plays. Lite bots start at
+account 0) is the lite person, its game account (`dim2.<tld>` account 1, the app's `signupAccountIndex()`) plays. Lite bots start at
 index 100000 (`--lite-from`), far above the deposit-backed bots, whose hosts number in the
 hundreds: a bot with a deposit-backed player record would keep signing up as a returning player.
 
@@ -365,10 +365,6 @@ tickets, winners and claims.
 
 What the bots still do differently from a phone running the Jollity app, its host and the stash:
 
-- **Product account**: bots play as `dim2` product account 0; the app plays as account 1
-  (`signupAccountIndex()`). The calls, their sizes and their signatures are the same for either
-  index, so the chain and statement-store load is the same; only the stash's credit reads, which
-  look at account 1, would not see the bots' credits.
 - **NFT claim fees**: the run funds each bot up front and signs `NftClaims.claim` plainly, in
   PAS; the stash signs through the host with extension version 1, pays in PGAS and tops up with
   `ensureClaimGas`, resending after a fee refusal.

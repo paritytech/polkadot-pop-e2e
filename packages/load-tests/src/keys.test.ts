@@ -7,10 +7,12 @@ import { hostGhostPlayer, hostMnemonic } from "./keys.js";
 // and funds has to be the one truapi derives, however the run caches the derivation.
 describe("hostGhostPlayer", () => {
   it("is the product account truapi derives for the ghost's host and index", () => {
-    for (const index of [0, 9, 10, 23]) {
-      const host = Math.floor(index / 10);
-      const expected = productAccountKey(mnemonicToEntropy(hostMnemonic("keys-test", host)), "dim2.testnet", index % 10);
-      expect(hostGhostPlayer("keys-test", "dim2.testnet", 10, index).address).toBe(expected.address);
+    for (const firstAccount of [0, 1]) {
+      for (const index of [0, 9, 10, 23]) {
+        const host = Math.floor(index / 10);
+        const expected = productAccountKey(mnemonicToEntropy(hostMnemonic("keys-test", host)), "dim2.testnet", firstAccount + (index % 10));
+        expect(hostGhostPlayer("keys-test", "dim2.testnet", 10, firstAccount, index).address).toBe(expected.address);
+      }
     }
   });
 });

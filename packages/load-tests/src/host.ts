@@ -56,6 +56,8 @@ export interface HostOptions {
   ghostsPerHost: number;
   /** The host index of player 0: lite bots are hosts from their first bot index on, one ghost each. */
   firstHost: number;
+  /** The product account of each host's first ghost: the app's sign-up account for lite bots. */
+  firstAccount: number;
   botsPerProcess: number;
   productId: string;
   binary: string;
@@ -131,7 +133,10 @@ export function shardProcesses(
 export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
   const { ghostsPerHost, firstHost } = options;
   const { video } = run;
-  const accounts = Array.from({ length: Math.max(...run.steps) }, (_, index) => hostGhostPlayer(run.seed, options.productId, ghostsPerHost, firstHost * ghostsPerHost + index).address);
+  const accounts = Array.from(
+    { length: Math.max(...run.steps) },
+    (_, index) => hostGhostPlayer(run.seed, options.productId, ghostsPerHost, options.firstAccount, firstHost * ghostsPerHost + index).address,
+  );
   return async ({ count, stepStart, room }) => {
     const owned = shardProcesses(count, ghostsPerHost, options.botsPerProcess, run.shard);
     const ownedGhosts = owned.reduce((sum, { ghosts }) => sum + ghosts, 0);
@@ -159,7 +164,7 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
         gameStart: room.gameStart,
         window: room.window,
         firstPlayer,
-        firstAccount,
+        firstAccount: options.firstAccount + firstAccount,
         ghosts,
         joinAt: Array.from({ length: ghosts }, () => stepStart + (joined++ * run.timing.rampMs) / ownedGhosts),
         stopAt: room.window.end,

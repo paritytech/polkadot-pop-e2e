@@ -1,3 +1,4 @@
+import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { appendFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
@@ -228,7 +229,7 @@ function gameSeed(target: Target, count: number): string {
 
 /** Players 0..count-1 of a game run, as product accounts of the truapi-hosts that send their messages. */
 function gamePlayers(target: Target, count: number): Player[] {
-  return Array.from({ length: count }, (_, index) => hostGhostPlayer(gameSeed(target, count), productIdOf(target), ghostsPerHost, index));
+  return Array.from({ length: count }, (_, index) => hostGhostPlayer(gameSeed(target, count), productIdOf(target), ghostsPerHost, 0, index));
 }
 
 /**
@@ -307,7 +308,7 @@ switch (values.help ? undefined : command) {
     const indices = Array.from({ length: count }, (_, i) => i);
     const players =
       values.layer === "host"
-        ? indices.map((index) => hostGhostPlayer(values.seed, productIdOf(target), ghostsPerHost, index))
+        ? indices.map((index) => hostGhostPlayer(values.seed, productIdOf(target), ghostsPerHost, 0, index))
         : derivePlayers(values.seed, indices);
     if (!target.sudo) throw new Error(`${target.label}: mint writes allowances as root; on a live network the chain command signs players up instead`);
     const { client, api } = connectPeople(target);
@@ -351,9 +352,9 @@ switch (values.help ? undefined : command) {
       throw new Error("--relay and --relay-bots send media through TURN servers, which only lite bots get: `host --video --lite`");
     }
     const split = values.video && values.lite ? parseBotSplit({ turnBots: values["turn-bots"], relayBots: values["relay-bots"], relay: values.relay }) : STUN_ONLY;
-    // A lite bot is the only product account of its own host, from host `--lite-from` on.
+    // A lite bot is the only product account of its own host, from host `--lite-from` on: the app's sign-up account.
     const lite = values.lite ? liteRange(target) : undefined;
-    const layout = lite ? { ghostsPerHost: 1, firstHost: lite.from } : { ghostsPerHost, firstHost: 0 };
+    const layout = lite ? { ghostsPerHost: 1, firstHost: lite.from, firstAccount: signupAccountIndex() } : { ghostsPerHost, firstHost: 0, firstAccount: 0 };
     // On a live network only the host bots the chain command signed up have a statement allowance.
     const seed = lite ? lite.seed : values["follow-game"] || (command === "host" && !target.sudo) ? gameSeed(target, steps[0]) : values.seed;
     const startText = values["start-at"];
@@ -364,7 +365,7 @@ switch (values.help ? undefined : command) {
       if (command !== "host" || steps.length !== 1) throw new Error("--follow-game plays one step of host, as in `host --steps <players>`");
       const own = shardHosts(steps[0], layout.ghostsPerHost, { index: shardIndex, count: shardCount }).flatMap(({ players }) => players);
       if (own.length === 0) throw new Error(`machine ${shardIndex} has no bots: ${steps[0]} bots fill fewer hosts of ${layout.ghostsPerHost} than ${shardCount} machines`);
-      const watched = own.slice(0, 50).map((index) => hostGhostPlayer(seed, productId, layout.ghostsPerHost, layout.firstHost * layout.ghostsPerHost + index));
+      const watched = own.slice(0, 50).map((index) => hostGhostPlayer(seed, productId, layout.ghostsPerHost, layout.firstAccount, layout.firstHost * layout.ghostsPerHost + index));
       console.log(`[host] waiting for this machine's ${own.length} bots to be signed up to ${gameAt === undefined ? "a game" : `the game at ${iso(gameAt)}`}`);
       const game = await waitForSignUp(target, watched, gameAt, positiveInteger("registration-wait", values["registration-wait"]) * 60_000);
       startAt = game.game_date * 1000 - profile.preconnectMs - timing.rampMs - timing.warmupMs;
@@ -448,6 +449,7 @@ switch (values.help ? undefined : command) {
         ? hostGhosts(run, {
             ghostsPerHost: layout.ghostsPerHost,
             firstHost: layout.firstHost,
+            firstAccount: layout.firstAccount,
             botsPerProcess,
             productId,
             binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",

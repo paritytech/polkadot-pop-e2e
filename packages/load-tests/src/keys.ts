@@ -51,10 +51,10 @@ export function hostMnemonic(seed: string, host: number): string {
 const hostProductSecrets = new Map<string, Uint8Array>();
 
 /**
- * Ghost `index` of a host layer run: product account `index % ghostsPerHost` of `productId` in
- * host `index / ghostsPerHost`, the account that host signs the ghost's statements with.
+ * Ghost `index` of a host layer run: product account `firstAccount + index % ghostsPerHost` of
+ * `productId` in host `index / ghostsPerHost`, the account that host signs the ghost's statements with.
  */
-export function hostGhostPlayer(seed: string, productId: string, ghostsPerHost: number, index: number): Player {
+export function hostGhostPlayer(seed: string, productId: string, ghostsPerHost: number, firstAccount: number, index: number): Player {
   const host = Math.floor(index / ghostsPerHost);
   const cacheKey = `${seed}/${productId}/${host}`;
   let secret = hostProductSecrets.get(cacheKey);
@@ -62,7 +62,7 @@ export function hostGhostPlayer(seed: string, productId: string, ghostsPerHost: 
     secret = deriveProductSecret(mnemonicToEntropy(hostMnemonic(seed, host)), productId);
     hostProductSecrets.set(cacheKey, secret);
   }
-  return playerFromSecret(index, deriveProductAccount(secret, index % ghostsPerHost).secretKey);
+  return playerFromSecret(index, deriveProductAccount(secret, firstAccount + (index % ghostsPerHost)).secretKey);
 }
 
 /** An sr25519 key from a secret URI: `//Alice` (dev phrase) or `<mnemonic>[//path]`. */
