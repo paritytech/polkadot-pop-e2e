@@ -55,12 +55,19 @@ export default function buildRequirements(
     // `within`: a traced value can loop back to the call it is passed to.
     if (sites.length === 0 || within.has(access)) return null;
     within.add(access);
+    const { kind, group } = parseSelector(access.selector);
     const chains = new Set<ChainKey>();
     for (const { wraps = {} } of sites) {
       const given = "*" in wraps ? Object.values(wraps) : fields.map((field) => wraps[field]);
       for (const carried of given) {
         if (!carried?.complete || carried.calls.length === 0) return null;
-        for (const call of carried.calls) for (const chain of chainsOf(call, within).chains) chains.add(chain);
+        for (const call of carried.calls) {
+          const inner = chainsOf(call, within);
+          // Both calls go out on one chain. A chain guessed from the inner call's pallet must have this call's pallet too.
+          for (const chain of inner.chains) {
+            if (inner.by === "chain" || descriptors[chain]?.hasGroup(kind, group)) chains.add(chain);
+          }
+        }
       }
     }
     within.delete(access);
