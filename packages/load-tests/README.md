@@ -16,7 +16,7 @@ or Asset Hub.
 | `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the mode's default: 1000 bots, 400 lite bots, 400 video bots or 150 lite video bots, at most 350 with `chain_backend: light-client` and 150 with it and video (see [Video](#video)) |
 | `lite` | the bots are lite bots (see [Lite bots](#lite-bots-and-the-prize-draw)): both the sign-up and the messages run with `--lite` |
 | `video` | bots play H.264 video to their group over real WebRTC links (see [Video](#video)) |
-| `timing` | `sync`, every bot opening its room at the same instant as the app does (default), or `random`, each up to one heartbeat later |
+| `timing` | `phone`, each bot opening its room once its phone would, after its camera and its TURN credentials (default); `sync`, every bot at the same instant; or `random`, each up to one heartbeat later |
 | `claim` | whether the bots claim their NFTs after the reports |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `replay_at` | a start time: the bots of an earlier game exchange the same messages then, without a game, sign-up, reports or claims |
@@ -70,7 +70,9 @@ The bots run the Jollity app's own packages from
 wherever the app does something a bot can do. Those packages aren't published and depend on each
 other by name, so the root `package.json` maps each of them, through `pnpm.overrides`, to its
 directory at one pinned commit, and `@pop-e2e/load-tests` depends on them as `*`. Moving the pin
-means changing the commit in those overrides.
+means changing the commit in those overrides. The pins of `@parity/product-sdk-host`,
+`product-sdk-individuality` and `product-sdk-nfts` follow the versions those packages declare, so
+the bots load one copy of each SDK, the app's; `src/app-pins.test.ts` fails when they drift.
 
 - **Sign-up**: `register` of the app's chain engine (`@jollity/game-chain`), the sign-up the app's
   flow calls, over the SDK's `registerForGame`. For an account without personhood it reads the
@@ -128,8 +130,11 @@ topics, the 10 players it shares a table with over two rounds of
 6, and calibrates its store clock with one statement before its room opens, as the waiting room
 does.
 
-In place of WebRTC, a bot plays the app's mesh for that room. Every bot opens its room at the same
-instant, 64 s before the first round (the pre-connect), and negotiates every co-player of every
+In place of WebRTC, a bot plays the app's mesh for that room. With `timing: phone` (the default),
+each bot opens its room as a phone does: after its camera starts (up to 1.5 s) and, side by side,
+its TURN credentials arrive, up to the app's 8 s wait (`FIRST_START_MS`), or at once with a cached
+pass that has 10 minutes left. With `timing: sync` every bot opens its room at the same
+instant, 64 s before the first round (the pre-connect). Each negotiates every co-player of every
 round then: the lower account offers and the other answers, each with a Chrome data-channel-only
 description (about 1 KB of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the
 step that starts it, the time the app gathers for. A link counts as up once a bot has sent its
@@ -213,6 +218,9 @@ host table's **Host CPU / RSS per ghost** after a run of each mode. The summary 
 
 - **Links up / attempted**: links up when the game ended, as the signalling table counts them;
   **With video**: links whose video renegotiation completed. Each link counts once per side.
+  Only links and streams between bots count here and in the findings, as deliveries do; a row
+  **to real players** shows the bots' links and streams to real players in their groups, and the
+  step's notes their links up, without judging them.
 - **Connect**: room open to the channel opening; **Candidate types**: the local candidate of each
   connected link's selected pair (`host`, `srflx`, `prflx`, `relay`). **Candidates gathered /
   received**: every link's own candidates and its co-player's, by type. A failed link's finding
@@ -352,6 +360,31 @@ The ports are a previewnet fork's (`ppn start --fork` in previewnet-engine), whe
 sudo and People builds lite rings and draws as it does live. The chain summary then has a line
 for the binds and how many lite bots have a deposit reserved after signing up, and one for the draw's
 tickets, winners and claims.
+
+## Known differences from the app
+
+What the bots still do differently from a phone running the Jollity app, its host and the stash:
+
+- **Product account**: bots play as `dim2` product account 0; the app plays as account 1
+  (`signupAccountIndex()`). The calls, their sizes and their signatures are the same for either
+  index, so the chain and statement-store load is the same; only the stash's credit reads, which
+  look at account 1, would not see the bots' credits.
+- **NFT claim fees**: the run funds each bot up front and signs `NftClaims.claim` plainly, in
+  PAS; the stash signs through the host with extension version 1, pays in PGAS and tops up with
+  `ensureClaimGas`, resending after a fee refusal.
+- **Proofs in the runner**: sign-up capabilities, the draw's VRF signatures and TURN ring proofs
+  are made on the runner's signing threads, not by each bot's truapi-host, and the runner posts
+  to the TURN issuer.
+- **Seat reads**: the runner reads every bot's groups and co-players' identifiers once per
+  machine; with chain reads on, each bot reads the identifiers again through its host, but not its
+  groups.
+- **Votes**: bots vote `Person` for every co-player; with video the app files `NotPerson` for a
+  co-player it never saw.
+- **Link recovery**: the app's media-stall heals and away marks aren't modelled. A health probe
+  counts the host as stuck while a timeout is under 30 s old, where the app marks it from its
+  stuck-host evidence.
+- **Signalling layer timing**: outside truapi-host (`load signalling`), bots have no TURN pass, so
+  `timing: phone` always waits for credentials there.
 
 ## Running it locally
 
