@@ -46,8 +46,8 @@ export function creditedDeliveries(stats: Pick<SignallingStats, "acceptedExpirie
 }
 
 /**
- * One player's share of a step's delivery counts: the statements it sent that `recipients` others
- * are due, and the ones it received, so every kind of ghost measures loss alike.
+ * One player's share of a step's delivery counts: the statements it sent, each due to the
+ * co-players that listen on its topics, and the ones it received, so every kind of ghost measures loss alike.
  */
 export class DeliveryCounter {
   private readonly seen = new Set<string>();
@@ -58,15 +58,14 @@ export class DeliveryCounter {
   constructor(
     private readonly stats: SignallingStats,
     private readonly window: { start: number; end: number },
-    private readonly recipients: number,
     private readonly receiver: string,
   ) {}
 
-  /** A statement of this player's the store accepted; one stamped in the window is due to every recipient. */
-  accepted({ channel, expiry, stampedAt }: CountedStatement): void {
+  /** A statement of this player's the store accepted; one stamped in the window is due to each of its `recipients`. */
+  accepted({ channel, expiry, stampedAt }: CountedStatement, recipients: number): void {
     if (stampedAt < this.window.start || stampedAt >= this.window.end) return;
     this.stats.acceptedInWindow++;
-    this.stats.expectedDeliveries += this.recipients;
+    this.stats.expectedDeliveries += recipients;
     (this.stats.acceptedExpiries[channel] ??= []).push(expiry.toString());
   }
 
@@ -123,6 +122,8 @@ export class SignallingStats {
   stalledSubscriptions = 0;
   /** `statement_submit` answers by status, or the error the proof or submit failed with. */
   submits: Record<string, number> = {};
+  /** Accepted statements under a topic no co-player of the bot listens on, which owe no delivery. */
+  uncountedStatements = 0;
   /** What the statement transport reported of its submits: retries, waits for a slot, frames
    *  replaced while queued, and submits it gave up on. */
   submitEvents: Record<string, number> = {};

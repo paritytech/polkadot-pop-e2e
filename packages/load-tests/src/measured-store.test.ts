@@ -25,7 +25,7 @@ describe("createCountingStore", () => {
     vi.useFakeTimers();
     try {
       const stats = new SignallingStats();
-      const store = createCountingStore(hung, stats, new DeliveryCounter(stats, { start: 0, end: Number.MAX_SAFE_INTEGER }, 1, "player"));
+      const store = createCountingStore(hung, stats, new DeliveryCounter(stats, { start: 0, end: Number.MAX_SAFE_INTEGER }, "player"), async () => 1);
       const proof = expect(store.createProofAuthorized(wire)).rejects.toThrow("timeout");
       await vi.advanceTimersByTimeAsync(SIGN_TIMEOUT_MS);
       await proof;
@@ -52,8 +52,8 @@ describe("createCountingStore", () => {
     };
     const stats = new SignallingStats();
     const window = { start: 0, end: Number.MAX_SAFE_INTEGER };
-    const sender = createCountingStore(store, stats, new DeliveryCounter(stats, window, 1, "sender"));
-    const receiver = createCountingStore(store, stats, new DeliveryCounter(stats, window, 1, "receiver"));
+    const sender = createCountingStore(store, stats, new DeliveryCounter(stats, window, "sender"), async () => 1);
+    const receiver = createCountingStore(store, stats, new DeliveryCounter(stats, window, "receiver"), async () => 1);
     receiver.subscribe({ matchAny: ["0x02"] }, () => {});
     const sentAt = Date.now();
     const stamped = { ...wire, channel: "0xAB", expiry: packExpiry(sentAt + 5_000) };

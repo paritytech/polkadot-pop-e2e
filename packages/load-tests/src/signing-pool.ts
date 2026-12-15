@@ -115,15 +115,22 @@ export class SigningPool {
   async sign(entries: SigningEntry[], label: string): Promise<string[]> {
     const started = Date.now();
     const signed = await Promise.all(
-      entries.map(async ({ player, chain, signer, tx, nonce }) => {
-        const callData = await tx.getEncodedData();
-        const outcome = await this.run({ kind: "sign", player: playerKeys(player), chain, signer, callData, nonce });
-        if ("refusal" in outcome) throw new Error(`[${label}] ${player.address}: ${outcome.refusal}`);
-        return outcome.extrinsic;
-      }),
+      entries.map((entry) =>
+        this.signOne(entry, label).catch((error: Error) => {
+          throw new Error(`${error.message} (${entry.player.address})`);
+        }),
+      ),
     );
     console.log(`[${label}] ${signed.length} transactions signed in ${((Date.now() - started) / 1000).toFixed(1)} s on ${this.size} threads`);
     return signed;
+  }
+
+  /** `entry` signed on a worker thread; rejects when its job fails or runs past the worker's time limit. */
+  async signOne({ player, chain, signer, tx, nonce }: SigningEntry, label: string): Promise<string> {
+    const callData = await tx.getEncodedData();
+    const outcome = await this.run({ kind: "sign", player: playerKeys(player), chain, signer, callData, nonce });
+    if ("refusal" in outcome) throw new Error(`[${label}] ${outcome.refusal}`);
+    return outcome.extrinsic;
   }
 
   async close(): Promise<void> {

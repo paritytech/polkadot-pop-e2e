@@ -1,9 +1,10 @@
-import type { Transaction, TxCallData } from "polkadot-api";
+import { InvalidTxError, type Transaction, type TxCallData } from "polkadot-api";
 import { mergeUint8 } from "@polkadot-api/utils";
 import { PEOPLE_CLAIM_EXTENSIONS } from "@pop-e2e/chain-tests/src/lib/people-claim.js";
 import { accountSigner } from "./burst.js";
 import type { Keypair, Player } from "./keys.js";
 import type { PeopleApi } from "./target.js";
+import { sleep } from "./time.js";
 
 type Included = { ok: boolean; events: Array<{ type: string; value: { type: string; value: unknown } }>; block: { number: number }; dispatchError?: unknown };
 
@@ -11,15 +12,23 @@ const INCLUSION_TIMEOUT_MS = 90_000;
 
 /**
  * Signs `tx`, submits it and resolves once a best block includes it; fails if it doesn't execute.
- * A transaction not in a block within 90 s is signed and sent again, at most three times.
+ * A transaction not in a block within 90 s, or signed at a nonce its signer already used, is
+ * signed and sent again, at most three times.
  */
 export async function submitToBestBlock(tx: Transaction, signer: Keypair): Promise<Included> {
+  let timedOut = false;
   for (let attempt = 1; ; attempt++) {
     try {
       return await submitOnce(tx, signer);
     } catch (error) {
-      if (attempt === 3 || !(error as Error).message.startsWith("not in a block")) throw error;
-      console.warn(`[submit] ${(error as Error).message}; sending again`);
+      // Signing again reads a new nonce. After a timeout, the nonce can be used by the earlier
+      // copy of this same transaction, which then executed, so sending again would run it twice.
+      const stale = error instanceof InvalidTxError && error.error?.value?.type === "Stale" && !timedOut;
+      const timeout = (error as Error).message.startsWith("not in a block");
+      if (attempt === 3 || !(stale || timeout)) throw error;
+      timedOut ||= timeout;
+      console.warn(`[submit] ${stale ? "nonce already used" : (error as Error).message}; sending again`);
+      if (stale) await sleep(2_000);
     }
   }
 }

@@ -4,14 +4,14 @@ import type { PeopleClient as AppPeopleClient } from "@individuality/people-chai
 import { gameCredits, type GameCredits } from "@individuality/game-outcome";
 import { claimsChain, type ClaimsChain } from "@individuality/game-outcome/chain";
 import { defaultCollectionFor } from "@jollity/collectables/src/picks";
-import { accountSigner, signEntry, submitLanes, summarizeBurst, type BurstSummary, type Lane } from "./burst.js";
+import { submitLanes, summarizeBurst, type BurstSummary, type Lane } from "./burst.js";
 import { Histogram, type QuantileSummary } from "./histogram.js";
 import { derivePlayer, type Keypair, type Player } from "./keys.js";
 import { requireFunder } from "./join.js";
 import { submitToBestBlock } from "./root.js";
-import type { SigningPool } from "./signing-pool.js";
-import { APP_NETWORKS, connectAssetHub, type AssetHubApi, type Target } from "./target.js";
-import { readAll, retry, sleep, withTimeout } from "./time.js";
+import type { SigningEntry, SigningPool } from "./signing-pool.js";
+import { APP_NETWORKS, connectAssetHub, connectPeople, type AssetHubApi, type Target } from "./target.js";
+import { readInLanes, retry, sleep, withTimeout } from "./time.js";
 
 export interface ClaimResult {
   /** Credits the game awarded the players, as the app counts a game's credits. */
@@ -38,11 +38,7 @@ const ASSET_HUB_FUNDS = 10_000_000_000n;
 const CLAIMABLE_WAIT_MS = 600_000;
 const CREDITS_READ_ATTEMPTS = 3;
 const CREDITS_READ_MS = 60_000;
-/**
- * Claim reads at once. Each reads every award of each of the player's award blocks without a root,
- * every claimant's, so more at once only queue: 100 at once took 40 s each on previewnet, 10 took 2.6 s.
- */
-const CREDITS_READ_CONCURRENCY = 10;
+const CREDITS_READ_CONNECTIONS = 10;
 /** Players the run reads until the game's credits have roots; the others are read once they have. */
 const CREDITS_SAMPLE = 10;
 
@@ -104,43 +100,51 @@ async function readChestCollections(chain: ClaimsChain, target: Target): Promise
  * Waits for the credits game `gameIndex` awarded the players to arrive on Asset Hub, counted as
  * the app counts them, then has every player claim its own one at a time, each into the
  * collection the chest shows it in and to a fresh purse key, as the stash does after the game.
- * `sinceBlock` is the People block of the game's first report.
+ * `sinceBlock` is the People block of the game's first report while the game takes reports, or
+ * null for an ended game, whose credits all have roots.
  */
 export async function claimCredits(
   target: Target,
   people: AppPeopleClient,
   players: Player[],
   gameIndex: number,
-  sinceBlock: number,
+  sinceBlock: number | null,
   connections: number,
   pool: SigningPool,
 ): Promise<ClaimResult> {
   const { client, api } = connectAssetHub(target);
   const chain = claimsChain(people, client);
+  const readers = Array.from({ length: CREDITS_READ_CONNECTIONS }, () => {
+    const readerPeople = connectPeople(target);
+    const readerAssetHub = connectAssetHub(target);
+    return { readerPeople, readerAssetHub, reader: claimsChain(readerPeople.appClient, readerAssetHub.client) };
+  });
   const started = Date.now();
   // The read the app's `readGameCredits` makes, counted as it counts, except that a credit with no
   // root counts only from the game's reports on: an earlier award block whose every credit was
   // claimed loses its tree, and its credits read as rootless too.
-  const readCredits = (player: Player): Promise<CreditsRead> =>
+  const readCredits = (reader: ClaimsChain, player: Player): Promise<CreditsRead> =>
     retry(CREDITS_READ_ATTEMPTS, 0, async () => {
-      const read = getClaims(chain, { claimant: { tag: "Account", address: player.address }, individualityAt: "best", signal: AbortSignal.timeout(CREDITS_READ_MS) });
+      const read = getClaims(reader, { claimant: { tag: "Account", address: player.address }, individualityAt: "best", signal: AbortSignal.timeout(CREDITS_READ_MS) });
       const result = await withTimeout(read, CREDITS_READ_MS, `claims of ${player.address}`);
       if (!result.ok) throw new Error(`claims of ${player.address}: ${result.error.message}`);
-      const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || claim.awardBlock >= sinceBlock);
+      const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || (sinceBlock !== null && claim.awardBlock >= sinceBlock));
       const claims = runClaims.filter(
         (claim): claim is Claim & { hash: string } => claim.gameIndex === gameIndex && claim.state === "claimable" && claim.hash !== null,
       );
       return { player, credits: gameCredits(runClaims, gameIndex, true), claims };
     });
-  const readPlayers = (selected: Player[]) => readAll(selected, readCredits, CREDITS_READ_CONCURRENCY);
+  const readPlayers = (selected: Player[]) => readInLanes(selected, readers, ({ reader }, player) => readCredits(reader, player));
   const countCredits = (reads: CreditsRead[]) => {
     const sum = (pick: (credits: GameCredits) => number) => reads.reduce((total, read) => total + pick(read.credits), 0);
-    return { awarded: sum((credits) => credits.total), claimable: sum((credits) => credits.claimable), pending: sum((credits) => credits.pending) };
+    // Credits claimed before this run, such as by an earlier `load claim`, don't count.
+    return { awarded: sum((credits) => credits.total - credits.claimed), claimable: sum((credits) => credits.claimable), pending: sum((credits) => credits.pending) };
   };
   const waiting = (reads: CreditsRead[]) => {
     const { awarded, claimable, pending } = countCredits(reads);
     console.log(`[claim] ${claimable}/${awarded} credits of ${reads.length} players claimable after ${Math.round((Date.now() - started) / 1000)} s`);
-    return (awarded === 0 || pending > 0) && Date.now() - started <= CLAIMABLE_WAIT_MS;
+    // An ended game's credits all have roots, so none arrive later.
+    return ((awarded === 0 && sinceBlock !== null) || pending > 0) && Date.now() - started <= CLAIMABLE_WAIT_MS;
   };
   try {
     // A game's credits get their roots together, so a few players show when every player's have.
@@ -179,19 +183,27 @@ export async function claimCredits(
         }),
       ),
     );
-    const creators = claimants.map(({ player }) => accountSigner(player));
+    const claimEntry = (index: number, offset: number, firstNonce: number): SigningEntry => ({
+      player: claimants[index].player,
+      chain: "assetHub",
+      signer: "account",
+      tx: txs[index][offset],
+      nonce: firstNonce + offset,
+    });
     // Signed up front: one process signs for every player, which a phone does for itself only.
     const flat = await pool.sign(
-      claimants.flatMap(({ player }, index) =>
-        txs[index].map((tx, offset) => ({ player, chain: "assetHub" as const, signer: "account" as const, tx, nonce: nonces[index].nonce + offset })),
-      ),
+      txs.flatMap((claimTxs, index) => claimTxs.map((_, offset) => claimEntry(index, offset, nonces[index].nonce))),
       "claim",
     );
     let taken = 0;
     const signed = txs.map((own) => flat.slice(taken, (taken += own.length)));
     // `system_accountNextIndex` counts the pool's pending transactions, which a storage read doesn't.
+    // Spread over the reader clients: the burst reads every block on `client`.
+    let nonceReads = 0;
     const readNonce = (address: SS58String): Promise<number> =>
-      retry(3, 2_000, () => withTimeout(client._request<number, [string]>("system_accountNextIndex", [address]), 15_000, "nonce read"));
+      retry(3, 2_000, () =>
+        withTimeout(readers[nonceReads++ % readers.length].readerAssetHub.client._request<number, [string]>("system_accountNextIndex", [address]), 15_000, "nonce read"),
+      );
     const playerMs = new Histogram();
     // As the stash claims: one claim at a time, the next once the previous is in a block.
     const lanes = claimants.map(
@@ -199,13 +211,16 @@ export async function claimCredits(
         async (submit) => {
           const started = Date.now();
           const own = signed[index];
+          let firstNonce = nonces[index].nonce;
           for (let next = 0; next < own.length; next++) {
-            if (await submit(own[next])) continue;
-            // A failed claim leaves the following ones at the wrong nonce: sign them again at the chain's.
-            const nonce = await readNonce(player.address);
-            for (let later = next + 1; later < own.length; later++) {
-              own[later] = await withTimeout(signEntry({ creator: creators[index], tx: txs[index][later], nonce: nonce + later - next - 1 }), 30_000, "signing");
-            }
+            // After a claim leaves its nonce unused, each later claim is signed at the chain's nonce
+            // just before it is sent, one signing job per player: signing them all at once, for
+            // thousands of players, queues more jobs than the threads finish in the time limit.
+            const extrinsic =
+              firstNonce === nonces[index].nonce ? own[next] : await withTimeout(pool.signOne(claimEntry(index, next, firstNonce), "claim"), 120_000, "re-signing");
+            if (await submit(extrinsic)) continue;
+            // The chain's next nonce counts every executed or waiting claim; a dropped one leaves its nonce unused.
+            firstNonce = (await readNonce(player.address)) - next - 1;
           }
           playerMs.add(Date.now() - started);
         },
@@ -224,5 +239,9 @@ export async function claimCredits(
     return { awarded, claimable, claimableAfterMs, collections, burst: summarizeBurst(burst), claimed, playerMs: playerMs.summary() };
   } finally {
     client.destroy();
+    for (const { readerPeople, readerAssetHub } of readers) {
+      readerPeople.client.destroy();
+      readerAssetHub.client.destroy();
+    }
   }
 }

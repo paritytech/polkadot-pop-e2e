@@ -16,7 +16,7 @@ or Asset Hub.
 | `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the mode's default: 1000 bots, 400 lite bots, 400 video bots or 150 lite video bots, at most 350 with `chain_backend: light-client` and 150 with it and video (see [Video](#video)) |
 | `lite` | the bots are lite bots (see [Lite bots](#lite-bots-and-the-prize-draw)): both the sign-up and the messages run with `--lite` |
 | `video` | bots play H.264 video to their group over real WebRTC links (see [Video](#video)) |
-| `timing` | `sync`, every bot opening its room at the same instant (default), or `random`, each up to one heartbeat later; `--phase phone` in `args` opens each bot's room as its phone would (see [How a bot signals](#how-a-bot-signals)) |
+| `timing` | `sync`, every bot opening its room at the same instant as the app does (default), or `random`, each up to one heartbeat later |
 | `claim` | whether the bots claim their NFTs after the reports |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `replay_at` | a start time: the bots of an earlier game exchange the same messages then, without a game, sign-up, reports or claims |
@@ -24,6 +24,7 @@ or Asset Hub.
 | `host_log` | truapi-host's log level; `debug` records why each connection ended |
 | `args` | more CLI options; changing `--ghosts-per-host` or `--seed` plays new, unfunded bots; `--bots-per-process 1` runs every bot in its own truapi-host, as on a phone |
 | `people_only` | runs `load people --players <players>` alone, on one parity-large for up to 12 h, to make lite bots `--lite-from`.. lite people (see [Lite bots](#lite-bots-and-the-prize-draw)); a rerun continues where the last one stopped, and a game run on the same network doesn't wait for it |
+| `claim_game` | the index of an ended game, such as `429`: the run only claims that game's credits for its bots (`load claim`) and doesn't play a game; set `players` and `lite` as in that game's run |
 
 A run has four parts:
 
@@ -65,7 +66,7 @@ Two limits outside the test decide what a run can show:
 ## What runs the app's code
 
 The bots run the Jollity app's own packages from
-[individuality-apps](https://github.com/paritytech/individuality-apps/tree/99cb3752c3feed50110354a1def663ab058afb8d)
+[individuality-apps](https://github.com/paritytech/individuality-apps/tree/de9381610e061c366e185462fa512e47a4a06550)
 wherever the app does something a bot can do. Those packages aren't published and depend on each
 other by name, so the root `package.json` maps each of them, through `pnpm.overrides`, to its
 directory at one pinned commit, and `@pop-e2e/load-tests` depends on them as `*`. Moving the pin
@@ -117,54 +118,25 @@ states with their steps, read at the best block every second.
 ## How a bot signals
 
 A bot runs the Jollity app's own signalling: `statementTransport` from
-[`@jollity/statement-core`](https://github.com/paritytech/individuality-apps/tree/99cb3752c3feed50110354a1def663ab058afb8d/packages/jollity-statement-core),
+[`@jollity/statement-core`](https://github.com/paritytech/individuality-apps/tree/de9381610e061c366e185462fa512e47a4a06550/packages/jollity-statement-core),
 which the root `package.json` pins to a commit of individuality-apps, configured as the app's game source
-configures it. Each bot keeps one statement live, a bundle under a topic of its own, deflated once it
-carries more than a hello; every offer and candidate in it is sealed to the co-player's
-communication key; a statement signed by another account than the one it names is dropped. A bot
-listens to its co-players' topics alone, the 10 players it shares a table with over two rounds of
+configures it. Each bot keeps its hello live under a topic of its own and one statement per
+co-player under that co-player's inbox, deflated once it carries more than a hello; every offer
+and candidate is sealed to the co-player's communication key; a statement signed by another
+account than the one it names is dropped. A bot listens to its own inbox and its co-players'
+topics, the 10 players it shares a table with over two rounds of
 6, and calibrates its store clock with one statement before its room opens, as the waiting room
 does.
 
-In place of WebRTC, a bot plays the app's mesh for that room. The room opens 64 s before the first
-round (the pre-connect), and a bot negotiates every co-player of every round then: the lower
-account offers and the other answers, each with a Chrome data-channel-only description (about 1 KB
-of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the step that starts it, the
-time the app gathers for. A link counts as up 0.7 s after a bot has sent its description and
-received the co-player's description and candidates, standing in for ICE checks and the DTLS
-handshake, and the bot then tells the transport so, as the app does when a connection connects.
-With `--link-failures <share>`, that share of co-player pairs never connects, the same pairs on
-both sides and on every attempt, as phones on networks that can't reach each other; a stand-in
-link that is up stays up. What is re-sent and when is the transport's own: its heartbeat every 8 s
-while a link negotiates, a hello every 16 s once every link is up.
-
-A link that doesn't come up is recovered as the app's supervisor recovers it
-(`lib/webrtc/supervisor-timing.ts` and `decideClock` in `lib/state-machines/peer-actor.ts`),
-checked every 3 s: the offering side replaces a connection not up 18 s after the co-player was
-first heard with a fresh one and a new offer, waiting up to 30 s for the answer to an unanswered
-offer; a connection that fails is replaced at once and one that disconnects after 2 s, the first
-disconnect of a link whose data channel is still open with an ICE restart instead. Attempts back
-off 3, 6, 12, then 20 s. A co-player's offer from a fresh connection replaces the bot's own. Every
-new offer is a new statement, so a game whose statements arrive late makes more of them, as the
-app does. The summary counts the recovery's actions.
-
-How the rooms open is `--phase`. `phone` (the CLI's default) opens each bot's room once its phone
-would: the app's room waits for the camera, up to 1.5 s here, and the TURN credential fetch, up to
-its 5 s timeout, side by side, before it subscribes and says hello. A phone whose cached
-credentials still have 10 minutes left skips the fetch, so this is the widest spread the app's
-waits allow. `sync` opens every room at the same instant, `random` each up to 8 s later.
-
-In the host layer each bot also reads the chain through its own truapi-host as the app does,
-unless `--no-chain-reads`: from when it joins, the app's People engine
-(`@jollity/game-chain`) over the host's chain provider, found through the host's chain discovery
-with the network's genesis as fallback (`@parity/product-sdk-host`), follows the blocks with the
-app's per-block watches: `Game.Game` twice (the clock's and the status's), `Timestamp.Now`, the
-player's `Game.Players` row and its `System.Account`. In a `--follow-game` game it reads each
-co-player's communication identifier from the chain when its transport first needs it, in place
-of the identifiers the runner read. And it runs the app's health probes, each a transaction built
-and signed through the host but not submitted, counted as timed out after 5 s while the build
-carries on: every 20 s until the room opens, one when it opens, and in each round 10 s in, then
-every 10 s, every 30 s after two healthy ones in a row, and at once after a timeout.
+In place of WebRTC, a bot plays the app's mesh for that room. Every bot opens its room at the same
+instant, 64 s before the first round (the pre-connect), and negotiates every co-player of every
+round then: the lower account offers and the other answers, each with a Chrome data-channel-only
+description (about 1 KB of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the
+step that starts it, the time the app gathers for. A link counts as up once a bot has sent its
+description and received the co-player's description and candidates, and the bot then tells the
+transport so, as the app does when a connection connects. What is re-sent and when is the
+transport's own: its heartbeat every 8 s while a link negotiates, a hello every 16 s once every
+link is up. `timing: random` opens each bot's room up to 8 s later instead.
 
 The app no longer has a room that every phone of a game posts to and listens on, so the bots no
 longer have one either.
@@ -177,9 +149,9 @@ players in their groups. Without it they link with their bot co-players alone, u
 own namespace, since their stand-in descriptions would send real phones to addresses that don't
 exist. Out of a game, bots signal under their run's own namespace at tables of their own, so
 real players don't receive their statements. A bot's communication key derives from its account,
-and so does the identifier it signs up with. Every statement a bot's store accepts is due to each
-of its bot co-players, which is how many deliveries a run expects; a real player's statements
-don't count. A bot has one statement per channel, so a newer one can replace a statement before
+and so does the identifier it signs up with. A hello a bot's store accepts is due to each of its
+bot co-players, and a statement under a co-player's inbox to that co-player alone, which is how
+many deliveries a run expects; a real player's statements don't count. A bot has one statement per channel, so a newer one can replace a statement before
 it reaches a co-player; it carries what the replaced one did, so a co-player that receives a
 statement counts every earlier one of that channel as delivered too. A receiver measures latency
 from when the statement went out when its sender runs in the same process, and otherwise from the
@@ -197,10 +169,6 @@ runs in Node and in the bun script inside truapi-host. Each link is set up as th
 - Once the channel opens, the offerer adds video and sends a full-SDP offer down the channel's
   renegotiation lane (`encodeChannelMessage` and `PeerConnectionSignal` from statement-core); the
   answer comes back the same way.
-- A link counts as linked to the transport while its connection reads connected, as the app marks
-  it. A link that doesn't come up, fails or disconnects is recovered on the app's clock as above:
-  the fresh connection's offer comes from whichever side rebuilt it, and the one ICE restart of a
-  disconnect goes down the open lane.
 - The camera goes to the first round's group from the room's opening. Co-players of the second
   round are linked during the pre-connect too, on standby (`replaceTrack(null)`); when the first
   round ends, the camera goes to the second round's group and links with no round left close.
@@ -332,9 +300,6 @@ The messages table has one row per run:
 - **Findings** list what failed: rejected or dropped connections, subscriptions the node ended (a
   subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when
   the game ended, truapi-host processes that exited with an error.
-- Below the table, each step notes what the link recovery did (rebuilds, ICE restarts, yields), the
-  chain watches' updates and failures through the hosts, the co-players' identifiers read, and the
-  health probes by outcome with their p50 and p95.
 
 `summary.json` and the per-machine files contain the full counts and histograms.
 

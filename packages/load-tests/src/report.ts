@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { QuantileSummary } from "./histogram.js";
 import type { Sample } from "./prometheus.js";
 import type { ChainResult } from "./chain.js";
+import type { ClaimResult } from "./claim.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
 import type { HostUsage, SignallingShardResult } from "./signalling.js";
 import { STALL_MS, SignallingStats, bump, creditedDeliveries, total } from "./stats.js";
@@ -129,6 +130,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     );
   }
   if (stats.silentSubscriptions > 0) findings.push(`statement store: ${stats.silentSubscriptions} of ${stats.subscribed} subscriptions delivered nothing`);
+  if (stats.uncountedStatements > 0) findings.push(`delivery: ${stats.uncountedStatements} statements under a topic no bot co-player listens on, counted as due to nobody`);
   if (stats.stalledSubscriptions > 0) {
     findings.push(`statement store: ${stats.stalledSubscriptions} of ${stats.subscribed} subscriptions stopped delivering ${STALL_MS / 1000} s or more before the game ended`);
   }
@@ -280,7 +282,6 @@ function phasesMarkdown(phases: PhaseLoad[]): string[] {
 }
 
 function processingMarkdown({ shuffle, playerProcess, heaviestStep }: GameProcessing): string {
-  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
   const parts = [
     shuffle ? `shuffle ${shuffle.blocks} blocks / ${seconds(shuffle.ms)}` : "shuffle –",
     playerProcess
@@ -293,13 +294,53 @@ function processingMarkdown({ shuffle, playerProcess, heaviestStep }: GameProces
   return `Game processing: ${parts.join("; ")}.`;
 }
 
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const BURST_HEADER = ["| Burst | Succeeded | In time | Inclusion p50 / p95 / max ms | Burst length | Blocks |", "|---|---|---|---|---|---|"];
+const phaseRow = (name: string, phase: ChainResult["signUp"] | null) =>
+  phase
+    ? `| ${name} | ${phase.ok}/${phase.submitted} | ${phase.inTime} | ${phase.inclusionMs.p50 ?? "–"} / ${phase.inclusionMs.p95 ?? "–"} / ${phase.inclusionMs.max ?? "–"} | ${seconds(phase.durationMs)} | ${phase.firstBlock ?? "–"}–${phase.lastBlock ?? "–"} |`
+    : `| ${name} | skipped | | | | |`;
+
+function claimLines(claim: ClaimResult): string[] {
+  return [
+    `Credits: ${claim.claimable} of ${claim.awarded} claimable on Asset Hub ${seconds(claim.claimableAfterMs)} after the reports, into collections ${claim.collections.join(", ") || "–"}; ${claim.claimed} claimed on chain once every player was done.`,
+    ...(claim.playerMs
+      ? [`A player's claims, one at a time: all done in ${[claim.playerMs.p50, claim.playerMs.p95, claim.playerMs.max].map((ms) => (ms === null ? "–" : seconds(ms))).join(" / ")} (p50 / p95 / max).`]
+      : []),
+    "",
+  ];
+}
+
+/** What a claim step left undone. */
+export function claimFindings(claim: ClaimResult): string[] {
+  const findings: string[] = [];
+  if (claim.awarded === 0) findings.push("claim: the players have no unclaimed credits of the game");
+  if (claim.claimable < claim.awarded) {
+    findings.push(`claim: ${claim.awarded - claim.claimable} of ${claim.awarded} credits not claimable after ${Math.round(claim.claimableAfterMs / 1000)} s`);
+  }
+  if (claim.collections.length === 0) findings.push("claim: no claimable collection on Asset Hub");
+  if (claim.burst && claim.claimed < claim.claimable) findings.push(`claim: ${claim.claimable - claim.claimed} of ${claim.claimable} credits not claimed on chain`);
+  for (const [failure, count] of Object.entries(claim.burst?.failures ?? {})) findings.push(`claim ${failure}: ${count}`);
+  return findings;
+}
+
+/** The `load claim` report as Markdown: its findings, the NFT claim burst row and the credits lines. */
+export function claimMarkdown(claim: ClaimResult, players: number, gameIndex: number, target: string): string {
+  const findings = claimFindings(claim);
+  return [
+    `### NFT claims of game ${gameIndex} for ${players} players on ${target}`,
+    "",
+    findings.length > 0 ? findings.map((finding) => `- ${finding}`).join("\n") : "- every claim was in",
+    "",
+    ...BURST_HEADER,
+    phaseRow("NFT claim", claim.burst),
+    "",
+    ...claimLines(claim),
+  ].join("\n");
+}
+
 /** One chain game's result: the timeline of its phases, the transaction bursts, the People blocks of each phase. */
 export function chainMarkdown(result: ChainResult): string {
-  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-  const phaseRow = (name: string, phase: ChainResult["signUp"] | null) =>
-    phase
-      ? `| ${name} | ${phase.ok}/${phase.submitted} | ${phase.inTime} | ${phase.inclusionMs.p50 ?? "–"} / ${phase.inclusionMs.p95 ?? "–"} / ${phase.inclusionMs.max ?? "–"} | ${seconds(phase.durationMs)} | ${phase.firstBlock ?? "–"}–${phase.lastBlock ?? "–"} |`
-      : `| ${name} | skipped | | | | |`;
   const durations = result.timeline.slice(1).map((entry, i) => `${result.timeline[i].state} ${seconds(entry.at - result.timeline[i].at)}`);
   return [
     `### Chain game with ${result.players} players on ${result.target}: ${result.verdict}`,
@@ -313,21 +354,12 @@ export function chainMarkdown(result: ChainResult): string {
     result.findings.length > 0 ? result.findings.map((finding) => `- ${finding}`).join("\n") : "- every sign-up, report and claim was in",
     "",
     ...(result.capacity.length > 0 ? [`**Capacity:** ${result.capacity.join("; ")}.`, ""] : []),
-    "| Burst | Succeeded | In time | Inclusion p50 / p95 / max ms | Burst length | Blocks |",
-    "|---|---|---|---|---|---|",
+    ...BURST_HEADER,
     phaseRow("sign-up", result.signUp),
     phaseRow("report", result.report),
     ...(result.claim ? [phaseRow("NFT claim", result.claim.burst)] : []),
     "",
-    ...(result.claim
-      ? [
-          `Credits: ${result.claim.claimable} of ${result.claim.awarded} claimable on Asset Hub ${seconds(result.claim.claimableAfterMs)} after the reports, into collections ${result.claim.collections.join(", ") || "–"}; ${result.claim.claimed} claimed on chain once every player was done.`,
-          ...(result.claim.playerMs
-            ? [`A player's claims, one at a time: all done in ${[result.claim.playerMs.p50, result.claim.playerMs.p95, result.claim.playerMs.max].map((ms) => (ms === null ? "–" : seconds(ms))).join(" / ")} (p50 / p95 / max).`]
-            : []),
-          "",
-        ]
-      : []),
+    ...(result.claim ? claimLines(result.claim) : []),
     ...(result.lite
       ? [
           `Lite sign-up: binds this run made ${JSON.stringify(result.lite.binds)} in ${seconds(result.lite.bindMs)}; ${result.lite.withDeposit} of ${result.players} lite bots have a deposit reserved after signing up.`,
