@@ -9,8 +9,11 @@ import { bump, total } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
 import { readAll, sleep, withTimeout } from "./time.js";
 
-/** The first bot index of the lite bots, which the lite people made so far start from. */
-export const LITE_FIRST_INDEX = 100_000;
+/**
+ * The first bot index of the lite bots per network. paseo-next-v2's bots below 120000 were bound
+ * to account 0, which the app no longer plays, and a lite person can't move to another account.
+ */
+export const LITE_FIRST_INDEX = { previewnet: 100_000, "paseo-next-v2": 120_000 } as const;
 
 /** A bot with a wallet of its own, as a phone has one person: the lite person and the game account it plays with. */
 export interface LiteBot {

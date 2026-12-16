@@ -7,15 +7,15 @@ import { attestFailure, deriveLiteBot, LITE_FIRST_INDEX, withoutDescriptorNotice
 describe("deriveLiteBot", () => {
   // A lite bot is attested as truapi's identity account, so a rerun finds the same lite person.
   it("derives the keys truapi derives for the bot's own wallet", () => {
-    const bot = deriveLiteBot("lite-test", "dim2.testnet", "testnet", LITE_FIRST_INDEX + 3);
-    const entropy = mnemonicToEntropy(hostMnemonic("lite-test", LITE_FIRST_INDEX + 3));
+    const bot = deriveLiteBot("lite-test", "dim2.testnet", "testnet", LITE_FIRST_INDEX.previewnet + 3);
+    const entropy = mnemonicToEntropy(hostMnemonic("lite-test", LITE_FIRST_INDEX.previewnet + 3));
     expect(bot.candidate.address).toBe(identityKey(entropy, "testnet").address);
     expect(bot.player.liteEntropy).toEqual(liteRingEntropy(entropy, "testnet"));
   });
 
   // The game account must not be a lite person itself, or the bind fails with AccountIsALitePerson.
   it("plays with an account other than the lite person", () => {
-    const bot = deriveLiteBot("lite-test", "dim2.testnet", "testnet", LITE_FIRST_INDEX);
+    const bot = deriveLiteBot("lite-test", "dim2.testnet", "testnet", LITE_FIRST_INDEX.previewnet);
     expect(bot.player.address).not.toBe(bot.candidate.address);
   });
 });

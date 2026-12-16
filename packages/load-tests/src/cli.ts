@@ -41,7 +41,7 @@ Target (default: the stack STACK or NETWORK selects, as for the chain-tests):
 Bots:
   --seed <text>         Bot key seed; default LOAD_SEED, else pop-e2e-load
   --players <n>         How many bots
-  --lite-from <index>   First bot index (default ${LITE_FIRST_INDEX}). A bot's keys follow from --seed, the
+  --lite-from <index>   First bot index (default ${Object.entries(LITE_FIRST_INDEX).map(([network, from]) => `${from} on ${network}`).join(", ")}). A bot's keys follow from --seed, the
                         network and its index alone, so a later run with the same seed and range finds the same lite people
   --attest-concurrency <n>  people: attests running at once (default 3); DUB registers about 4.5
                         names a minute, and truapi-host waits 2 min for a name, so more fail
@@ -88,7 +88,7 @@ const { positionals, values } = parseArgs({
     out: { type: "string" },
     "game-at": { type: "string" },
     "registration-wait": { type: "string", default: "120" },
-    "lite-from": { type: "string", default: String(LITE_FIRST_INDEX) },
+    "lite-from": { type: "string" },
     "attest-concurrency": { type: "string", default: "3" },
     help: { type: "boolean", short: "h" },
     relay: { type: "boolean", default: false },
@@ -148,7 +148,7 @@ const productIdOf = (target: Target) => gameProductId(target.network);
 
 /** The lite bots' seed on the network, and the first bot index. Lite bots are the same on every run, since a lite person stays one. */
 function liteRange(target: Target): { seed: string; from: number } {
-  return { seed: `${values.seed}/${target.network}`, from: positiveInteger("lite-from", values["lite-from"]) };
+  return { seed: `${values.seed}/${target.network}`, from: positiveInteger("lite-from", values["lite-from"] ?? String(LITE_FIRST_INDEX[target.network])) };
 }
 
 /** Lite bots `--lite-from + offset` of the network, for each of `offsets`. */
