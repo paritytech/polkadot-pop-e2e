@@ -4,7 +4,8 @@
 
 const votes = JSON.parse(process.env.HONOUR_VOTES ?? "[]");
 // Not `Done` alone: truapi-host stops following a transaction 30 s after its last status, so a
-// slower finality leaves it `InBlock` for good. The test reads finality from its own client.
+// slower finality leaves it `InBlock` for good (https://github.com/paritytech/truapi/issues/2556).
+// The test reads finality from its own client.
 const REPORTED = ["None", "InBlock", "Done", "Failed"];
 
 for (const { tag, direction } of votes) {
