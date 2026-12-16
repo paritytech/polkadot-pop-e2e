@@ -326,4 +326,5 @@ switch (values.help ? undefined : command) {
     console.log(USAGE);
     process.exit(command && !values.help ? 1 : 0);
 }
-process.exit(0);
+// Open clients would stop the process from ending; exiting without a code uses the one a command set.
+process.exit();
