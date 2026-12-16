@@ -36,7 +36,7 @@ on:
         default: phone
         options: [phone, sync, random]
       claim:
-        description: Claim the NFT credits on Asset Hub after the reports
+        description: Claim deposit-backed bots' NFT credits on Asset Hub after the reports; lite bots claim from their own hosts
         type: boolean
         default: true
       game_at:
@@ -70,9 +70,17 @@ on:
         type: string
         default: ""
       claim_game:
-        description: "Index of an ended game, such as 429. The run only claims that game's credits for its bots (`load claim`) and doesn't play a game. Set players and lite as in that game's run"
+        description: "Index of an ended game, such as 429. The run only claims that game's credits for its deposit-backed bots (`load claim`) and doesn't play a game; lite bots' credits are claimed in their own hosts. Set players as in that game's run"
         type: string
         default: ""
+      phone_signup:
+        description: "With lite: every bot signs up from the deployed app in its own truapi-host, tapping Register at a time spread over signup_window before the registration ends, as phones do (`load signup`)"
+        type: boolean
+        default: false
+      signup_window:
+        description: "With phone_signup: minutes before the registration's end (less a 30 s margin) over which the bots tap Register"
+        type: string
+        default: "4"
 
 permissions:
   contents: read
@@ -207,14 +215,16 @@ jobs:
           if [ "$LITE" = true ]; then game+=(--lite); fi
           pnpm --silent --filter @pop-e2e/load-tests load target --players "$PLAYERS" "${game[@]}" "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Signs every bot up as soon as the game takes sign-ups, then reports and claims for all of
-  # them. The TEST_MNEMONIC account pays their play deposits and fees.
+  # With deposit-backed bots, signs every bot up as soon as the game takes sign-ups, then reports
+  # and claims for all of them; the TEST_MNEMONIC account pays their play deposits and fees. Lite
+  # bots sign up, report and claim from their own hosts, so for them this job signs nothing: it
+  # follows the game's blocks and reads what the bots did from the chain.
   chain:
-    name: chain · sign-up, reports, NFT claims
+    name: ${{ inputs.lite && 'chain · block load, outcomes' || 'chain · sign-up, reports, NFT claims' }}
     needs: plan
     if: ${{ !inputs.people_only && inputs.replay_at == '' }}
-    # Signing runs one thread per core.
-    runs-on: parity-large
+    # Signing for deposit-backed bots runs one thread per core.
+    runs-on: ${{ inputs.lite && 'ubuntu-latest' || 'parity-large' }}
     # Up to 4 h until the game, then its reporting and the claims.
     timeout-minutes: 360
     permissions:
@@ -264,6 +274,55 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }}
 
+  # Each machine opens the deployed app in one truapi-host per lite bot at the bot's tap time in the
+  # game's registration, and the app signs the bot up.
+  signup:
+    name: signup · machine ${{ matrix.shard }}
+    needs: plan
+    if: ${{ inputs.phone_signup && inputs.replay_at == '' }}
+    runs-on: parity-large
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: packages/load-tests/app/prepare.sh
+      - uses: ./.github/actions/install-truapi-host
+      - uses: oven-sh/setup-bun@v2
+      - name: Sign the bots up from the app
+        env:
+          SHARD: ${{ matrix.shard }}
+          MACHINES: ${{ needs.plan.outputs.machines }}
+          APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
+          GAME_AT: ${{ needs.plan.outputs.game_at }}
+          SIGNUP_WINDOW: ${{ inputs.signup_window }}
+          TRUAPI_CHAIN_BACKEND: ${{ inputs.chain_backend }}
+          TRUAPI_HOST_LOG: ${{ inputs.host_log }}
+        run: |
+          set -euo pipefail
+          if [ "$LITE" != true ]; then echo "::error::phone_signup signs up lite bots: set lite"; exit 1; fi
+          read -ra extra <<< "$ARGS"
+          game=(--registration-wait 240)
+          if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
+          pnpm --silent --filter @pop-e2e/load-tests load signup --players "$PLAYERS" "${game[@]}" --signup-window "$SIGNUP_WINDOW" \
+            --shard "$SHARD/$MACHINES" --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
+      - name: Upload the sign-up results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-signup-${{ matrix.shard }}
+          path: load-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   # Each machine waits until the chain job has signed its bots up, or until `replay_at`, then runs
   # them inside truapi-host from 40 s before the game's room opens until the game ends. With
   # video, each bot also connects to its co-players and sends them about 1.5 Mbit/s of video each way.
@@ -284,12 +343,15 @@ jobs:
           node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
+      # The deployed app's lib, which each lite bot's host runs as a phone does.
+      - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
       - uses: oven-sh/setup-bun@v2
       - name: Send and receive the game's messages
         env:
           SHARD: ${{ matrix.shard }}
           MACHINES: ${{ needs.plan.outputs.machines }}
+          APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
           PHASE: ${{ inputs.timing }}
           REPLAY_AT: ${{ inputs.replay_at }}
           GAME_AT: ${{ needs.plan.outputs.game_at }}
@@ -315,7 +377,7 @@ jobs:
 
   summary:
     name: summary
-    needs: [chain, messages]
+    needs: [chain, signup, messages]
     if: ${{ always() && !inputs.people_only && inputs.claim_game == '' }}
     runs-on: ubuntu-latest
     steps:
@@ -331,16 +393,16 @@ jobs:
           pattern: load-*
           path: load-results
           merge-multiple: true
+      # Lite bots' sign-up taps, their phones' game and payoff, and the chain's read of the same game in one section.
       - name: Merge the results
         env:
           REPLAY_AT: ${{ inputs.replay_at }}
         run: |
           set -euo pipefail
           if [ -z "$REPLAY_AT" ] && ! compgen -G "load-results/chain.n*.md" >/dev/null; then echo "No chain result" >> "$GITHUB_STEP_SUMMARY"; fi
-          if compgen -G "load-results/host.n*.shard*.json" >/dev/null; then
+          if ! compgen -G "load-results/host.n*.shard*.json" >/dev/null; then echo "No message results" >> "$GITHUB_STEP_SUMMARY"; fi
+          if compgen -G "load-results/*.json" >/dev/null; then
             pnpm --silent --filter @pop-e2e/load-tests load summary --out "$RESULTS"
-          else
-            echo "No message results" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7
         with:

@@ -17,10 +17,10 @@ import { hostGhosts, shardHosts, shardProcesses, type HostOptions } from "./host
 import { rpcGhosts, runSteps, stepMs, type StepRun } from "./signalling.js";
 import { connectPeople, gameProductId, networkTld, resolveTarget, type Target } from "./target.js";
 import { APP_STUN_URLS } from "./video/ice.js";
-import { parseBotSplit, STUN_ONLY, turnOffsetsOf, videoGroupOf, type VideoRun } from "./video/run.js";
+import { parseBotSplit, STUN_ONLY, videoGroupOf, type VideoRun } from "./video/run.js";
 import type { VideoGroup } from "./video/stats.js";
-import { openLiteTurnPasses } from "./video/turn.js";
 import { iso } from "./time.js";
+import { runSignUps, signUpMarkdown } from "./phone/signup.js";
 
 const USAGE = `Usage: pnpm --filter @pop-e2e/load-tests load <command> [options]
 
@@ -30,13 +30,17 @@ Commands:
               truapi-host attest through the stack's identity backend (DUB); bots that are lite people already are skipped
   signalling  Play one game per step with that many signalling-only ghosts on direct RPC
   host        Play one game per step with signalling ghosts inside truapi-host signing hosts
-  chain       Play one game on chain, signing up and reporting with every player at once: on a
-              fork a game this run schedules as root, else the closest scheduled game (or --game-at)
-  claim       Claim the credits that ended game --game awarded to --players (--lite) on Asset Hub,
-              one claim at a time per player, as after a chain run that skipped its claims
+  chain       Play one game on chain: on a fork a game this run schedules as root, else the closest
+              scheduled game (or --game-at). Deposit-backed players sign up and report at once; for
+              --lite bots, which play from their own hosts, it signs nothing and reads what they did
+  claim       Claim the credits that ended game --game awarded to --players deposit-backed players on
+              Asset Hub, one claim at a time per player, as after a chain run that skipped its claims
   summary     Merge the shard results in --out into summary.json and summary.md
   target      Print the play time of the game a chain run of --players (--lite, --game-at) would play,
               failing as the chain command fails on a game its binds and sign-ups can't make
+  signup      Sign this machine's share of --players lite bots up to the run's game as phones do: each bot
+              opens the deployed app in its own truapi-host at a tap time in the registration and taps
+              Register (needs the app checkout of app/prepare.sh)
 
 Target (default: the stack STACK or NETWORK selects, as for the chain-tests):
   --rpc <ws,...>        People RPC endpoints: the whole target, or with STACK in place of its People endpoint;
@@ -79,9 +83,8 @@ Signalling:
                         current round's group, the next round's co-players on standby
   --relay               With --video --lite: every bot relay-only, as --relay-bots with every bot
   --stun <url,...>      With --video: STUN servers (default the app's six); empty for none
-  --turn-issuer <url>   With --video --lite: the TURN credential issuer (default the stack's identity backend)
-  --turn-bots <n>       With --video --lite: only lite bots --lite-from..--lite-from+n-1 fetch TURN credentials
-                        and use TURN; the others use the app's STUN servers only (default every bot; 0 for none)
+  --turn-bots <n>       With --video --lite: only lite bots --lite-from..--lite-from+n-1 use the TURN credentials
+                        their app fetched; the others use the app's STUN servers only (default every bot; 0 for none)
   --relay-bots <n>      With --video --lite: lite bots --lite-from..--lite-from+n-1 allow relay candidates only,
                         as a phone on a network where only TURN works; at most --turn-bots (default 0)
   --ice-address <ip>    With --video: gather host candidates on this address alone, such as 127.0.0.1
@@ -97,13 +100,22 @@ Host (truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
                         with them, opening the room when the app does, 64 s before that game; with
                         --game-at only that game, ignoring sign-ups of the same bots to others
   --lite                The players are lite bots --lite-from.., one host each, as \`chain --lite\` signs
-                        them up; with --video each (or each of --turn-bots) fetches TURN credentials when
-                        the app does: once its game is known, then 10 and 3 minutes before it
+                        them up, each a phone: its host runs the deployed app (app/prepare.sh, APP_ROOT)
+                        from the game's alarm, 60 s before it, through the game, its report and payoff
+  --stay <s>            With --lite: how long each phone stays after the game's play for its report and
+                        payoff (default 480)
   --no-chain-reads      Don't read the chain through each bot's host as the app does: a block follow
                         with the app's per-block watches (Game.Game twice, Timestamp.Now, the player's
                         Game.Players row, System.Account), co-players' identifiers when they are first
                         heard (in a --follow-game game), and the app's health probes, transaction builds
                         through the host on its cadence
+
+Sign-up (signup; also --players, --shard, --lite-from, --game-at, --registration-wait, --product-id):
+  --signup-window <min>  Taps spread uniformly over this window before the registration ends (default 4);
+                        with the margin it fits in what is left of the game's registration once it opens
+  --signup-margin <s>   Gap between the window's end and the registration's end (default 30)
+  --signup-concurrency <n>  truapi-host processes running at once on a machine (default 100); a bot
+                        whose tap time finds every one taken starts late
 
 Live networks (no root key): players join a scheduled game as regular players
   --game-at <s|iso>     Play time of the game to join (default: the closest scheduled one).
@@ -119,13 +131,14 @@ Chain (phases default to the chain's own):
   --report-window <s>   Time after the game within which reports count as in time (default 35)
   --connections <n>     Clients the players' transactions are spread over (default 8)
   --take-over           Cancel a running game and remove scheduled ones before scheduling one
-  --skip-claim          Don't claim the game's credits as NFTs on Asset Hub after the reports, as
-                        every run with an Asset Hub does by default
-  --lite                The players are lite bots: bound to their lite person before the game, they
-                        sign up free with Game.sign_up_with_account_lite_invite and get no funds
-  --draw                Players enter the game's prize draws as the app enters them, so a player the game
-                        can't make a member yet signs up without a ticket. Winners claim their prize. A
-                        game this run schedules gets one draw
+  --skip-claim          Don't claim deposit-backed players' credits as NFTs on Asset Hub after the reports,
+                        as every run with an Asset Hub does by default
+  --lite                The players are lite bots, which sign up, report and claim from their own hosts
+                        (\`signup\`, \`host --lite\`). The run follows the game's blocks and reads the bots'
+                        sign-ups, reports, attendance, prize claims and NFT claims from the chain
+  --draw                Deposit-backed players enter the game's prize draws as the app enters them, so a
+                        player the game can't make a member yet signs up without a ticket. Winners claim
+                        their prize. A game this run schedules gets one draw
 `;
 
 const { positionals, values } = parseArgs({
@@ -179,10 +192,13 @@ const { positionals, values } = parseArgs({
     video: { type: "boolean", default: false },
     relay: { type: "boolean", default: false },
     stun: { type: "string" },
-    "turn-issuer": { type: "string" },
+    stay: { type: "string", default: "480" },
     "turn-bots": { type: "string" },
     "relay-bots": { type: "string" },
     "ice-address": { type: "string" },
+    "signup-window": { type: "string", default: "4" },
+    "signup-margin": { type: "string", default: "30" },
+    "signup-concurrency": { type: "string", default: "100" },
   },
 });
 
@@ -240,7 +256,7 @@ function liteRange(target: Target): { seed: string; from: number } {
   return { seed: `${values.seed}/${target.network}`, from: positiveInteger("lite-from", values["lite-from"]) };
 }
 
-/** Lite bots `--lite-from + offset` of the network, for each of `offsets`: the chain layer's, the host layer's and their TURN passes'. */
+/** Lite bots `--lite-from + offset` of the network, for each of `offsets`. */
 function deriveLiteBots(target: Target, offsets: number[]): LiteBot[] {
   const { seed, from } = liteRange(target);
   return offsets.map((offset) => deriveLiteBot(seed, productIdOf(target), networkTld(target.network), from + offset));
@@ -383,26 +399,11 @@ switch (values.help ? undefined : command) {
       };
     }
     let video: VideoRun | undefined;
-    let closeTurn = () => {};
     if (values.video) {
       video = { ice: { stunUrls: values.stun === undefined ? APP_STUN_URLS : list([values.stun]), interfaceAddress: values["ice-address"] }, split };
       if (values.lite) {
+        // Each phone's app fetches its own TURN credentials; the split decides which bots use them.
         const own = shardHosts(Math.max(...steps), 1, { index: shardIndex, count: shardCount }).flatMap(({ players }) => players);
-        const turnOffsets = turnOffsetsOf(own, split);
-        if (turnOffsets.length > 0) {
-          // Loaded on use, as for stackArgs above: the module reads STACK or NETWORK when it loads.
-          const config = (await import("@pop-e2e/chain-tests/src/config/networks.js")).getNetworkConfig();
-          const issuer = values["turn-issuer"] ?? config.deviceUniquenessBackend;
-          if (!issuer) throw new Error(`${target.label} has no identity backend to issue TURN credentials: pass --turn-issuer`);
-          const liteEntropies = new Map(deriveLiteBots(target, turnOffsets).map(({ player }, position) => [turnOffsets[position], player.liteEntropy]));
-          const turn = await openLiteTurnPasses(target, liteEntropies, productId, issuer);
-          video.turn = turn.passes;
-          closeTurn = turn.close;
-          // The app fetches as soon as it knows of its game: the first step's game, after the pre-connect.
-          await turn.passes.warm(startAt + timing.rampMs + timing.warmupMs + profile.preconnectMs);
-          const withPass = turnOffsets.filter((index) => turn.passes.serversOf(index).length > 0).length;
-          console.log(`[${command}] TURN credentials from ${issuer}: ${withPass} of ${turnOffsets.length} TURN bots`);
-        }
         const count = (group: VideoGroup) => own.filter((offset) => videoGroupOf(offset, split) === group).length;
         console.log(`[${command}] of ${own.length} lite bots: ${count("relayOnly")} relay-only, ${count("turnAndDirect")} with TURN and direct, ${count("stunOnly")} STUN only`);
       }
@@ -454,11 +455,12 @@ switch (values.help ? undefined : command) {
             productId,
             binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",
             stackArgs,
-            game: chainGame,
+            // A phone's app finds its seats itself.
+            game: lite ? undefined : chainGame,
+            ...(lite && { phones: { stayMs: seconds("stay", values.stay) } }),
           })
         : rpcGhosts(run, ghostsPerConnection);
     await runSteps(run, command === "host" ? "host" : "signalling", players);
-    closeTurn();
     if (shardCount === 1) console.log(await writeSummary(outDir, DEFAULT_THRESHOLDS));
     break;
   }
@@ -496,6 +498,7 @@ switch (values.help ? undefined : command) {
     break;
   }
   case "claim": {
+    if (values.lite) throw new Error("lite bots' credits are claimed by the Jollity worker or the stash in their own hosts, as on phones; claim is for deposit-backed players only");
     const target = await resolveTarget(targetOptions);
     const gameIndex = positiveInteger("game", values.game);
     const players = chainPlayers(target);
@@ -515,6 +518,41 @@ switch (values.help ? undefined : command) {
   }
   case "summary": {
     await printSummary(await writeSummary(outDir, DEFAULT_THRESHOLDS));
+    break;
+  }
+  case "signup": {
+    if (targetOptions.rpc.length > 0) throw new Error("signup doesn't take --rpc: each bot's truapi-host connects through the stack STACK or NETWORK selects");
+    const target = await resolveTarget(targetOptions);
+    // Loaded on use, as in the host command: the module reads STACK or NETWORK when it loads.
+    const stackArgs = (await import("@pop-e2e/chain-tests/src/config/networks.js")).truapiHostStackArgs();
+    const [shardIndex, shardCount] = values.shard.split("/").map(Number);
+    if (!(shardIndex >= 0 && shardIndex < shardCount)) throw new Error(`--shard must be i/n with 0 <= i < n, not '${values.shard}'`);
+    const windowMinutes = Number(values["signup-window"]);
+    if (!(windowMinutes > 0)) throw new Error(`--signup-window must be a positive number of minutes, not '${values["signup-window"]}'`);
+    const { seed, from } = liteRange(target);
+    try {
+      const run = await runSignUps({
+        target,
+        seed,
+        firstBot: from,
+        players: positiveInteger("players", values.players),
+        shard: { index: shardIndex, count: shardCount },
+        windowMs: windowMinutes * 60_000,
+        marginMs: seconds("signup-margin", values["signup-margin"]),
+        concurrency: positiveInteger("signup-concurrency", values["signup-concurrency"]),
+        gameAt,
+        registrationWaitMs: positiveInteger("registration-wait", values["registration-wait"]) * 60_000,
+        productId: productIdOf(target),
+        binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",
+        stackArgs,
+        runId: values["run-id"],
+        outDir,
+      });
+      await printSummary(signUpMarkdown(run));
+    } catch (error) {
+      await summarizeFailure(`Sign-up on ${target.label}`, error as Error);
+      throw error;
+    }
     break;
   }
   case "target": {

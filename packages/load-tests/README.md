@@ -14,36 +14,40 @@ or Asset Hub.
 | `network` | previewnet or paseo-next-v2 |
 | `players` | bots in the game, up to 5000 |
 | `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the mode's default: 1000 bots, 400 lite bots, 400 video bots or 150 lite video bots, at most 350 with `chain_backend: light-client` and 150 with it and video (see [Video](#video)) |
-| `lite` | the bots are lite bots (see [Lite bots](#lite-bots-and-the-prize-draw)): both the sign-up and the messages run with `--lite` |
+| `lite` | the bots are lite bots (see [Lite bots](#lite-bots-and-the-prize-draw)), which sign up, report and claim from their own hosts; the `chain` job then signs nothing and reads what they did |
 | `video` | bots play H.264 video to their group over real WebRTC links (see [Video](#video)) |
 | `timing` | `phone`, each bot opening its room once its phone would, after its camera and its TURN credentials (default); `sync`, every bot at the same instant; or `random`, each up to one heartbeat later |
-| `claim` | whether the bots claim their NFTs after the reports |
+| `claim` | whether the `chain` job claims deposit-backed bots' NFTs after the reports; lite bots' NFTs are claimed in their own hosts |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `replay_at` | a start time: the bots of an earlier game exchange the same messages then, without a game, sign-up, reports or claims |
 | `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot; previewnet takes `rpc` only |
 | `host_log` | truapi-host's log level; `debug` records why each connection ended |
 | `args` | more CLI options; changing `--ghosts-per-host` or `--seed` plays new, unfunded bots; `--bots-per-process 1` runs every bot in its own truapi-host, as on a phone |
 | `people_only` | runs `load people --players <players>` alone, on one parity-large for up to 12 h, to make lite bots `--lite-from`.. lite people (see [Lite bots](#lite-bots-and-the-prize-draw)); a rerun continues where the last one stopped, and a game run on the same network doesn't wait for it |
-| `claim_game` | the index of an ended game, such as `429`: the run only claims that game's credits for its bots (`load claim`) and doesn't play a game; set `players` and `lite` as in that game's run |
+| `claim_game` | the index of an ended game, such as `429`: the run only claims that game's credits for its deposit-backed bots (`load claim`) and doesn't play a game; set `players` as in that game's run. `load claim` refuses `--lite`: lite bots' credits are claimed by the Jollity worker or the stash in their own hosts |
 
 A run has four parts:
 
 - **`plan`** picks the run's game once (`load target`): `game_at`, or else the game in
   registration, or else the next one scheduled. It fails at once when the bots' binds and sign-ups
   don't fit before that game's registration ends, naming the next game that leaves enough time.
-- **`chain`** signs up to the plan's game as soon as it takes sign-ups, tops every bot up to 3 UNIT
-  from `TEST_MNEMONIC`, signs them all up at once, sends every bot's report at once after the
-  game, and claims the NFT credits its co-players' votes awarded it on Asset Hub, one claim at a
-  time per bot as the stash app does. It checks the plan again before anything slow, fails at once
-  when the game plays more than 4 hours away, and when the funder has too little it prints how
-  much to send to which address. When it fails, it cancels the rest of the run. The log has
-  `[plan]`, `[bind] done` and `[sign-up] on chain` lines with UTC times, so a missed registration
-  shows within seconds.
+- **`chain`**, with deposit-backed bots, signs up to the plan's game as soon as it takes sign-ups,
+  tops every bot up to 3 UNIT from `TEST_MNEMONIC`, signs them all up at once, sends every bot's
+  report at once after the game, and claims the NFT credits its co-players' votes awarded it on
+  Asset Hub, one claim at a time per bot as the stash app does. It checks the plan again before
+  anything slow, fails at once when the game plays more than 4 hours away, and when the funder has
+  too little it prints how much to send to which address. When it fails, it cancels the rest of
+  the run. The log has `[plan]` and `[sign-up] on chain` lines with UTC times, so a missed
+  registration shows within seconds. With `lite`, the bots play from their own hosts as phones
+  do, so the job signs nothing: it follows the game's blocks and reads from the chain what the
+  bots did (see [Reading the results](#reading-the-results)).
 - **`messages · machine N`**, one per `bots_per_machine` bots, waits until its bots are signed up
   to the plan's game, so bots another run signed up to an earlier game don't take it there, then
   runs them inside `truapi-host signing-host --script` from 64 s before the game, when the app
   opens its signalling, until the end of play.
-- **`summary`** merges every machine's result into one table.
+- **`summary`** merges every machine's result into one table, and with lite bots adds one section
+  with their sign-up taps, what their apps saw in the game and after it, and the chain's read of
+  the same game.
 
 The bots are the same accounts from game to game on each network, so each pays its 2 UNIT play
 deposit once. They don't need a person, an alias or an attestation: the app's sign-up takes
@@ -187,16 +191,13 @@ runs in Node and in the bun script inside truapi-host. Each link is set up as th
   `all`; relay-only bots (`--relay-bots`, or `--relay` for every bot) allow relay candidates only.
 
 **TURN.** `host --lite --video` plays lite bots, the ones `chain --lite` signs up, each in its own
-truapi-host (each has its own wallet). Each fetches TURN credentials when the app does: as soon as
-the run knows its game, then 10 and 3 minutes before it. The proof is `buildTurnProof` from
-`@jollity/protocol` with the bot's lite key over its lite ring at People's finalized block, posted
-to the network's issuer (`--turn-issuer`, default the stack's identity backend), with the app's up
-to three attempts. The runner proves and fetches for its machine's bots, proving on one worker
-thread per core and each proof right before its post, so no proof is over 30 s old when it goes
-out, and gives each truapi-host its bot's TURN servers. Without `--lite`, bots have STUN only.
+truapi-host (each has its own wallet) running the deployed app (see [Lite bots as phones](#lite-bots-as-phones)).
+The app fetches its TURN credentials itself (`lib/webrtc/ice.ts`, `lib/host/turn-proof.ts`): its
+warm-up when the alarm opens it, then the mesh's own fetch, the ring proof made by the bot's host
+and posted to the network's issuer. Without `--lite`, bots have STUN only.
 
 `--turn-bots <n>` (in the workflow's `args`) gives TURN to lite bots `--lite-from`..`--lite-from + n - 1`
-only; the others never request credentials and use the app's STUN servers alone. Each video link
+only; the others still fetch, as their app does, but use the app's STUN servers alone. Each video link
 takes three of the TURN server's relay ports per side with TURN, so a mixed game leaves the ports to
 real players. `--relay-bots <n>` (default 0, at most `--turn-bots`) makes the first n of those
 relay-only, as a phone on a mobile network where only TURN works. The video table then has a row
@@ -251,7 +252,7 @@ pnpm load signalling --video --stun "" --ice-address 127.0.0.1 --steps 60 --seed
 
 ## Reading the results
 
-The `chain` table has one row per burst: sign-up, report and NFT claim.
+The `chain` table has one row per burst of deposit-backed bots: sign-up, report and NFT claim.
 
 - **Succeeded** counts the transactions that executed; **In time** those in a block before the
   deadline: sign-ups before registration closed, reports within `--report-window` of the game.
@@ -259,6 +260,25 @@ The `chain` table has one row per burst: sign-up, report and NFT claim.
 - **Credits** shows how many of the credits People awarded the bots arrived on Asset Hub and how
   long that took, and how many were claimed on chain once every bot was done.
 - **A player's claims** is the time one bot took for all of its claims, one after another.
+
+With lite bots the chain job sends nothing, and reads instead, each read bounded:
+
+- **On chain**: the bots in `Game.Players` once registration ended, their reports counted
+  (`sent_report`) at the last block read while the game took reports, and the bots whose
+  `Score.Participants` names the game as their last attended one after it ended. A shortfall in
+  sign-ups or reports fails the run.
+- **Prize draw**: the bots' tickets and wins once the draws have winners, and how many of those
+  prizes are claimed within 10 minutes (`Airdrop.Winners` loses a winner when it claims); an
+  unclaimed prize fails the run, since the app claims one it won by itself.
+- **NFT credits**: the credits the game awarded the bots, those with a root on Asset Hub, and how
+  many are claimed within 15 minutes after the game, by whoever claims them: the Jollity worker
+  after the collectables' Continue, or the stash. Claimed credits come from
+  `NftClaims.ClaimedLeaves`, which outlives an award block's tree.
+
+The summary's **Phones** section sums every machine's sections, whatever fields they carry: the
+sign-up taps (`signup.n<players>.shard<i>.json`), the apps' game (`phones` of each host shard
+result) and what came after it (`payoff`), each as counts by outcome and p50 / p95 / max times,
+next to the chain's lines above.
 
 **Blocks by phase** has one row per game state the People chain executed in: Registration (the
 sign-up burst), Shuffle, Reporting (the report burst) and PlayerProcess. A block counts in the
@@ -336,7 +356,9 @@ makes new lite people, and a lite person can't be removed. truapi-host connects 
 `people` binds each one's game account, about 1 s a bot, so a game run doesn't spend its
 registration on binds; the summary says how many were bound already.
 
-`load chain --lite` plays lite bots in place of the deposit-backed ones.
+`load chain --lite` plays lite bots in place of the deposit-backed ones: the bots sign up, report
+and claim from their own hosts (`load signup`, `load host --lite`), and the chain command signs
+nothing for them. It follows the game's blocks and reads from the chain what the bots did.
 
 `load chain --draw` makes the prize draw part of the load: each bot enters the draws of whatever
 game it signs up to as the app enters them, so a bot this game can't make a member (a new bot on
@@ -357,9 +379,32 @@ pnpm load chain --rpc ws://127.0.0.1:10010 --sudo //Alice --players 30 --lite --
 ```
 
 The ports are a previewnet fork's (`ppn start --fork` in previewnet-engine), where `//Alice` is
-sudo and People builds lite rings and draws as it does live. The chain summary then has a line
-for the binds and how many lite bots have a deposit reserved after signing up, and one for the draw's
-tickets, winners and claims.
+sudo and People builds lite rings and draws as it does live. With `--lite` the chain summary then
+has the chain's read of the bots' sign-ups, reports, attendance, prizes and NFT credits; the bots
+themselves play from `load signup` and `load host --lite`.
+
+### Lite bots as phones
+
+With `--lite`, each bot's truapi-host starts when the app's alarm would open it, 60 s before the
+game (`joinAtMs`; the CLI host's own alarm never rings), and runs the deployed app's lib
+(`src/phone/game.ts`), the harness standing in for the person, who never taps, and for the browser:
+
+- the home screen: `getGameSource`, the open probe, the TURN warm-up, the store calibration, the
+  draw schedule, and the handover at once, since the status is past T-64;
+- the game screen: `gameView` every 2.5 s until it resolves (or, past reporting, the report's
+  status sends the phone on), the handover probe, the round probes on the app's own schedule and
+  stuck-host evidence (`lib/chain-health.ts`, `lib/use-chain-health-card.ts`), the mesh on the
+  app's statement transport (`source.signalling`) with the bot's werift links, and the turn books
+  (`lib/turn-books.ts`), which seal each turn's untapped co-players NotPerson;
+- the report: the app's verdicts over what the bot's mesh decoded (`lib/evidence-projection.ts`),
+  auto-confirmed 7 s after every verdict is in, at the latest 3 s before `report_ends`
+  (`lib/report-outbox.ts`), sent and retried as the app does (`lib/report-retry.ts`); then the
+  payoff (`src/phone/payoff.ts`), until `--stay` (default 480 s) after the game's play.
+
+Each machine's result gains `phones` (opens, probes by where and outcome, TURN outcomes, the live
+view, calibrations, the report's end, latency and attempts, and the verdicts filed) and `payoff`.
+The statements the app's transport sends and receives are counted at the host, as the run's own
+transport counts them.
 
 ## Known differences from the app
 
@@ -368,17 +413,16 @@ What the bots still do differently from a phone running the Jollity app, its hos
 - **NFT claim fees**: the run funds each bot up front and signs `NftClaims.claim` plainly, in
   PAS; the stash signs through the host with extension version 1, pays in PGAS and tops up with
   `ensureClaimGas`, resending after a fee refusal.
-- **Proofs in the runner**: sign-up capabilities, the draw's VRF signatures and TURN ring proofs
-  are made on the runner's signing threads, not by each bot's truapi-host, and the runner posts
-  to the TURN issuer.
-- **Seat reads**: the runner reads every bot's groups and co-players' identifiers once per
-  machine; with chain reads on, each bot reads the identifiers again through its host, but not its
-  groups.
-- **Votes**: bots vote `Person` for every co-player; with video the app files `NotPerson` for a
-  co-player it never saw.
-- **Link recovery**: the app's media-stall heals and away marks aren't modelled. A health probe
-  counts the host as stuck while a timeout is under 30 s old, where the app marks it from its
-  stuck-host evidence.
+- **Proofs in the runner**: sign-up capabilities and the draw's VRF signatures are made on the
+  runner's signing threads, not by each bot's truapi-host.
+- **Seat reads**: for deposit-backed bots the runner reads every bot's groups and co-players'
+  identifiers once per machine; with chain reads on, each bot reads the identifiers again through
+  its host, but not its groups. A lite bot's app reads its own.
+- **Votes**: deposit-backed bots vote `Person` for every co-player. A lite bot files the app's
+  verdicts; its mesh's decoded keyframes stand in for the frames the app's tiles present.
+- **Link recovery**: the app's media-stall heals and away marks aren't modelled, and a lite bot's
+  links keep the ICE servers they opened with (the app hands late TURN credentials to its links).
+  Deposit-backed bots run a port of the app's round probes without the lost card's re-checks.
 - **Signalling layer timing**: outside truapi-host (`load signalling`), bots have no TURN pass, so
   `timing: phone` always waits for credentials there.
 
