@@ -2,8 +2,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { PolkadotClient } from "polkadot-api";
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
-import { ringCollectionId, withScoreParticipant } from "@parity/product-sdk-individuality";
-import { blake2b256 } from "@polkadot-labs/hdkd-helpers";
+import { withScoreParticipant } from "@parity/product-sdk-individuality";
 import { localAirdropVrfSigner } from "@parity/product-sdk-individuality/testing";
 import { accountSigner, hostSigner, signEntry } from "./burst.js";
 import { bindSeat, signSignUp } from "./join.js";
@@ -12,10 +11,8 @@ import { RingSnapshots } from "./lite.js";
 import type { OutcomeOf, SignerKind, SigningJob, SigningReply } from "./signing-pool.js";
 import { connectAssetHub, connectPeople, type AssetHubApi, type Endpoints, type PeopleConnection } from "./target.js";
 import { withTimeout } from "./time.js";
-import { createProofQueue, proveTurnNow } from "./video/turn.js";
 
 const endpoints = workerData as Endpoints;
-const proveInTurn = createProofQueue();
 
 /** This thread's connections, opened as jobs first need each chain, and the jobs that started on them. */
 interface Connections {
@@ -31,9 +28,9 @@ let current: Connections = { jobs: 0 };
 /**
  * How long a job may run before it fails: a node that stops answering a connection, or closes its
  * subscriptions, leaves a read waiting forever. A sign-up waits for its draws and a bind for its
- * block; a proof waits for the proofs before it on this thread.
+ * block.
  */
-const JOB_TIMEOUT_MS: Record<SigningJob["kind"], number> = { signUp: 180_000, bind: 180_000, turnProof: 120_000, sign: 60_000 };
+const JOB_TIMEOUT_MS: Record<SigningJob["kind"], number> = { signUp: 180_000, bind: 180_000, sign: 60_000 };
 
 const peopleOf = (connections: Connections) => (connections.people ??= connectPeople(endpoints));
 
@@ -50,10 +47,6 @@ function liteProver(connections: Connections, liteEntropy: Uint8Array) {
 }
 
 async function runJob(job: SigningJob, connections: Connections): Promise<OutcomeOf<SigningJob>> {
-  if (job.kind === "turnProof") {
-    const prover = liteProver(connections, job.liteEntropy);
-    return proveInTurn(() => proveTurnNow(prover, { productId: job.productId, genesis: job.genesis, collectionId: ringCollectionId, hash: blake2b256 }));
-  }
   const { index, secretKey, liteEntropy } = job.player;
   const player: Player = { ...playerFromSecret(index, secretKey), liteEntropy };
   if (job.kind === "signUp" || job.kind === "bind") {
@@ -87,7 +80,7 @@ parentPort!.on("message", async ({ id, job }: { id: number; job: SigningJob }) =
     const message = (error as Error).message;
     // A timeout is the job's own failure, which its caller counts.
     if (!timedOut) reply({ id, error: message });
-    else reply({ id, ...(job.kind === "turnProof" ? { code: "timeout" } : { refusal: message }) });
+    else reply({ id, refusal: message });
   } finally {
     connections.jobs--;
     if (connections !== current && connections.jobs === 0) {

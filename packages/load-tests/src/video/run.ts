@@ -3,7 +3,6 @@ import { loadClip, type Clip } from "./clip.js";
 import type { IceSetup } from "./ice.js";
 import type { BotVideo } from "./mesh.js";
 import type { VideoGroup, VideoGroups } from "./stats.js";
-import type { TurnPasses } from "./turn.js";
 
 /** A run's ICE settings, the same for every bot: TURN servers and the relay-only policy depend on the bot's group. */
 export type RunIce = Omit<IceSetup, "turn" | "relay">;
@@ -21,16 +20,12 @@ export const STUN_ONLY: BotSplit = { turnBots: 0, relayBots: 0 };
 export interface VideoRun {
   ice: RunIce;
   split: BotSplit;
-  /** The TURN passes of the bots that use TURN, by player index. */
-  turn?: TurnPasses;
 }
 
-/** A bot's video setup in its group: its TURN servers are empty without a valid pass. */
+/** A bot's video setup in its group: TURN servers only from a lite bot's app, which fetches them in its host. */
 export interface BotIce {
   group: VideoGroup;
   turn: TurnServer[];
-  /** When the bot's cached TURN pass runs out; absent without one. */
-  turnExpiresAt?: number;
 }
 
 function nonNegativeInteger(name: string, text: string): number {
@@ -58,18 +53,6 @@ export function parseBotSplit(options: { turnBots?: string; relayBots?: string; 
 /** The group of lite bot `offset` from `--lite-from`. */
 export function videoGroupOf(offset: number, split: BotSplit): VideoGroup {
   return offset < split.relayBots ? "relayOnly" : offset < split.turnBots ? "turnAndDirect" : "stunOnly";
-}
-
-/** Of lite bot `offsets`, the ones that use TURN, relay-only ones included: only these prove and ask the issuer for a pass. */
-export function turnOffsetsOf(offsets: number[], split: BotSplit): number[] {
-  return offsets.filter((offset) => videoGroupOf(offset, split) !== "stunOnly");
-}
-
-/** Lite bot `offset`'s group in `video` and its TURN servers: none in the STUN-only group or without a valid pass. */
-export function botIceOf(video: VideoRun, offset: number): BotIce {
-  const group = videoGroupOf(offset, video.split);
-  if (group === "stunOnly") return { group, turn: [] };
-  return { group, turn: video.turn?.serversOf(offset) ?? [], turnExpiresAt: video.turn?.expiryOf(offset) };
 }
 
 let clip: Clip | undefined;

@@ -44,11 +44,4 @@ describe("roomOpensAt", () => {
     expect(Math.max(...opened)).toBeLessThan(8_000);
     expect(Math.max(...opened)).toBeGreaterThan(7_000);
   });
-
-  it("opens after the camera alone with a cached pass that has 10 minutes left, and waits for credentials with less", () => {
-    const cached = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt, openAt + 10 * 60_000) - openAt);
-    expect(Math.max(...cached)).toBeLessThan(1_500);
-    const expiring = Array.from({ length: 1_000 }, () => roomOpensAt("phone", openAt, openAt + 9 * 60_000) - openAt);
-    expect(Math.max(...expiring)).toBeGreaterThan(7_000);
-  });
 });

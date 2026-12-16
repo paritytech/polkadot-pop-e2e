@@ -38,6 +38,11 @@ export class ReceiveStream {
     return this.packets > 0;
   }
 
+  /** A keyframe arrived since the camera came on, so the co-player's frames decode. */
+  get decodable(): boolean {
+    return this.keyframeSeen;
+  }
+
   /** The co-player's camera comes on for this bot at `now`; frames are due once the video is negotiated. */
   activate(now: number): void {
     if (this.activationTime !== undefined) return;

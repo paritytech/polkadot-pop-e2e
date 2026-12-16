@@ -179,6 +179,11 @@ export class VideoMesh implements PeerLinks {
     this.recovery.heard(peer);
   }
 
+  /** Whether `peer`'s video decodes on its link: a keyframe of it arrived since its camera came on. */
+  decodes(peer: string): boolean {
+    return this.links.get(peer)?.receive.decodable ?? false;
+  }
+
   /** A description or candidate from `from` over the statement transport. */
   onSignal(from: string, { rtc }: RtcPayload): void {
     let link = this.links.get(from);

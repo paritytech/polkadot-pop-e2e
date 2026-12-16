@@ -51,12 +51,6 @@ export class VideoStats {
   /** Requests served by jumping the camera to the clip's next IDR. */
   keyframesForced = 0;
 
-  /** TURN credential fetches by outcome: `ok`, or the issuer's cause and HTTP status. */
-  turnFetches: Record<string, number> = {};
-  /** Issuer answer time of each fetch, proof excluded. */
-  turnIssuerMs = new Histogram();
-  /** Ring-VRF proof time of each fetch. */
-  turnProofMs = new Histogram();
   /** Bots whose peer connections had TURN servers when the room opened. */
   botsWithTurn = 0;
   bots = 0;

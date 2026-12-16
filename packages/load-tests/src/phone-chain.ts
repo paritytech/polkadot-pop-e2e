@@ -17,10 +17,10 @@ const PRE_GAME_PROBE_MS = 20_000;
 const ROUND_FIRST_PROBE_MS = 10_000;
 const ROUND_PROBE_MS = 10_000;
 const ROUND_HEALTHY_PROBE_MS = 30_000;
-/** A first timeout's retry window, the waits after later timeouts in a row, and the window a timeout marks the host stuck for (jollity-app `lib/chain-health.ts`). */
+/** A first timeout's retry window, the waits after later timeouts in a row, and how close two timeouts' starts are for the second to say the host's chain is lost (jollity-app `lib/chain-health.ts`). */
 const ROUND_TIMEOUT_RETRY_MS = 2_000;
 const ROUND_TIMEOUT_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
-const HOST_STUCK_WINDOW_MS = 30_000;
+const HOST_STUCK_TIMEOUT_WINDOW_MS = 30_000;
 
 /** The app's `roundRecheckDelayMs`: `random` in [0, 1) spreads the first retry over 0-2 s and the later ones ±20%. */
 export function roundRecheckDelayMs(samples: { healthyInARow: number; timeoutsInARow: number; hostStuck: boolean }, random: number): number {
@@ -34,17 +34,23 @@ export function roundRecheckDelayMs(samples: { healthyInARow: number; timeoutsIn
   return healthyInARow >= 2 ? ROUND_HEALTHY_PROBE_MS : ROUND_PROBE_MS;
 }
 
-export type ProbeOutcome = "healthy" | "timeout" | "error";
+/** `lost`: a timeout that started within `HOST_STUCK_TIMEOUT_WINDOW_MS` of the one before, which the app reads as the host's chain lost. */
+export type ProbeOutcome = "healthy" | "timeout" | "lost" | "error";
 
 /**
  * A player's health probes as the app runs them: each builds a transaction through the host and
  * counts as timed out after `PROBE_TIMEOUT_MS`, while the build carries on in the host; a call
- * while one runs takes its answer.
+ * while one runs takes its answer. A lite bot runs the app's own (phone/health.ts); this port
+ * serves the deposit-backed bots, which run no app.
  */
 export class HealthProbes {
   private running: Promise<ProbeOutcome> | undefined;
   private readonly timers = new Set<NodeJS.Timeout>();
   private stopped = false;
+  /** When the last timeout's probe started, until any other outcome (`reduceHostStuckEvidence`). */
+  private lastTimeoutStartedAt: number | undefined;
+  /** The host is stuck: a lost result raised the bar, and only a healthy one takes it down (`reduceChainHealthCard`). */
+  private hostStuck = false;
 
   constructor(
     private readonly build: () => Promise<void>,
@@ -71,19 +77,20 @@ export class HealthProbes {
     this.after(Math.max(0, at - Date.now()), () => void this.probe());
   }
 
-  /** A round's probes from `start` to `end`: 10 s in, then on `roundRecheckDelayMs`'s schedule. */
+  /**
+   * A round's probes from `start` to `end`, as game-session.ts runs them: 10 s in, then on
+   * `roundRecheckDelayMs`'s schedule, where only a timeout the app doesn't promote to a lost
+   * chain counts in a row. A stalled host is so probed every 15 s (its 5 s bound and 10 s).
+   */
   round(start: number, end: number): void {
     let healthyInARow = 0;
     let timeoutsInARow = 0;
-    let lastTimeoutAt = -Infinity;
     const fire = () => {
       if (Date.now() >= end) return;
       void this.probe().then((outcome) => {
         healthyInARow = outcome === "healthy" ? healthyInARow + 1 : 0;
         timeoutsInARow = outcome === "timeout" ? timeoutsInARow + 1 : 0;
-        if (outcome === "timeout") lastTimeoutAt = Date.now();
-        const hostStuck = Date.now() - lastTimeoutAt <= HOST_STUCK_WINDOW_MS;
-        this.after(roundRecheckDelayMs({ healthyInARow, timeoutsInARow, hostStuck }, this.random()), fire);
+        this.after(roundRecheckDelayMs({ healthyInARow, timeoutsInARow, hostStuck: this.hostStuck }, this.random()), fire);
       });
     };
     this.after(Math.max(0, start - Date.now()) + ROUND_FIRST_PROBE_MS, fire);
@@ -106,7 +113,13 @@ export class HealthProbes {
   private async runProbe(): Promise<ProbeOutcome> {
     const startedAt = Date.now();
     const timeout = sleep(PROBE_TIMEOUT_MS).then(() => "timeout" as const);
-    const outcome = await Promise.race([this.build().then(() => "healthy" as const, () => "error" as const), timeout]);
+    let outcome: ProbeOutcome = await Promise.race([this.build().then(() => "healthy" as const, () => "error" as const), timeout]);
+    if (outcome === "timeout") {
+      if (this.lastTimeoutStartedAt !== undefined && startedAt - this.lastTimeoutStartedAt <= HOST_STUCK_TIMEOUT_WINDOW_MS) outcome = "lost";
+      this.lastTimeoutStartedAt = startedAt;
+    } else this.lastTimeoutStartedAt = undefined;
+    if (outcome === "lost") this.hostStuck = true;
+    if (outcome === "healthy") this.hostStuck = false;
     this.record(outcome, Date.now() - startedAt);
     return outcome;
   }

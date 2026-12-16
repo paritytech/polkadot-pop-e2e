@@ -4,15 +4,18 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { joinAtMs } from "@individuality/sign-up/reminder";
 import type { ChainSeats } from "./chain-seats.js";
 import { hostGhostPlayer, hostMnemonic } from "./keys.js";
-import type { Phase, PhoneModel, SignallingProfile } from "./profile.js";
+import { emptyPayoffStats, type PayoffResult } from "./phone/payoff.js";
+import { PhoneStats } from "./phone/stats.js";
+import { playMs, type Phase, type PhoneModel, type SignallingProfile } from "./profile.js";
 import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
 import { APP_NETWORKS } from "./target.js";
 import { sleepUntil } from "./time.js";
-import { bump, type SignallingStats } from "./stats.js";
-import { botIceOf, type BotIce, type RunIce } from "./video/run.js";
-import type { VideoGroups } from "./video/stats.js";
+import { addCounts, bump, type SignallingStats } from "./stats.js";
+import { videoGroupOf, type RunIce } from "./video/run.js";
+import type { VideoGroup, VideoGroups } from "./video/stats.js";
 
 /** What one host's ghost script plays: written by the runner, read by `host-ghost.ts`. */
 export interface HostGhostPlan {
@@ -33,9 +36,11 @@ export interface HostGhostPlan {
   stopAt: number;
   leaveAt: number;
   resultPath: string;
-  /** With video: the run's ICE settings, and each ghost's group and TURN servers. */
-  video?: { ice: RunIce; bots: BotIce[] };
+  /** With video: the run's ICE settings, and each ghost's group of them. */
+  video?: { ice: RunIce; groups: VideoGroup[] };
   game?: HostGame;
+  /** A lite bot's phone: the deployed app runs in the host, opened by the alarm of the game at `gameAt` (chain seconds). */
+  app?: { gameAt: number };
 }
 
 /**
@@ -46,10 +51,12 @@ export interface HostGhostPlan {
  */
 export type HostGame = { seatsPath: string; room: { key: string } } | { seatsPath: string; botsOnly: true };
 
-/** What a host's ghost script writes to `resultPath`. */
+/** What a host's ghost script writes to `resultPath`; a phone adds what its app did and its payoff. */
 export interface HostGhostResult {
   stats: SignallingStats;
   video?: VideoGroups;
+  phones?: PhoneStats;
+  payoff?: PayoffResult;
 }
 
 export interface HostOptions {
@@ -65,6 +72,11 @@ export interface HostOptions {
   stackArgs: string[];
   /** In a game: its index, and a read of the chain's seats of `bots` once the shuffle seats them. */
   game?: { index: number; readSeats(bots: string[]): Promise<ChainSeats> };
+  /**
+   * Lite bots as phones: each host runs the deployed app from its alarm, T-60 s, and stays
+   * `stayMs` past the game's play for its report and payoff. The app finds the seats itself.
+   */
+  phones?: { stayMs: number };
 }
 
 const SCRIPT = resolve(import.meta.dirname, "host-ghost.ts");
@@ -128,7 +140,8 @@ export function shardProcesses(
  * Ghosts inside `truapi-host signing-host --script host-ghost.ts` processes, each signing and
  * submitting through its host as the app does. A host's `ghostsPerHost` product accounts are
  * split over processes of `botsPerProcess`, each its own client of People. Hosts, not ghosts,
- * are split over shards.
+ * are split over shards. With `phones`, each host is a lite bot's phone, which starts when its
+ * alarm rings.
  */
 export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
   const { ghostsPerHost, firstHost } = options;
@@ -148,8 +161,14 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
     const processes: Array<{ child: ChildProcess; ghosts: number }> = [];
     const resultPaths: string[] = [];
     const seatsPath = join(planDir, "seats.json");
+    const { phones } = options;
     const game: HostGame | undefined =
-      options.game && (run.video ? { seatsPath, room: { key: `g${options.game.index}` } } : { seatsPath, botsOnly: true });
+      options.game && !phones ? (run.video ? { seatsPath, room: { key: `g${options.game.index}` } } : { seatsPath, botsOnly: true }) : undefined;
+    // A phone: the app the alarm opens at T-60 s for the game `preconnectMs` after the room opens.
+    const gameAt = (room.gameStart + room.profile.preconnectMs) / 1000;
+    const alarmAt = joinAtMs(gameAt);
+    const phonesLeaveAt = phones && gameAt * 1000 + playMs(room.profile) + phones.stayMs;
+    const launches: Array<Promise<void>> = [];
     let joined = 0;
     for (const { host, firstAccount, firstPlayer, ghosts } of owned) {
       const name = `host${host}-${firstAccount}`;
@@ -157,7 +176,7 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
       const planPath = join(planDir, `${name}.plan.json`);
       const plan: HostGhostPlan = {
         profile: room.profile,
-        namespace: game && "room" in game ? options.productId : room.namespace,
+        namespace: phones || (game && "room" in game) ? options.productId : room.namespace,
         accounts: accounts.slice(0, count),
         phase: room.phase,
         phone: room.phone,
@@ -166,48 +185,54 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
         firstPlayer,
         firstAccount: options.firstAccount + firstAccount,
         ghosts,
-        joinAt: Array.from({ length: ghosts }, () => stepStart + (joined++ * run.timing.rampMs) / ownedGhosts),
-        stopAt: room.window.end,
-        leaveAt: room.window.end + run.timing.drainMs,
+        joinAt: Array.from({ length: ghosts }, () => (phones ? alarmAt : stepStart + (joined++ * run.timing.rampMs) / ownedGhosts)),
+        stopAt: phonesLeaveAt || room.window.end,
+        leaveAt: phonesLeaveAt || room.window.end + run.timing.drainMs,
         resultPath,
         ...(video && {
           video: {
             ice: video.ice,
-            bots: Array.from({ length: ghosts }, (_, ghost) => botIceOf(video, firstPlayer + ghost)),
+            groups: Array.from({ length: ghosts }, (_, ghost) => videoGroupOf(firstPlayer + ghost, video.split)),
           },
         }),
         ...(game && { game }),
+        ...(phones && { app: { gameAt } }),
       };
       await writeFile(planPath, JSON.stringify(plan));
       resultPaths.push(resultPath);
-      const log = createWriteStream(join(workDir, `${name}.log`));
-      const child = spawn(
-        options.binary,
-        ["signing-host", ...options.stackArgs, "--product-id", options.productId, "--auto-accept", "--script", SCRIPT],
-        {
-          env: {
-            ...process.env,
-            TRUAPI_HOST_NO_UPDATE: "1",
-            TRUAPI_HOST_BASE_PATH: join(tmpdir(), "pop-e2e-load", run.runId, `n${count}`, name),
-            HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, firstHost + host),
-            // The app's network, from which its chain reads take the genesis fallback and TLD.
-            NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[run.target.network],
-            GHOST_PLAN: planPath,
+      const launch = () => {
+        const log = createWriteStream(join(workDir, `${name}.log`));
+        const child = spawn(
+          options.binary,
+          ["signing-host", ...options.stackArgs, "--product-id", options.productId, "--auto-accept", "--script", SCRIPT],
+          {
+            env: {
+              ...process.env,
+              TRUAPI_HOST_NO_UPDATE: "1",
+              TRUAPI_HOST_BASE_PATH: join(tmpdir(), "pop-e2e-load", run.runId, `n${count}`, name),
+              HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, firstHost + host),
+              // The app's network, from which its chain reads take the genesis fallback and TLD.
+              NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[run.target.network],
+              GHOST_PLAN: planPath,
+            },
+            stdio: ["ignore", "pipe", "pipe"],
           },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
-      // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
-      child.stdout!.pipe(log, { end: false });
-      child.stderr!.pipe(log, { end: false });
-      child.once("close", () => log.end());
-      processes.push({ child, ghosts });
-      exits.push(
-        new Promise((done) => {
-          child.once("error", (error) => done(`spawn: ${error.message}`));
-          child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
-        }),
-      );
+        );
+        // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
+        child.stdout!.pipe(log, { end: false });
+        child.stderr!.pipe(log, { end: false });
+        child.once("close", () => log.end());
+        processes.push({ child, ghosts });
+        exits.push(
+          new Promise((done) => {
+            child.once("error", (error) => done(`spawn: ${error.message}`));
+            child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
+          }),
+        );
+      };
+      // A phone's host starts when its alarm rings: the CLI host's own alarm never does.
+      if (phones) launches.push(sleepUntil(alarmAt).then(launch));
+      else launch();
     }
     const unseated: Record<string, number> = {};
     const chainGame = options.game;
@@ -233,20 +258,24 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
       const table = await readProcessTable();
       return processes.map(({ child }) => (child.pid !== undefined && table.has(child.pid) ? treeUsage(table, child.pid) : undefined));
     };
+    // A phone's host runs from its alarm, after the window opened.
+    const sampledFrom = phones ? Math.max(room.window.start, alarmAt + 1_000) : room.window.start;
     let atWindowStart: Array<ReturnType<typeof treeUsage> | undefined> = [];
     let atWindowEnd: Array<ReturnType<typeof treeUsage> | undefined> = [];
     const sampling = (async () => {
-      await sleepUntil(room.window.start);
+      await sleepUntil(sampledFrom);
       atWindowStart = await sample();
       await sleepUntil(room.window.end);
       atWindowEnd = await sample();
     })();
+    const phoneCounts = { phones: new PhoneStats(), payoff: emptyPayoffStats() };
 
     const failures: Record<string, number> = {};
     return {
       stopSending() {},
       async leave() {
-        const deadline = room.window.end + run.timing.drainMs + EXIT_GRACE_MS;
+        await Promise.all(launches);
+        const deadline = (phonesLeaveAt || room.window.end + run.timing.drainMs) + EXIT_GRACE_MS;
         const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, deadline - Date.now()));
         for (const failure of await Promise.all(exits)) if (failure) bump(failures, failure);
         clearTimeout(timer);
@@ -257,10 +286,13 @@ export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
           if (!result) continue;
           room.stats.add(result.stats);
           if (result.video) room.video?.add(result.video);
+          if (result.phones) phoneCounts.phones.add(result.phones);
+          if (result.payoff) addCounts(phoneCounts.payoff, result.payoff);
         }
       },
+      ...(phones && { phones: () => phoneCounts }),
       hosts(): HostUsage {
-        const seconds = (room.window.end - room.window.start) / 1000;
+        const seconds = (room.window.end - sampledFrom) / 1000;
         let cpuSeconds = 0;
         let rssKb = 0;
         let ghostsInSample = 0;

@@ -12,6 +12,8 @@ import { sleepUntil } from "./time.js";
 import type { Target } from "./target.js";
 import { botVideo, videoGroupOf, type VideoRun } from "./video/run.js";
 import { VideoGroups } from "./video/stats.js";
+import type { PayoffResult } from "./phone/payoff.js";
+import type { PhoneStats } from "./phone/stats.js";
 
 export interface Shard {
   index: number;
@@ -71,6 +73,9 @@ export interface SignallingShardResult {
   metrics?: { start: NodeMetrics; end: NodeMetrics };
   hosts?: HostUsage;
   video?: VideoGroups;
+  /** Lite bots as phones: what their app did besides the messages, and their payoff. */
+  phones?: PhoneStats;
+  payoff?: PayoffResult;
 }
 
 /** One step's game as every shard sees it. */
@@ -87,6 +92,8 @@ export interface StepPlayers {
   /** Ends the ghosts, after which `room.stats` contains everything they observed. */
   leave(): Promise<void>;
   hosts?(): HostUsage;
+  /** Phones' counts, once `leave` is done. */
+  phones?(): { phones: PhoneStats; payoff: PayoffResult };
 }
 
 export type StartPlayers = (game: StepGame) => Promise<StepPlayers>;
@@ -152,10 +159,6 @@ async function runStep(
   players.stopSending();
   await sleepUntil(window.end + timing.drainMs);
   await players.leave();
-  if (video && run.video?.turn) {
-    const { split } = run.video;
-    run.video.turn.takeStats((index) => video[videoGroupOf(index, split)]);
-  }
 
   return {
     layer,
@@ -175,6 +178,7 @@ async function runStep(
     ...(metricsStart && metricsEnd && { metrics: { start: metricsStart, end: metricsEnd } }),
     ...(players.hosts && { hosts: players.hosts() }),
     ...(video && { video }),
+    ...(players.phones && players.phones()),
   };
 }
 

@@ -1,5 +1,6 @@
 // Runs inside `truapi-host signing-host --script`: `truapi` and `host` are the host's globals,
-// and the plan file at `GHOST_PLAN` lists which ghosts this host plays and when.
+// and the plan file at `GHOST_PLAN` lists which ghosts this host plays and when. A plan with
+// `app` is a lite bot's phone, which runs the deployed app instead (phone/game.ts).
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   formatHostError,
@@ -10,7 +11,7 @@ import {
   type StatementProof,
   type TruApi,
 } from "@parity/product-sdk-host";
-import type { WireStatement } from "@jollity/statement-core";
+import { toHex, type WireStatement } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";
 import { SignallingBot } from "./bot.js";
 import type { ChainSeats } from "./chain-seats.js";
@@ -18,6 +19,8 @@ import type { HostGhostPlan, HostGhostResult } from "./host.js";
 import { communicationIdentifier } from "./keys.js";
 import type { MeasurableStore } from "./measured-store.js";
 import { HealthProbes, openPhoneChain, watchLikeApp, type PhoneChain } from "./phone-chain.js";
+import { playPhone } from "./phone/game.js";
+import { PhoneStats } from "./phone/stats.js";
 import { roomOpensAt } from "./profile.js";
 import { tablesOf, timeRounds } from "./seating.js";
 import { SignallingStats, bump } from "./stats.js";
@@ -190,10 +193,11 @@ async function play(ghost: number): Promise<void> {
     linkFailureShare: plan.phone.linkFailureShare,
     game: room === undefined ? undefined : { room, bots },
     identifier,
-    video: video && botVideo(video.ice, video.bots[ghost], video.stats, timeRounds(groups, profile, plan.gameStart)),
+    // A deposit-backed bot has no TURN pass: TURN comes only from a lite bot's app.
+    video: video && botVideo(video.ice, { group: video.groups[ghost], turn: [] }, video.stats, timeRounds(groups, profile, plan.gameStart)),
   });
   void bot.calibrate();
-  await sleepUntil(roomOpensAt(plan.phase, plan.gameStart, video?.bots[ghost].turnExpiresAt));
+  await sleepUntil(roomOpensAt(plan.phase, plan.gameStart));
   bot.open();
   await sleepUntil(plan.stopAt);
   probes?.stop();
@@ -204,5 +208,23 @@ async function play(ghost: number): Promise<void> {
   bot.leave();
 }
 
+if (plan.app) {
+  const phones = new PhoneStats();
+  const payoff = await playPhone({
+    gameAt: plan.app.gameAt,
+    leaveAt: plan.leaveAt,
+    namespace: plan.namespace,
+    profile,
+    stats,
+    phones,
+    window: plan.window,
+    linkFailureShare: plan.phone.linkFailureShare,
+    botKeys: new Set(accounts.map((account) => toHex(accountId.enc(account)).toLowerCase())),
+    ...(video && { video: { ice: video.ice, group: video.groups[0], groups: video.stats } }),
+  });
+  writeFileSync(plan.resultPath, JSON.stringify({ stats, ...(video && { video: video.stats }), phones, ...(payoff && { payoff }) } satisfies HostGhostResult));
+  // The app's own timers, such as the draw schedule's reads, outlive the phone, which is put away now.
+  process.exit(0);
+}
 await Promise.all(Array.from({ length: plan.ghosts }, (_, ghost) => play(ghost)));
 writeFileSync(plan.resultPath, JSON.stringify({ stats, ...(video && { video: video.stats }) } satisfies HostGhostResult));

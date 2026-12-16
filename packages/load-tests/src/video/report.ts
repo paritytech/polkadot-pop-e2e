@@ -34,9 +34,6 @@ export interface VideoSummary {
   keyframesForced: number;
   skippedShare: number;
   failures: Record<string, number>;
-  turnFetches: Record<string, number>;
-  turnIssuerMs: QuantileSummary;
-  turnProofMs: QuantileSummary;
 }
 
 /**
@@ -96,9 +93,6 @@ function summarizeVideo(stats: VideoStats): VideoSummary {
     keyframesForced: stats.keyframesForced,
     skippedShare: stats.framesSent > 0 ? stats.framesSkipped / (stats.framesSent + stats.framesSkipped) : 0,
     failures: stats.failures,
-    turnFetches: stats.turnFetches,
-    turnIssuerMs: stats.turnIssuerMs.summary(),
-    turnProofMs: stats.turnProofMs.summary(),
   };
 }
 
@@ -111,8 +105,6 @@ export function videoFindings(video: VideoSummary): { findings: string[]; client
   if (video.frameShare < MIN_FRAME_SHARE) findings.push(`video: ${(video.frameShare * 100).toFixed(1)}% of the expected frames arrived`);
   if (total(video.failures) > 0) findings.push(`video: ${JSON.stringify(video.failures)}`);
   if (total(video.candidateErrors) > 0) findings.push(`ICE: candidate errors ${JSON.stringify(video.candidateErrors)}`);
-  const turnFailures = total(video.turnFetches) - (video.turnFetches.ok ?? 0);
-  if (turnFailures > 0) findings.push(`TURN: ${turnFailures} of ${total(video.turnFetches)} credential requests failed ${JSON.stringify(video.turnFetches)}`);
   const clientBound = video.skippedShare > MAX_SKIPPED_SHARE;
   if (clientBound) findings.push(`client: cameras skipped ${(video.skippedShare * 100).toFixed(1)}% of frames, add machines`);
   return { findings, clientBound };
@@ -140,8 +132,7 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
     "Loss",
     "kbps per stream",
     "PLI sent / received, IDRs forced",
-    "TURN (bots with servers, requests)",
-    "Issuer p50 / p95 ms",
+    "Bots with TURN servers",
   ];
   const row = (players: number, label: string, video: VideoSummary) =>
     [
@@ -159,8 +150,7 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
       `${(video.loss * 100).toFixed(2)}%`,
       video.kbpsPerStream.toFixed(0),
       `${video.pliSent} / ${video.pliReceived}, ${video.keyframesForced}`,
-      `${video.botsWithTurn} of ${video.bots}; ${counts(video.turnFetches)}`,
-      ms(video.turnIssuerMs),
+      `${video.botsWithTurn} of ${video.bots}`,
     ].join(" | ");
   const split = (players: number, sides: Array<[string, VideoSummary]>) =>
     sides.every(([, video]) => video.bots > 0) ? sides.map(([label, video]) => row(players, label, video)) : [];

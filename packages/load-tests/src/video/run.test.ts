@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBotSplit, turnOffsetsOf, videoGroupOf, type BotSplit } from "./run.js";
+import { parseBotSplit, videoGroupOf, type BotSplit } from "./run.js";
 
 // A run mixes bots as a live game's phones mix: some on TURN, a few only able to reach their
 // co-players through a relay, the rest on STUN alone, so testers keep the TURN server's ports.
@@ -13,7 +13,6 @@ describe("bot split", () => {
     expect(groupsOf(shard, parseBotSplit({ turnBots: "6", relayBots: "2", relay: false }))).toEqual(["relayOnly", "turnAndDirect", "turnAndDirect", "stunOnly"]);
     expect(groupsOf(shard, parseBotSplit({ turnBots: "4", relayBots: "4", relay: false }))).toEqual(["relayOnly", "relayOnly", "stunOnly", "stunOnly"]);
     expect(groupsOf(shard, parseBotSplit({ relay: true }))).toEqual(["relayOnly", "relayOnly", "relayOnly", "relayOnly"]);
-    expect(turnOffsetsOf(shard, parseBotSplit({ turnBots: "4", relayBots: "2", relay: false }))).toEqual([1, 3]);
   });
 
   it("rejects relay-only bots without TURN, --relay with --relay-bots, and counts that aren't whole numbers", () => {

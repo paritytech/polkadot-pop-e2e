@@ -55,19 +55,15 @@ const HEARTBEAT_MS = 8_000;
 /** A phone's camera start, from one already live to a cold start. */
 const CAMERA_START_MS = 1_500;
 
-/** With no pass cached, the app's mesh waits this long for TURN credentials before it starts on
- *  STUN only (`FIRST_START_MS`, jollity-app `lib/webrtc/ice.ts`). */
+/** The app's mesh waits this long for TURN credentials before it starts on STUN only
+ *  (`FIRST_START_MS`, jollity-app `lib/webrtc/ice.ts`). A lite bot's phone runs the app's own. */
 const FIRST_START_MS = 8_000;
 
-/** A cached pass with this long left starts the mesh at once (the app's `REFRESH_BELOW_S`). */
-const CACHED_PASS_MIN_MS = 10 * 60_000;
-
-/** When a player opens the room that opens at `openAt` for everyone in `sync`; `turnExpiresAt` is when the player's cached TURN pass runs out. */
-export function roomOpensAt(phase: Phase, openAt: number, turnExpiresAt?: number): number {
+/** When a player opens the room that opens at `openAt` for everyone in `sync`. */
+export function roomOpensAt(phase: Phase, openAt: number): number {
   if (phase === "sync") return openAt;
   if (phase === "random") return openAt + Math.random() * HEARTBEAT_MS;
-  const cached = turnExpiresAt !== undefined && turnExpiresAt - openAt >= CACHED_PASS_MIN_MS;
-  return openAt + Math.max(Math.random() * CAMERA_START_MS, cached ? 0 : Math.random() * FIRST_START_MS);
+  return openAt + Math.max(Math.random() * CAMERA_START_MS, Math.random() * FIRST_START_MS);
 }
 
 /** How the bots behave like phones beyond the app's statement transport. */
