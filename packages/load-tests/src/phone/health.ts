@@ -55,6 +55,14 @@ interface HealthCardModule {
     nowMs: number;
   }): { next: CardState; advice: boolean | "bar" };
   turnProofTimeoutNeedsProbeNow(outcome: TurnOutcome, lastHealthyAtMs: number | null): boolean;
+  armPreGameChainHealthProbes(options: {
+    nowSeconds: () => number;
+    gameAt: number;
+    waiting: boolean;
+    probe: (where: ChainHealthWhere) => Promise<ChainHealthResult | undefined>;
+    hidden: () => boolean;
+    onVisibility: (listener: () => void) => () => void;
+  }): () => void;
 }
 
 interface IceHealthModule {
@@ -126,6 +134,23 @@ export class PhoneHealth {
     return this.card.lost;
   }
 
+  /** The last result said the host answers (`ChainHealthCardState.answering`): the waiting room's network check may run. */
+  get answering(): boolean {
+    return this.card.answering === true;
+  }
+
+  /** A registered player's probes before the handover (use-chain-health-card.ts:473-485): each minute, every 20 s from T-5 min or after a timeout, until T-30 s. */
+  armPreGame(gameAt: number, waiting: boolean): () => void {
+    return this.cardModule.armPreGameChainHealthProbes({
+      nowSeconds: () => this.source.nowSeconds(),
+      gameAt,
+      waiting,
+      probe: (where) => this.probe(where),
+      hidden: () => false,
+      onVisibility: noVisibility,
+    });
+  }
+
   /** A probe now, or the answer of the one running (use-chain-health-card.ts:359-391). */
   probe(where: ChainHealthWhere): Promise<ChainHealthResult | undefined> {
     if (this.stopped || !this.source.probeChainHealth) return Promise.resolve(undefined);
@@ -169,6 +194,7 @@ export class PhoneHealth {
   }
 
   stop(): void {
+    if (this.stopped) return;
     this.stopped = true;
     this.stopRoundRechecks();
     this.stopRecheck?.();

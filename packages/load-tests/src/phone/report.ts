@@ -184,7 +184,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
   };
 
   /** One submission and its retries: game-session.ts:2040-2130. A terminal failure leaves for the handover. */
-  const submitWithRetries = async (report: ReportVote[][], generation: number): Promise<"sent" | "failed"> => {
+  const submitWithRetries = async (report: ReportVote[][], generation: number): Promise<"sent" | "failed" | "chain-closed"> => {
     for (;;) {
       if (signal.aborted) return "failed";
       const attemptStartedAt = performance.now();
@@ -204,7 +204,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
         }
         if (typeof result === "object") {
           dispatch({ kind: "attempt-result", generation, clock: outboxClock(), result: "chain-closed" });
-          return "failed";
+          return "chain-closed";
         }
         failure = { reason: "timeout", detail: "the report window closed before the report landed" };
       } catch (error) {
@@ -232,7 +232,10 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     const report = deps.roster.buildReport(view.seats, view.mySeat, desk.verdictOf);
     dispatch({ kind: "sync", inputs, clock: outboxClock() });
     const submit = dispatch({ kind: "confirm", clock: outboxClock(confirmNowSeconds * 1000), report, filedBy }).find((command) => command.kind === "submit");
-    if (submit && "generation" in submit && (await submitWithRetries(report, submit.generation)) === "sent") return finish("sent");
+    const submitted = submit && "generation" in submit ? await submitWithRetries(report, submit.generation) : "failed";
+    if (submitted === "sent") return finish("sent");
+    // The chain closed the report window: the app's window reads closed and its handover polls at once (game-session.ts:2145-2151,2173,2189).
+    if (submitted === "chain-closed") return handover();
     // A failure, or no way to submit, leaves the confirm stage up until the window closes; then the chain says where to go.
     while (!signal.aborted && windowOpen(timing.reportEnds)) await sleep(Math.max(0, (timing.reportEnds - source.nowSeconds()) * 1000) + 100);
     return handover();

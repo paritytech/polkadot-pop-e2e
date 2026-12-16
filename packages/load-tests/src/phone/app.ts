@@ -1,13 +1,46 @@
 // The deployed Jollity app's own lib, run inside a bot's truapi-host as on a phone. `app/prepare.sh`
 // checks it out at the commit the workspace pins the app packages to; `APP_ROOT` names that checkout.
 // The types below are the subset of the app's that the bots use, from apps/jollity-app/lib.
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { APP_EXPORTS, APP_PACKAGE_EXPORTS, missingExports, type AppModulePath, type AppPackage } from "./app-exports.js";
 
-const APP_ROOT = process.env.APP_ROOT ?? resolve(import.meta.dirname, "../../.app");
+/** The app checkout: `APP_ROOT`, else the one `app/prepare.sh` makes. */
+export const APP_ROOT = process.env.APP_ROOT ?? resolve(import.meta.dirname, "../../.app");
+const APP_DIR = resolve(APP_ROOT, "apps/jollity-app");
+
+/** Fails unless the app checkout is there, before any bot starts. */
+export function requireAppCheckout(): void {
+  if (!existsSync(resolve(APP_DIR, "lib/game-source.ts"))) throw new Error(`no app checkout at ${APP_ROOT}: run packages/load-tests/app/prepare.sh`);
+}
+
+function checked<T>(loaded: Record<string, unknown>, expected: readonly string[], name: string): T {
+  const missing = missingExports(loaded, expected);
+  if (missing.length > 0) throw new Error(`the app's ${name} exports no ${missing.join(", ")}`);
+  return loaded as T;
+}
 
 /** A module of the app's lib, such as `lib/draw/draw-load`, loaded from the checkout. */
-export function appModule<T>(path: string): Promise<T> {
-  return import(resolve(APP_ROOT, "apps/jollity-app", `${path}.ts`)) as Promise<T>;
+export async function appModule<T>(path: AppModulePath): Promise<T> {
+  return checked<T>(await import(resolve(APP_DIR, `${path}.ts`)), APP_EXPORTS[path], path);
+}
+
+/** A package as the app's lib loads it: from the app's own node_modules, the copy whose module state (such as truapi's client) the app uses. */
+export async function appPackage<T>(name: AppPackage): Promise<T> {
+  return checked<T>(await import(pathToFileURL(packageEntry(name, APP_DIR)).href), APP_PACKAGE_EXPORTS[name], name);
+}
+
+/** The ESM entry of package `name` as node resolves it from `from`: the nearest node_modules up the tree, then its `exports` import. */
+function packageEntry(name: string, from: string): string {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const root = resolve(dir, "node_modules", name);
+    if (existsSync(resolve(root, "package.json"))) {
+      const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { exports?: { ".": { import: string } }; main?: string };
+      return resolve(root, manifest.exports?.["."].import ?? manifest.main ?? "index.js");
+    }
+    if (dirname(dir) === dir) throw new Error(`the app at ${APP_ROOT} has no ${name}: run packages/load-tests/app/prepare.sh`);
+  }
 }
 
 /** `ChainHealthWhere` of lib/chain-health.ts. */

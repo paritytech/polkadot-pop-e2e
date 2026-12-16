@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
-const PINNED = ["@parity/product-sdk-host", "@parity/product-sdk-individuality", "@parity/product-sdk-nfts"];
+const PINNED = ["@parity/product-sdk-individuality", "@parity/product-sdk-nfts"];
 
 type Manifest = { name: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> };
 const manifest = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Manifest;

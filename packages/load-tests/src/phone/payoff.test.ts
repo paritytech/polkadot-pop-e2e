@@ -10,7 +10,6 @@ import {
   runPayoff,
   VESSEL_LAND_MS,
   VESSEL_OPEN_MS,
-  WHEEL_KNOWN_RUN_MS,
   wheelStage,
   type CollectablesScreenDeps,
   type CollectablesScreenHost,
@@ -26,11 +25,15 @@ import {
 } from "./payoff.js";
 
 const slotHex = (hex: string) => hex.replace(/^0x/i, "").toLowerCase();
+/** The wheel story's length in these tests; the app's comes from lib/draw/wheel/mount.ts. */
+const WHEEL_KNOWN_RUN_MS = 20_000;
 
 /** The stage's names reads: the slots and the ones read first. */
 function wheelApp(winners: string[]) {
   const labels: { slots: readonly string[]; first: readonly number[]; stopped: boolean }[] = [];
   const app = {
+    WHEEL_KNOWN_RUN_MS,
+    WHEEL_PROGRESS_TIMEOUT_MS: WHEEL_KNOWN_RUN_MS * 2,
     slotHex,
     winnersByRule: () => winners,
     nameCache: (lookup: ((ticket: string) => Promise<string | null>) | undefined) => lookup ?? (async () => null),
@@ -216,6 +219,8 @@ function fakeApp(overrides: Partial<PayoffApp>): PayoffApp & { logs: ((entry: { 
   const never = () => new Promise<never>(() => {});
   return {
     logs,
+    WHEEL_KNOWN_RUN_MS,
+    WHEEL_PROGRESS_TIMEOUT_MS: WHEEL_KNOWN_RUN_MS * 2,
     peekDrawSchedule: () => undefined,
     drawEntryPath: (scheduled) => (scheduled === 0 ? "/collectables" : "/prize-draw"),
     createDrawScreenHost: () => drawHost().create({} as DrawScreenDeps),

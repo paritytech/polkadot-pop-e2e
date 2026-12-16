@@ -12,7 +12,7 @@ import {
 } from "werift";
 import { H264_FMTP } from "./clip.js";
 
-/** The app's STUN list (jollity-app `lib/webrtc/ice.ts`), present with or without TURN. */
+/** The app's STUN list (jollity-app `lib/webrtc/ice.ts:362`, not exported), present with or without TURN. */
 export const APP_STUN_URLS = [
   "stun:stun.l.google.com:19302",
   "stun:stun1.l.google.com:19302",

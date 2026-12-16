@@ -8,7 +8,7 @@ import {
   type RtcPayload,
 } from "@jollity/statement-core";
 import { RTCPeerConnection, type RTCDataChannel, type RTCRtpTransceiver } from "werift";
-import type { LinkWire, PeerLinks } from "../sdp.js";
+import { appModule } from "../phone/app.js";
 import { LinkRecovery, type ConnectionState } from "../recovery.js";
 import { bump } from "../stats.js";
 import { sleep } from "../time.js";
@@ -18,8 +18,8 @@ import { peerConfig, type IceSetup } from "./ice.js";
 import { ReceiveStream } from "./receive.js";
 import type { VideoStats } from "./stats.js";
 
-/** The app's keyframe request frame on the "data" channel (jollity-app `lib/webrtc/keyframe-frame.ts`). */
-const USE_CASE_KEYFRAME_REQUEST = "jollity_keyframe_request_use_case";
+/** The app's keyframe request frame on the "data" channel. */
+const { USE_CASE_KEYFRAME_REQUEST } = await appModule<{ USE_CASE_KEYFRAME_REQUEST: string }>("lib/webrtc/keyframe-frame");
 const PLI_CHECK_MS = 250;
 
 /** The co-players at a bot's table in one round, and when the camera turns to them. */
@@ -37,6 +37,14 @@ export interface BotVideo {
   stats: VideoStats;
   /** Where the links and streams to real players count, apart from the bots'. */
   playerStats: VideoStats;
+}
+
+/** How a bot's links connect to the statement transport. */
+export interface LinkWire {
+  /** Sends a description or candidate to `peer` over the transport. */
+  signal(peer: string, payload: RtcPayload): void;
+  /** The link to `peer` came up, or went down. */
+  onLinked(peer: string, linked: boolean): void;
 }
 
 export interface VideoMeshOptions extends BotVideo, LinkWire {
@@ -117,7 +125,7 @@ export function linkPath(pair: { local: { type: string | null }; remote: { type:
  * round's group; links to a later round's co-players stay on standby (`replaceTrack(null)`), and
  * links with no round left close when the next round's group takes the camera.
  */
-export class VideoMesh implements PeerLinks {
+export class VideoMesh {
   private readonly links = new Map<string, Link>();
   private readonly camera: Camera;
   private readonly recovery: LinkRecovery;
@@ -182,6 +190,12 @@ export class VideoMesh implements PeerLinks {
   /** Whether `peer`'s video decodes on its link: a keyframe of it arrived since its camera came on. */
   decodes(peer: string): boolean {
     return this.links.get(peer)?.receive.decodable ?? false;
+  }
+
+  /** A frame to `peer` on its data channel, such as a tap's gesture; the tap comes only on decoded video, so the channel is open (lib/webrtc/mesh.ts `send`). */
+  send(peer: string, bytes: Uint8Array): void {
+    const channel = this.links.get(peer)?.channel;
+    if (channel?.readyState === "open") channel.send(Buffer.from(bytes));
   }
 
   /** A description or candidate from `from` over the statement transport. */

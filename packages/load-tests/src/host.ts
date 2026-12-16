@@ -8,10 +8,11 @@ import { join, resolve } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { joinAtMs } from "@individuality/sign-up/reminder";
+import { CONNECTION_STAGE_DURATION, gameDuration } from "@jollity/game-chain/game";
+import type { PalletGame } from "@jollity/protocol/src/engine";
 import { hostMnemonic, hostPlayer } from "./keys.js";
 import { emptyPayoffStats, type PayoffResult } from "./phone/payoff.js";
 import { PhoneStats } from "./phone/stats.js";
-import { gameMs, playMs, type SignallingProfile } from "./profile.js";
 import { scrapeAll, type NodeMetrics } from "./prometheus.js";
 import { addCounts, bump, SignallingStats } from "./stats.js";
 import { APP_NETWORKS, type Target } from "./target.js";
@@ -26,25 +27,25 @@ export interface Shard {
 
 /** What one phone plays: written by the runner, read by `phone/game-ghost.ts`. */
 export interface PhonePlan {
-  profile: SignallingProfile;
   /** The app's product account, the namespace of its rooms' topics. */
   namespace: string;
   /** Every bot's account: deliveries count between them alone. */
   accounts: string[];
   window: { start: number; end: number };
-  linkFailureShare: number;
   /** The game the bot is signed up to, in chain seconds; its alarm opens the app. */
   gameAt: number;
   leaveAt: number;
   resultPath: string;
-  /** With video: the run's ICE settings, and this bot's group of them. */
-  video?: { ice: RunIce; group: VideoGroup };
+  /** When the phone writes its result as it stands, if it hasn't finished: before the runner kills it. */
+  resultBy: number;
+  /** The run's ICE settings, and this bot's group of them. */
+  video: { ice: RunIce; group: VideoGroup };
 }
 
 /** What a phone writes to `resultPath`. */
 export interface PhoneResult {
   stats: SignallingStats;
-  video?: VideoGroups;
+  video: VideoGroups;
   phones: PhoneStats;
   payoff?: PayoffResult;
 }
@@ -65,8 +66,7 @@ export interface PhonesShardResult {
   players: number;
   shard: Shard;
   target: string;
-  profile: SignallingProfile;
-  /** The room's life, from its opening until the game's play ends. */
+  /** The room's life, from the connection stage's start until the game's play ends. */
   window: { start: number; end: number };
   /** How late this machine started after the alarm. */
   lateMs: number;
@@ -75,7 +75,9 @@ export interface PhonesShardResult {
   /** Node metrics at the window's start and end, scraped by shard 0 only. */
   metrics?: { start: NodeMetrics; end: NodeMetrics };
   hosts: HostUsage;
-  video?: VideoGroups;
+  /** Phones that wrote no result, such as one whose host died. */
+  missingResults: number;
+  video: VideoGroups;
   phones: PhoneStats;
   payoff: PayoffResult;
 }
@@ -89,22 +91,23 @@ export interface PhoneRun {
   account: number;
   players: number;
   shard: Shard;
-  /** The game the bots are signed up to, in chain seconds. */
-  gameAt: number;
-  profile: SignallingProfile;
-  linkFailureShare: number;
+  /** The game the bots are signed up to, as the chain holds it. */
+  game: PalletGame;
   /** How long each phone stays after the game's play for its report and payoff. */
   stayMs: number;
   target: Target;
+  /** The app's product (`gameProductId`), whose account each bot signs with. */
   productId: string;
   binary: string;
   /** `--stack <location>` or `--network <key>`: the stack the hosts run against. */
   stackArgs: string[];
   outDir: string;
-  video?: VideoRun;
+  video: VideoRun;
 }
 
 const SCRIPT = resolve(import.meta.dirname, "phone/game-ghost.ts");
+/** After the leave, a phone still running writes its result as it stands, then is killed. */
+const RESULT_GRACE_MS = 30_000;
 const EXIT_GRACE_MS = 60_000;
 
 /** The bot offsets of `count` bots that shard `shard` runs, dealt to shards in turn. */
@@ -147,14 +150,16 @@ function treeUsage(table: ProcessTable, root: number): { cpuSeconds: number; rss
  * before the game, and writes the machine's result.
  */
 export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
-  const { profile, shard, target, video } = run;
+  const { shard, target, video, game } = run;
   const owned = shardBots(run.players, shard);
   const accounts = Array.from({ length: run.players }, (_, offset) => hostPlayer(run.seed, run.productId, run.firstBot + offset, run.account).address);
-  const roomOpensAt = run.gameAt * 1000 - profile.preconnectMs;
-  const window = { start: roomOpensAt, end: roomOpensAt + gameMs(profile) };
+  // The room opens with the connection stage (the app's handover, lib/joined.ts `handoverAt`) and
+  // lasts until the game's play ends, on the chain's timing of the game.
+  const timing = { gameDate: game.game_date, reportEnds: game.report_ends, rounds: game.rounds, maxGroupSize: game.max_group_size };
+  const window = { start: (game.game_date - CONNECTION_STAGE_DURATION) * 1000, end: (game.game_date + gameDuration(timing)) * 1000 };
   // The CLI host's own alarm never rings, so the runner opens the app at the alarm's time.
-  const alarmAt = joinAtMs(run.gameAt);
-  const leaveAt = run.gameAt * 1000 + playMs(profile) + run.stayMs;
+  const alarmAt = joinAtMs(game.game_date);
+  const leaveAt = window.end + run.stayMs;
   const lateMs = Math.max(0, Date.now() - alarmAt);
   if (lateMs > 1_000) console.warn(`[host] starting ${lateMs} ms after the alarm`);
 
@@ -170,15 +175,14 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     const resultPath = join(workDir, `${name}.result.json`);
     const planPath = join(planDir, `${name}.plan.json`);
     const plan: PhonePlan = {
-      profile,
       namespace: run.productId,
       accounts,
       window,
-      linkFailureShare: run.linkFailureShare,
-      gameAt: run.gameAt,
+      gameAt: game.game_date,
       leaveAt,
       resultPath,
-      ...(video && { video: { ice: video.ice, group: videoGroupOf(offset, video.split) } }),
+      resultBy: leaveAt + RESULT_GRACE_MS,
+      video: { ice: video.ice, group: videoGroupOf(offset, video.split) },
     };
     await writeFile(planPath, JSON.stringify(plan));
     resultPaths.push(resultPath);
@@ -231,14 +235,18 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   clearTimeout(timer);
 
   const stats = new SignallingStats();
-  const videoGroups = video && new VideoGroups();
+  const videoGroups = new VideoGroups();
   const phones = new PhoneStats();
   const payoff = emptyPayoffStats();
+  let missingResults = 0;
   for (const path of resultPaths) {
     const result = await readFile(path, "utf8").then((text) => JSON.parse(text) as PhoneResult, () => undefined);
-    if (!result) continue;
+    if (!result) {
+      missingResults++;
+      continue;
+    }
     stats.add(result.stats);
-    if (result.video) videoGroups?.add(result.video);
+    videoGroups.add(result.video);
     phones.add(result.phones);
     if (result.payoff) addCounts(payoff, result.payoff);
   }
@@ -260,7 +268,6 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     players: run.players,
     shard,
     target: target.label,
-    profile,
     window,
     lateMs,
     stats,
@@ -272,7 +279,8 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
       cpuPercentPerBot: botsInSample > 0 ? (cpuSeconds / seconds / botsInSample) * 100 : 0,
       rssMbPerBot: botsInSample > 0 ? rssKb / 1024 / botsInSample : 0,
     },
-    ...(videoGroups && { video: videoGroups }),
+    missingResults,
+    video: videoGroups,
     phones,
     payoff,
   };
@@ -281,5 +289,7 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   console.log(
     `[host] n=${run.players} shard ${shard.index}/${shard.count}: subscribed ${stats.subscribed}, accepted ${stats.acceptedInWindow}, delivered ${stats.deliveredInWindow}, latency p95 ${stats.latency.quantile(0.95)} ms -> ${file}`,
   );
+  // A phone whose meter missed the app's statement store would read as lost signalling.
+  if (phones.unmetered > 0) throw new Error(`${phones.unmetered} of ${phones.bots} phones counted no subscription on the app's statement store: the signalling counts are incomplete`);
   return result;
 }

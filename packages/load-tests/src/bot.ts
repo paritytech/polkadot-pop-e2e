@@ -1,10 +1,8 @@
-import { isRtcPayload, JOLLITY_WIRE, sha256, toHex, type CreateTransport, type SignalTransport } from "@jollity/statement-core";
+import { isRtcPayload, JOLLITY_WIRE, sha256, toHex, type CreateTransport, type SignalStats, type SignalTransport } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";
 import type { StatementMeter } from "./phone/statements.js";
-import type { SignallingProfile } from "./profile.js";
-import { StandInLinks, type LinkWire, type PeerLinks } from "./sdp.js";
 import { DeliveryCounter, SignallingStats } from "./stats.js";
-import { VideoMesh, type BotVideo } from "./video/mesh.js";
+import { VideoMesh, type BotVideo, type LinkWire } from "./video/mesh.js";
 
 const accountId = AccountId();
 
@@ -13,16 +11,13 @@ export interface BotOptions {
   self: string;
   roster: string[];
   namespace: string;
-  profile: SignallingProfile;
   stats: SignallingStats;
   /** The measurement window: statements stamped in it count toward delivery. */
   window: { start: number; end: number };
-  /** Real peer connections with video in place of descriptions of Chrome's size. */
-  video?: BotVideo;
+  /** The room's peer connections and their video. */
+  video: BotVideo;
   /** The game on the app's own topics, which real players use too. */
   game: AppGame;
-  /** Share of co-player pairs whose stand-in links never connect. */
-  linkFailureShare: number;
   /** The statement transport the app's own game source built, whose statements `meter()` counts at the host. */
   appTransport: CreateTransport;
 }
@@ -36,9 +31,8 @@ export interface AppGame {
 
 /**
  * One player's signalling over a game as the Jollity app runs it: the app's statement transport,
- * driven as the app's mesh drives it for a room of every co-player of every round. Without
- * `video`, descriptions and candidates of Chrome's size stand in for a WebRTC connection's; with
- * it, a `VideoMesh` negotiates real ones.
+ * driven as the app's mesh drives it for a room of every co-player of every round, with a
+ * `VideoMesh` negotiating the WebRTC connections.
  */
 export class SignallingBot {
   private readonly counter: DeliveryCounter;
@@ -46,7 +40,7 @@ export class SignallingBot {
   private readonly listenedTopics: Promise<Set<string>>;
   private readonly botSigners: Set<string>;
   private transport: SignalTransport | undefined;
-  private links: PeerLinks | undefined;
+  private links: VideoMesh | undefined;
 
   private isBot(peer: string): boolean {
     return this.options.game.bots.has(peer);
@@ -93,7 +87,7 @@ export class SignallingBot {
 
   /** Opens the room: from now on the transport signals, and its heartbeat re-sends. */
   open(): void {
-    const { self, roster, profile, stats, video, game, appTransport } = this.options;
+    const { self, roster, stats, video, game, appTransport } = this.options;
     const botPeers = roster.filter((peer) => this.isBot(peer)).length;
     stats.links += botPeers;
     stats.playerLinks += roster.length - botPeers;
@@ -101,9 +95,7 @@ export class SignallingBot {
       signal: (peer, payload) => this.transport?.send(peer, payload),
       onLinked: (peer, linked) => this.transport?.setLinked?.(peer, linked),
     };
-    const links = video
-      ? new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries, isBot: (peer) => this.isBot(peer) })
-      : new StandInLinks({ self, profile, wire, failureShare: this.options.linkFailureShare, recoveries: stats.recoveries });
+    const links = new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries, isBot: (peer) => this.isBot(peer) });
     this.links = links;
     this.transport = appTransport({
       base: "",
@@ -132,7 +124,17 @@ export class SignallingBot {
 
   /** Whether this bot decodes `peer`'s video now: a keyframe of it arrived on its link. */
   decodes(peer: string): boolean {
-    return this.links instanceof VideoMesh && this.links.decodes(peer);
+    return this.links?.decodes(peer) ?? false;
+  }
+
+  /** A frame to `peer` on its link's data channel. */
+  send(peer: string, bytes: Uint8Array): void {
+    this.links?.send(peer, bytes);
+  }
+
+  /** The app transport's counters, which the game screen watches for fresh store traffic. */
+  transportStats(): SignalStats | undefined {
+    return this.transport?.stats?.();
   }
 
   /** Closes the room: the peer connections close, and the transport sends bye and stops sending. */
@@ -140,7 +142,7 @@ export class SignallingBot {
     if (this.links) {
       const linksUp = await this.links.close();
       this.options.stats.linksUp += linksUp;
-      if (this.links instanceof VideoMesh) this.options.stats.playerLinksUp += this.links.playerLinksUp;
+      this.options.stats.playerLinksUp += this.links.playerLinksUp;
     }
     this.transport?.close();
   }

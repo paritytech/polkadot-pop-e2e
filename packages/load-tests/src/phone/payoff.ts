@@ -7,6 +7,7 @@
 import { Histogram } from "../histogram.js";
 import { bump } from "../stats.js";
 import { appModule, type GameSource } from "./app.js";
+import type { AppModulePath } from "./app-exports.js";
 
 export interface PayoffContext {
   gameIndex: number;
@@ -61,10 +62,6 @@ export function emptyPayoffStats(): PayoffResult {
   };
 }
 
-/** How long the wheel's story runs once it starts: lib/draw/wheel/mount.ts:292 `WHEEL_KNOWN_RUN_MS` at the pinned commit. */
-export const WHEEL_KNOWN_RUN_MS = 24_747;
-/** lib/draw/wheel/mount.ts:295 */
-const WHEEL_PROGRESS_TIMEOUT_MS = WHEEL_KNOWN_RUN_MS * 2 + 5_000;
 /** The person drags their coin into the slit this long after the wheel waits for it. */
 export const COIN_DROP_MS = 3_000;
 /** The person reads a message this long before pressing its Continue. */
@@ -76,7 +73,7 @@ export const VESSEL_LAND_MS = 2_000;
 export const ORB_FLIGHT_MS = 1_000;
 export const VESSEL_OPEN_MS = 1_500;
 export const ALBUM_CLOSE_MS = 3_000;
-/** lib/collectables/collectables-screen-deps.ts:32,35 */
+/** lib/collectables/collectables-screen-deps.ts:32,35, which the app doesn't export. */
 const PICKS_WAIT_MS = 5_000;
 const PRELOAD_GRACE_MS = 180_000;
 
@@ -297,37 +294,40 @@ export interface PayoffApp {
   devLog(tag: string, message: string, data?: unknown, level?: "info" | "warn" | "error"): void;
   addDevLogSink(sink: (entry: LogEntry) => void): () => void;
   describeError(error: unknown): string;
+  /** How long the wheel's story runs once it starts, and how long the page waits on its progress (lib/draw/wheel/mount.ts). */
+  WHEEL_KNOWN_RUN_MS: number;
+  WHEEL_PROGRESS_TIMEOUT_MS: number;
 }
 
 export async function loadPayoffApp(): Promise<PayoffApp> {
-  const modules = await Promise.all(
-    [
-      "lib/draw/draw-schedule",
-      "lib/draw/draw-screen-host",
-      "lib/draw/draw-load",
-      "lib/draw/draw-miss",
-      "lib/draw/auto-claim",
-      "lib/draw/draw-name-lookup",
-      "lib/player-names",
-      "lib/draw/payoff-runner",
-      "lib/draw/draw-idle",
-      "lib/draw/wheel/ceremony",
-      "lib/draw/wheel/names",
-      "lib/draw/wheel/rule",
-      "lib/host/contacts",
-      "lib/worker-bridge",
-      "lib/collectables-picks",
-      "lib/host/stash-picks",
-      "lib/collectables/collectables-screen-host",
-      "lib/collectables/collectables-feed",
-      "lib/game-source",
-      "lib/payoff-screen-runner",
-      "lib/collectables-reread",
-      "lib/membership/humanity-target",
-      "lib/debug/log-store",
-      "lib/host/error-detail",
-    ].map((path) => appModule<Partial<PayoffApp>>(path)),
-  );
+  const paths: AppModulePath[] = [
+    "lib/draw/draw-schedule",
+    "lib/draw/draw-screen-host",
+    "lib/draw/draw-load",
+    "lib/draw/draw-miss",
+    "lib/draw/auto-claim",
+    "lib/draw/draw-name-lookup",
+    "lib/player-names",
+    "lib/draw/payoff-runner",
+    "lib/draw/draw-idle",
+    "lib/draw/wheel/ceremony",
+    "lib/draw/wheel/names",
+    "lib/draw/wheel/rule",
+    "lib/host/contacts",
+    "lib/worker-bridge",
+    "lib/collectables-picks",
+    "lib/host/stash-picks",
+    "lib/collectables/collectables-screen-host",
+    "lib/collectables/collectables-feed",
+    "lib/game-source",
+    "lib/payoff-screen-runner",
+    "lib/collectables-reread",
+    "lib/membership/humanity-target",
+    "lib/debug/log-store",
+    "lib/host/error-detail",
+    "lib/draw/wheel/mount",
+  ];
+  const modules = await Promise.all(paths.map((path) => appModule<Partial<PayoffApp>>(path)));
   return Object.assign({}, ...modules) as PayoffApp;
 }
 
@@ -607,7 +607,9 @@ function feedReads(app: PayoffApp, gameIndex: number): CollectablesFeedReads {
  * ticket's name as the mounted stage does, waits for the person's coin, plays the story's length,
  * then offers the way on. Nobody holds the page's hold, so it never says `done`.
  */
-export function wheelStage(app: Pick<PayoffApp, "slotHex" | "winnersByRule" | "rowLabels" | "nameCache">, draw: WheelDraw, options: { held: boolean }, on: StageEvents): StageRunner {
+export function wheelStage(
+  app: Pick<PayoffApp, "slotHex" | "winnersByRule" | "rowLabels" | "nameCache" | "WHEEL_KNOWN_RUN_MS" | "WHEEL_PROGRESS_TIMEOUT_MS">,
+  draw: WheelDraw, options: { held: boolean }, on: StageEvents): StageRunner {
   // mount.ts:455-457: you are slot 0, the rest follow; a spectator's slots are the chain's
   const mine = app.slotHex(draw.mine);
   const spectator = mine === "";
@@ -621,8 +623,8 @@ export function wheelStage(app: Pick<PayoffApp, "slotHex" | "winnersByRule" | "r
   const timers: Array<() => void> = [];
   const later = (ms: number, run: () => void) => timers.push(after(ms, () => !destroyed && run()));
   const story = () => {
-    on.started?.({ progressMs: WHEEL_PROGRESS_TIMEOUT_MS });
-    later(WHEEL_KNOWN_RUN_MS, () => on.ended());
+    on.started?.({ progressMs: app.WHEEL_PROGRESS_TIMEOUT_MS });
+    later(app.WHEEL_KNOWN_RUN_MS, () => on.ended());
   };
   const play = () => {
     if (spectator) return story();
@@ -630,7 +632,7 @@ export function wheelStage(app: Pick<PayoffApp, "slotHex" | "winnersByRule" | "r
     later(COIN_DROP_MS, story);
   };
   later(0, () => {
-    on.mounted({ held, progressMs: WHEEL_PROGRESS_TIMEOUT_MS });
+    on.mounted({ held, progressMs: app.WHEEL_PROGRESS_TIMEOUT_MS });
     if (!held) play();
   });
   return {

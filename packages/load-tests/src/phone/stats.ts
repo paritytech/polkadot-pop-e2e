@@ -10,6 +10,12 @@ export class PhoneStats {
   /** The app's health probes, by where and outcome (`open healthy`, `recheck unknown timeout`), and how long each took. */
   probes: Record<string, number> = {};
   probeMs = new Histogram();
+  /** How the home screen let the phone into the game (in through the waiting room with its network check's result, or a late join), and the time from the open. */
+  handover: Record<string, number> = {};
+  handoverMs = new Histogram();
+  /** The waiting room's network checks by trigger and result, and the path probes after them by mode. */
+  waitingCheck: Record<string, number> = {};
+  pathProbe: Record<string, number> = {};
   /** The app's TURN outcomes (lib/webrtc/ice.ts `TurnOutcome`), by kind, and how long each fetch took. */
   turn: Record<string, number> = {};
   turnMs = new Histogram();
@@ -22,8 +28,14 @@ export class PhoneStats {
   report: Record<string, number> = {};
   reportMs = new Histogram();
   reportAttempts: Record<string, number> = {};
+  /** The person's taps: Person tapped, or why a planned tap was not (the turn was over, the tile not votable). */
+  taps: Record<string, number> = {};
   /** The verdicts filed, by verdict and what the bot's mesh saw of the co-player. */
   votes: Record<string, number> = {};
+  /** Phones whose app opened but whose meter on the app's statement store recorded no subscription. */
+  unmetered = 0;
+  /** Phones that ended on an error, by message, or were cut off at the leave before they finished. */
+  errors: Record<string, number> = {};
 
   /** Adds the counts of `other`, a `PhoneStats` or its JSON. */
   add(other: PhoneStats): void {

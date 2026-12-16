@@ -151,6 +151,9 @@ importers:
       '@individuality/people-chain':
         specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/individuality-people-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/sign-up':
+        specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/individuality-sign-up
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.11.4(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))
       '@jollity/game-chain':
         specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/jollity-game-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-game-chain(esbuild@0.28.2)(rxjs@7.8.2)
@@ -163,9 +166,6 @@ importers:
       '@noble/curves':
         specifier: ^2.4.0
         version: 2.4.0
-      '@parity/product-sdk-host':
-        specifier: 0.35.0
-        version: 0.35.0(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-individuality':
         specifier: 0.11.4
         version: 0.11.4(esbuild@0.28.2)(rxjs@7.8.2)

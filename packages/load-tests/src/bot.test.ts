@@ -12,8 +12,8 @@ import { AccountId } from "@polkadot-api/substrate-bindings";
 import { describe, expect, it } from "vitest";
 import { SignallingBot } from "./bot.js";
 import type { PhonesShardResult } from "./host.js";
+import { PhoneStats } from "./phone/stats.js";
 import { playerFromSecret, type Player } from "./keys.js";
-import { PROFILES, type SignallingProfile } from "./profile.js";
 import { DEFAULT_THRESHOLDS, summarizeStep } from "./report.js";
 import { SignallingStats } from "./stats.js";
 import { sleep } from "./time.js";
@@ -80,55 +80,16 @@ const playersOf = (count: number) => Array.from({ length: count }, (_, index) =>
 const secretsOf = (players: Player[]) => new Map(players.map((player) => [player.address, p256.utils.randomSecretKey()]));
 
 // The bots are what a load test puts on the statement store, so they must link through the app's
-// transport as phones do, also with a co-player that opens the room after the others.
+// transport as phones do.
 describe("SignallingBot", () => {
-  it("links every co-player in one room through the app's transport", { timeout: 30_000 }, async () => {
-    const memory = new MemoryStore();
-    const stats = new SignallingStats();
-    const players = playersOf(3);
-    const secrets = secretsOf(players);
-    const game = { room: "g1", bots: new Set(players.map((player) => player.address)) };
-    const bots = players.map(
-      (player) =>
-        new SignallingBot({
-          self: player.address,
-          roster: players.filter((other) => other !== player).map((other) => other.address),
-          namespace: "bot-test",
-          profile: PROFILES.jollity,
-          stats,
-          window: { start: 0, end: Number.MAX_SAFE_INTEGER },
-          linkFailureShare: 0,
-          game,
-          appTransport: appTransport(memory, player, "bot-test", secrets),
-        }),
-    );
-    const [late, ...early] = bots;
-    for (const bot of early) bot.open();
-    // Real time: the transport seals and deflates with the platform's WebCrypto and streams,
-    // which fake timers don't drive. Links form within about 3 s of its debounces.
-    await sleep(3_000);
-    // The late player subscribes after the others sent their first statements, so it links only
-    // through what the store still contains for it.
-    late.open();
-    await sleep(5_000);
-    for (const bot of bots) await bot.close();
-    for (const bot of bots) bot.leave();
-
-    expect(stats.links).toBe(6);
-    expect(stats.linksUp).toBe(6);
-    // One presence channel per phone and one per phone and co-player, and the offers in them deflated and sealed.
-    expect(new Set(memory.submitted.map((wire) => wire.channel)).size).toBe(3 + 6);
-    expect(memory.submitted.some((wire) => wire.data.startsWith("0x01"))).toBe(true);
-    expect(memory.submitted.some((wire) => Buffer.from(wire.data.slice(2), "hex").toString().includes("a=fingerprint"))).toBe(false);
-  });
-
   // 12 bots are the fewest whose two rounds of 6 seat every bot with new co-players in round 2.
   it("plays video to the current group over real peer connections set up through the transport", { timeout: 60_000 }, async () => {
     const memory = new MemoryStore();
     const stats = new SignallingStats();
     const groups = new VideoGroups();
     const video = groups.stunOnly;
-    const profile: SignallingProfile = { ...PROFILES.jollity, preconnectMs: 6_000, roundMs: 5_000, breakMs: 1_000 };
+    // The room opens 6 s before a 5 s first round; the second round's group takes the camera after it.
+    const secondRoundAfterMs = 11_000;
     const players = playersOf(12);
     const secrets = secretsOf(players);
     const game = { room: "g1", bots: new Set(players.map((player) => player.address)) };
@@ -140,16 +101,14 @@ describe("SignallingBot", () => {
     const bots = players.map((player, index) => {
       const rounds = [
         { activeFrom: roomOpenAt, group: matesOf(index, 0) },
-        { activeFrom: roomOpenAt + profile.preconnectMs + profile.roundMs, group: matesOf(index, 1) },
+        { activeFrom: roomOpenAt + secondRoundAfterMs, group: matesOf(index, 1) },
       ];
       return new SignallingBot({
         self: player.address,
         roster: [...new Set(rounds.flatMap(({ group }) => group))],
         namespace: "video-test",
-        profile,
         stats,
         window: { start: 0, end: Number.MAX_SAFE_INTEGER },
-        linkFailureShare: 0,
         game,
         appTransport: appTransport(memory, player, "video-test", secrets),
         video: {
@@ -189,13 +148,15 @@ describe("SignallingBot", () => {
       players: players.length,
       shard: { index: 0, count: 1 },
       target: "memory",
-      profile,
       window: { start: 0, end: Number.MAX_SAFE_INTEGER },
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: 0, p99: 0, max: 0 },
       hosts: { processes: players.length, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0 },
+      missingResults: 0,
       video: groups,
+      phones: new PhoneStats(),
+      payoff: {},
     };
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as PhonesShardResult], DEFAULT_THRESHOLDS);
     console.log(videoMarkdown("memory", [{ players: players.length, video: summary.video! }]));

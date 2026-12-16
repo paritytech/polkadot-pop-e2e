@@ -1,28 +1,24 @@
-import { RECOVERY_GRACE_MS } from "@jollity/statement-core";
+import { appModule } from "./phone/app.js";
 import { bump } from "./stats.js";
 
-/** The seat's Can't-connect budget (jollity-app `lib/webrtc/seat-state.ts`). */
-const RECONNECT_BUDGET_MS = 20_000;
+interface SupervisorTiming {
+  SUPERVISOR_TIMING: {
+    answerWaitMs: number;
+    presenceFreshMs: number;
+    dropChaseMs: number;
+    disconnectGraceMs: number;
+    initialTimeoutMs: number;
+    negotiationQuietMs: number;
+    connectedWithoutChannelMs: number;
+    restartTries: number;
+    gatherStallMs: number;
+  };
+  SUPERVISE_MS: number;
+  nextAttemptWaitMs(failCount: number, restartedIce: boolean): number;
+}
 
-/** The app's link supervisor timings (jollity-app `lib/webrtc/supervisor-timing.ts`). */
-export const RECOVERY = {
-  superviseMs: 3_000,
-  initialTimeoutMs: 18_000,
-  answerWaitMs: 30_000,
-  disconnectGraceMs: 2_000,
-  presenceFreshMs: 45_000,
-  dropChaseMs: RECOVERY_GRACE_MS,
-  negotiationQuietMs: 15_000,
-  backoffBaseMs: 3_000,
-  backoffMaxMs: 20_000,
-  restartTries: 1,
-  restartRebuildAfterMs: 2_500,
-  connectedWithoutChannelMs: RECONNECT_BUDGET_MS + 3_000,
-  gatherStallMs: 5_000,
-} as const;
-
-/** How long after an attempt the next may come: 3, 6, 12, then 20 s. */
-export const backoffMs = (failCount: number): number => Math.min(RECOVERY.backoffBaseMs * 2 ** failCount, RECOVERY.backoffMaxMs);
+/** The app's link supervisor timings (lib/webrtc/supervisor-timing.ts). */
+const { SUPERVISOR_TIMING: RECOVERY, SUPERVISE_MS, nextAttemptWaitMs } = await appModule<SupervisorTiming>("lib/webrtc/supervisor-timing");
 
 export type ConnectionState = "connecting" | "connected" | "disconnected" | "failed";
 
@@ -115,8 +111,7 @@ export function decideRecovery(peer: PeerRecovery, now: number, snapshot: LinkSn
   // After the one ICE restart of a link still down, the rebuild comes at the next sweep.
   const restartedStillDown =
     peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.disconnectedAt <= peer.lastAttemptAt && peer.lastAttemptAt === peer.restartAt;
-  const waitMs = restartedStillDown && peer.failCount === RECOVERY.restartTries ? RECOVERY.restartRebuildAfterMs : backoffMs(peer.failCount);
-  const nextAttemptAt = after(peer.lastAttemptAt, waitMs);
+  const nextAttemptAt = after(peer.lastAttemptAt, nextAttemptWaitMs(peer.failCount, restartedStillDown));
   const backedOff = nextAttemptAt === null || now >= nextAttemptAt;
   if (snapshot.state === "connected") {
     const neverOpened = snapshot.mediaSeen === false && !snapshot.laneOpen && reached(after(peer.upAt, RECOVERY.connectedWithoutChannelMs));
@@ -177,7 +172,7 @@ export class LinkRecovery {
 
   open(peers: Array<{ peer: string; initiator: boolean }>): void {
     for (const { peer, initiator } of peers) this.peers.set(peer, peerRecovery(initiator, this.now()));
-    this.timer = setInterval(() => this.sweep(), RECOVERY.superviseMs);
+    this.timer = setInterval(() => this.sweep(), SUPERVISE_MS);
   }
 
   close(): void {
