@@ -139,14 +139,16 @@ export function isFollowedGame(game: PalletGame, signedUp: boolean, now: number,
 
 /**
  * The game the sign-up job signs `players` up to, once one of them is signed up and the
- * game hasn't started, by `isFollowedGame`. Fails after `timeoutMs`, also when the chain stops
- * answering, with the last failed check's error.
+ * game hasn't started, by `isFollowedGame`. Fails once the chain's clock passes `gameAt` with
+ * none of them signed up to it (the sign-up job failed: no game is left to wait for), and after
+ * `timeoutMs`, also when the chain stops answering, with the last failed check's error.
  */
 export async function waitForSignUp(target: Target, players: Player[], gameAt: number | undefined, timeoutMs: number): Promise<PalletGame> {
   let { client, engine } = connectPeople(target);
   const until = Date.now() + timeoutMs;
   let lastError: string | undefined;
   let reported: number | undefined;
+  let chainNow = 0;
   try {
     for (;;) {
       try {
@@ -155,6 +157,7 @@ export async function waitForSignUp(target: Target, players: Player[], gameAt: n
           30_000,
           "sign-up check",
         );
+        chainNow = now;
         const signedUp = rows.some((row) => row?.registered);
         if (game && isFollowedGame(game, signedUp, now, gameAt)) return game;
         if (game && signedUp && gameAt !== undefined && reported !== game.index) {
@@ -166,6 +169,9 @@ export async function waitForSignUp(target: Target, players: Player[], gameAt: n
         console.warn(`[host] ${lastError}; reconnecting`);
         client.destroy();
         ({ client, engine } = connectPeople(target));
+      }
+      if (gameAt !== undefined && chainNow >= gameAt) {
+        throw new Error(`none of this machine's bots was signed up to the game at ${iso(gameAt)}, which has started`);
       }
       if (Date.now() > until) {
         const cause = lastError ? `; last check failed: ${lastError}` : "";

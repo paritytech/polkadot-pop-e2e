@@ -90,13 +90,11 @@ export function summarizeStep(results: PhonesShardResult[], thresholds: Threshol
     }
   }
   const hosts = mergeHosts(results.map((result) => result.hosts));
-  const videoResults = results.flatMap((result) => (result.video ? [result.video] : []));
-  let video: VideoGroupSummaries | null = null;
-  if (videoResults.length > 0) {
-    const groups = new VideoGroups();
-    for (const result of videoResults) groups.add(result);
-    video = summarizeVideoGroups(groups);
-  }
+  const groups = new VideoGroups();
+  for (const result of results) groups.add(result.video);
+  const video = summarizeVideoGroups(groups);
+  const missingResults = results.reduce((sum, result) => sum + result.missingResults, 0);
+  const unmetered = results.reduce((sum, result) => sum + result.phones.unmetered, 0);
 
   const findings: string[] = [];
   const submitTotal = total(stats.submits);
@@ -122,6 +120,10 @@ export function summarizeStep(results: PhonesShardResult[], thresholds: Threshol
   if (stats.playerLinks > 0) notes.push(`links to real players: ${stats.playerLinksUp} of ${stats.playerLinks} up when the game ended`);
   if (total(stats.recoveries) > 0) notes.push(`link recovery: ${countsText(stats.recoveries)}`);
   if (total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
+  // A phone without a result is missing from every count below, so its losses can't show.
+  if (missingResults > 0) findings.push(`phones: ${missingResults} of ${hosts.processes} wrote no result`);
+  // Their statements are missing from the delivery counts, so a loss among them can't show.
+  if (unmetered > 0) findings.push(`phones: ${unmetered} opened the app with no subscription on the meter`);
   if (stats.linksUp < stats.links) findings.push(`signalling: ${stats.links - stats.linksUp} of ${stats.links} links not up when the game ended`);
   if (submitTotal > 0 && submitFailures / submitTotal > thresholds.maxSubmitFailureRate) {
     findings.push(`submit: ${submitFailures}/${submitTotal} not accepted`);
@@ -317,6 +319,8 @@ export interface PhonesSummary {
   signUp: SummedSection | null;
   phones: SummedSection | null;
   payoff: SummedSection | null;
+  /** Phones whose host wrote no result, summed over machines; null without phone results. */
+  missingResults: number | null;
   outcomes: GameOutcomes | null;
 }
 
@@ -340,6 +344,7 @@ export function phonesMarkdown(target: string, summary: PhonesSummary): string {
     "",
     ...block(`Sign-up taps, ${summary.signUpMachines} machines:`, summary.signUp),
     ...block("Game, as the bots' apps saw it:", summary.phones),
+    ...(summary.missingResults ? [`${summary.missingResults} phones wrote no result; the game and after-game sections leave them out.`, ""] : []),
     ...block("After the game, as the bots' apps saw it:", summary.payoff),
     ...(summary.outcomes ? outcomeLines(summary.outcomes, summary.players) : ["On chain: no chain result.", ""]),
   ].join("\n");
@@ -379,6 +384,7 @@ export async function writeSummary(dir: string, thresholds: Thresholds): Promise
       signUp: sum(machineSignUps.map((result) => result.signUp)),
       phones: sum(hosts.map((result) => result.phones)),
       payoff: sum(hosts.map((result) => result.payoff)),
+      missingResults: hosts.length > 0 ? hosts.reduce((count, result) => count + result.missingResults, 0) : null,
       outcomes: chains.find((chain) => chain.players === players)?.outcomes ?? null,
     };
   });

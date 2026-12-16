@@ -32,14 +32,29 @@ describe("readReported", () => {
     vi.useRealTimers();
   });
 
-  // The pallet resets the rows once it processes them after Reporting, so a later read shows no reports.
-  it("counts the reports of the last block read while the game was in Reporting", async () => {
+  // The pallet resets the rows once it processes them after Reporting, so a later read shows no reports;
+  // reports included after the last read still count, at the last block in Reporting.
+  it("counts the reports of the last block in Reporting, walking back from the first read past it", async () => {
     vi.useFakeTimers();
-    const hashes = ["0x1", "0x2", "0x3"];
-    const client = { getBestBlocks: async () => [{ hash: hashes.shift()! }] } as unknown as Pick<PolkadotClient, "getBestBlocks">;
+    const best = [
+      { hash: "0x1", number: 1 },
+      { hash: "0x2", number: 2 },
+      { hash: "0x5", number: 5 },
+    ];
+    const parents: Record<string, string> = { "0x5": "0x4", "0x4": "0x3", "0x3": "0x2" };
+    const client = {
+      getBestBlocks: async () => [best.shift()!],
+      getBlockHeader: async (hash: string) => ({ parentHash: parents[hash] }),
+    } as unknown as Pick<PolkadotClient, "getBestBlocks" | "getBlockHeader">;
     const api = rowsApi(
-      { "0x1": "Reporting", "0x2": "Reporting", "0x3": "PlayerProcess" },
-      { "0x1": [{ sent_report: true }, { sent_report: false }], "0x2": [{ sent_report: true }, { sent_report: true }], "0x3": [undefined, undefined] },
+      { "0x1": "Reporting", "0x2": "Reporting", "0x3": "Reporting", "0x4": "PlayerProcess", "0x5": "PlayerProcess" },
+      {
+        "0x1": [{ sent_report: false }, { sent_report: false }],
+        "0x2": [{ sent_report: true }, { sent_report: false }],
+        "0x3": [{ sent_report: true }, { sent_report: true }],
+        "0x4": [undefined, undefined],
+        "0x5": [undefined, undefined],
+      },
     );
     const reading = readReported(client, api, [player, otherPlayer], 7, Date.now() + 60_000);
     await vi.advanceTimersByTimeAsync(20_000);

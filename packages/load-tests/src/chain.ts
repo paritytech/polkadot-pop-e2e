@@ -98,18 +98,33 @@ export async function readSignUps(api: PeopleApi, players: Player[]): Promise<nu
 
 /**
  * How many of `players` have a report counted in game `gameIndex`: their `sent_report` at the
- * last best block read while the game was in Reporting there, read every `REPORT_READ_EVERY_MS`
- * until it isn't, since the pallet resets the rows once it processes them. Null when no read in
- * Reporting succeeded by `until`.
+ * last block in Reporting, since the pallet resets the rows once it processes them. The run reads
+ * the best block every `REPORT_READ_EVERY_MS`; once the game has left Reporting there, it walks
+ * back through parent blocks to the last one still in Reporting, so reports included after the
+ * last read count too. Null when no read in Reporting succeeded by `until`.
  */
-export async function readReported(client: Pick<PolkadotClient, "getBestBlocks">, api: PeopleApi, players: Player[], gameIndex: number, until: number): Promise<number | null> {
+export async function readReported(client: Pick<PolkadotClient, "getBestBlocks" | "getBlockHeader">, api: PeopleApi, players: Player[], gameIndex: number, until: number): Promise<number | null> {
+  const countAt = async (hash: string) => (await readPlayerRows(api, players, hash)).filter((row) => row?.sent_report).length;
+  const inReporting = async (hash: string) => {
+    const game = await withTimeout(api.query.Game.Game.getValue({ at: hash }), STATE_READ_MS, "game read");
+    return game?.index === gameIndex && game.state.type === "Reporting";
+  };
   let reported: number | null = null;
+  let lastRead: number | undefined;
   while (Date.now() < until) {
     try {
       const [best] = await withTimeout(client.getBestBlocks(), STATE_READ_MS, "best block read");
-      const game = await withTimeout(api.query.Game.Game.getValue({ at: best.hash }), STATE_READ_MS, "game read");
-      if (game?.index !== gameIndex || game.state.type !== "Reporting") return reported;
-      reported = (await readPlayerRows(api, players, best.hash)).filter((row) => row?.sent_report).length;
+      if (!(await inReporting(best.hash))) {
+        if (lastRead === undefined) return reported;
+        // Back from the best block to the last block in Reporting, which the last read may have missed.
+        for (let hash = best.hash, number = best.number; number - 1 > lastRead; number--) {
+          hash = (await withTimeout(client.getBlockHeader(hash), STATE_READ_MS, "block header read")).parentHash;
+          if (await inReporting(hash)) return await countAt(hash);
+        }
+        return reported;
+      }
+      reported = await countAt(best.hash);
+      lastRead = best.number;
     } catch (error) {
       console.warn(`[report] ${(error as Error).message}`);
     }
