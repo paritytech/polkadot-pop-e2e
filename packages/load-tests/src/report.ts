@@ -1,12 +1,12 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { QuantileSummary } from "./histogram.js";
+import { Histogram, type QuantileSummary } from "./histogram.js";
 import type { Sample } from "./prometheus.js";
-import type { ChainResult } from "./chain.js";
+import type { ChainResult, GameOutcomes } from "./chain.js";
 import type { ClaimResult } from "./claim.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
 import type { HostUsage, SignallingShardResult } from "./signalling.js";
-import { STALL_MS, SignallingStats, bump, creditedDeliveries, total } from "./stats.js";
+import { STALL_MS, SignallingStats, bump, creditedDeliveries, sumSections, total, type CountSection, type SummedSection } from "./stats.js";
 import { summarizeVideoGroups, videoFindings, videoMarkdown, type VideoGroupSummaries } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
 import { iso } from "./time.js";
@@ -340,7 +340,21 @@ export function claimMarkdown(claim: ClaimResult, players: number, gameIndex: nu
   ].join("\n");
 }
 
-/** One chain game's result: the timeline of its phases, the transaction bursts, the People blocks of each phase. */
+/** What the chain shows of the lite bots' game, as Markdown lines. */
+function outcomeLines(outcomes: GameOutcomes, players: number): string[] {
+  const count = (value: number | null) => value ?? "–";
+  const { draw, credits } = outcomes;
+  return [
+    `On chain: ${count(outcomes.signedUp)} of ${players} bots signed up, ${count(outcomes.reported)} reports counted, ${count(outcomes.attended)} bots attended.`,
+    draw ? `Prize draw: ${draw.draws} draws, ${draw.tickets} bot tickets, ${draw.claimed} of ${draw.wins} bot wins claimed ${seconds(draw.claimWaitMs)} after the winners were drawn.` : "Prize draw: –",
+    credits
+      ? `NFT credits: ${credits.awarded} awarded, ${credits.claimable} claimable, ${credits.claimed} claimed by the worker or the stash ${seconds(credits.claimWaitMs)} after the game.`
+      : "NFT credits: –",
+    "",
+  ];
+}
+
+/** One chain game's result: the timeline of its phases, the transaction bursts or what the lite bots did, the People blocks of each phase. */
 export function chainMarkdown(result: ChainResult): string {
   const durations = result.timeline.slice(1).map((entry, i) => `${result.timeline[i].state} ${seconds(entry.at - result.timeline[i].at)}`);
   return [
@@ -355,18 +369,11 @@ export function chainMarkdown(result: ChainResult): string {
     result.findings.length > 0 ? result.findings.map((finding) => `- ${finding}`).join("\n") : "- every sign-up, report and claim was in",
     "",
     ...(result.capacity.length > 0 ? [`**Capacity:** ${result.capacity.join("; ")}.`, ""] : []),
-    ...BURST_HEADER,
-    phaseRow("sign-up", result.signUp),
-    phaseRow("report", result.report),
-    ...(result.claim ? [phaseRow("NFT claim", result.claim.burst)] : []),
-    "",
-    ...(result.claim ? claimLines(result.claim) : []),
-    ...(result.lite
-      ? [
-          `Lite sign-up: binds this run made ${JSON.stringify(result.lite.binds)} in ${seconds(result.lite.bindMs)}; ${result.lite.withDeposit} of ${result.players} lite bots have a deposit reserved after signing up.`,
-          "",
-        ]
+    ...(result.signUp || result.report
+      ? [...BURST_HEADER, phaseRow("sign-up", result.signUp), phaseRow("report", result.report), ...(result.claim ? [phaseRow("NFT claim", result.claim.burst)] : []), ""]
       : []),
+    ...(result.claim ? claimLines(result.claim) : []),
+    ...(result.outcomes ? outcomeLines(result.outcomes, result.players) : []),
     ...(result.draw
       ? [
           `Prize draw entries: ${result.draw.entries} sign-ups entered, the others didn't ${JSON.stringify(result.draw.skips)} (\`not-member-yet\`: the game can't make the player a member, so the app leaves the ticket out).`,
@@ -388,27 +395,101 @@ export function chainMarkdown(result: ChainResult): string {
   ].join("\n");
 }
 
-/** Merges every shard result file in `dir` into `summary.json` and `summary.md`; returns the markdown. */
+/** The sections a host shard result carries for lite bots: src/phone/stats.ts `PhoneStats` and src/phone/payoff.ts's per-bot results summed. */
+interface PhoneSections {
+  phones?: CountSection;
+  payoff?: CountSection;
+}
+
+/** A `load signup` machine's result: its bots' Register taps, summed. */
+interface SignUpShardResult {
+  layer: "signup";
+  target: string;
+  players: number;
+  shard: { index: number; count: number };
+  signUp: CountSection;
+}
+
+/** One run's phones with `players` lite bots: every machine's sections summed, and what the chain shows of them. */
+export interface PhonesSummary {
+  players: number;
+  signUpMachines: number;
+  signUp: SummedSection | null;
+  phones: SummedSection | null;
+  payoff: SummedSection | null;
+  outcomes: GameOutcomes | null;
+}
+
+/** A summed section as Markdown lines: each field's counts by key, or a histogram's quantiles. */
+function sectionLines(section: SummedSection): string[] {
+  return Object.entries(section).map(([field, value]) => {
+    if (typeof value === "number") return `- ${field}: ${value}`;
+    if (value instanceof Histogram) {
+      const { count, p50, p95, max } = value.summary();
+      return `- ${field}: p50 / p95 / max ${[p50, p95, max].map((ms) => (ms === null ? "–" : seconds(ms))).join(" / ")} of ${count}`;
+    }
+    return `- ${field}: ${Object.entries(value).map(([key, count]) => `${key} ${count}`).join(", ") || "–"}`;
+  });
+}
+
+/** The phones' summary as Markdown: what the bots' hosts recorded next to what the chain shows. */
+export function phonesMarkdown(target: string, summary: PhonesSummary): string {
+  const block = (title: string, section: SummedSection | null) => (section ? [title, "", ...sectionLines(section), ""] : []);
+  return [
+    `### Phones with ${summary.players} lite bots on ${target}`,
+    "",
+    ...block(`Sign-up taps, ${summary.signUpMachines} machines:`, summary.signUp),
+    ...block("Game, as the bots' apps saw it:", summary.phones),
+    ...block("After the game, as the bots' apps saw it:", summary.payoff),
+    ...(summary.outcomes ? outcomeLines(summary.outcomes, summary.players) : ["On chain: no chain result.", ""]),
+  ].join("\n");
+}
+
+/**
+ * Merges every result file in `dir` into `summary.json` and `summary.md`; returns the markdown.
+ * Signalling and host shard results make a step each; lite bots' sign-up and phone sections are
+ * summed over machines and shown with the chain's read of the same game.
+ */
 export async function writeSummary(dir: string, thresholds: Thresholds): Promise<string> {
-  const files = (await readdir(dir)).filter((file) => /^(signalling|host)\.n\d+\.shard\d+\.json$/.test(file));
-  if (files.length === 0) throw new Error(`no signalling or host results in ${dir}`);
-  const byStep = new Map<string, SignallingShardResult[]>();
-  for (const file of files) {
-    const result = JSON.parse(await readFile(join(dir, file), "utf8")) as SignallingShardResult;
+  const files = await readdir(dir);
+  const readJson = async <T>(file: string) => JSON.parse(await readFile(join(dir, file), "utf8")) as T;
+  const byStep = new Map<string, Array<SignallingShardResult & PhoneSections>>();
+  for (const file of files.filter((name) => /^(signalling|host)\.n\d+\.shard\d+\.json$/.test(name))) {
+    const result = await readJson<SignallingShardResult & PhoneSections>(file);
     const key = `${result.layer}/${result.players}`;
     byStep.set(key, [...(byStep.get(key) ?? []), result]);
   }
+  const signUps = await Promise.all(files.filter((name) => /^signup\.n\d+\.shard\d+\.json$/.test(name)).map((file) => readJson<SignUpShardResult>(file)));
+  const chains = await Promise.all(files.filter((name) => /^chain\.n\d+\.json$/.test(name)).map((file) => readJson<ChainResult>(file)));
+  const target = byStep.values().next().value?.[0].target ?? signUps[0]?.target ?? chains[0]?.target;
+  if (target === undefined) throw new Error(`no signalling, host, sign-up or chain results in ${dir}`);
+
   const steps = [...byStep.values()].sort((a, b) => a[0].players - b[0].players).map((results) => summarizeStep(results, thresholds));
-  const target = byStep.values().next().value![0].target;
-  const text = (["signalling", "host"] as const)
+  const stepsText = (["signalling", "host"] as const)
     .map((layer) => steps.filter((step) => step.layer === layer))
     .filter((layerSteps) => layerSteps.length > 0)
     .map((layerSteps) => {
       const withVideo = layerSteps.flatMap((step) => (step.video ? [{ players: step.players, video: step.video }] : []));
       return [stepsMarkdown(target, layerSteps), ...(withVideo.length > 0 ? [videoMarkdown(target, withVideo)] : [])].join("\n");
-    })
-    .join("\n");
-  await writeFile(join(dir, "summary.json"), JSON.stringify({ target, thresholds, steps }, null, 2));
+    });
+
+  const hostResults = [...byStep.values()].flat().filter((result) => result.phones || result.payoff);
+  const phoneCounts = [...new Set([...signUps.map((result) => result.players), ...hostResults.map((result) => result.players), ...chains.filter((chain) => chain.outcomes).map((chain) => chain.players)])];
+  const phones = phoneCounts.sort((a, b) => a - b).map((players): PhonesSummary => {
+    const machineSignUps = signUps.filter((result) => result.players === players);
+    const hosts = hostResults.filter((result) => result.players === players);
+    const sum = (sections: Array<CountSection | undefined>) => (sections.some(Boolean) ? sumSections(sections.filter((section) => section !== undefined)) : null);
+    return {
+      players,
+      signUpMachines: machineSignUps.length,
+      signUp: sum(machineSignUps.map((result) => result.signUp)),
+      phones: sum(hosts.map((result) => result.phones)),
+      payoff: sum(hosts.map((result) => result.payoff)),
+      outcomes: chains.find((chain) => chain.players === players)?.outcomes ?? null,
+    };
+  });
+  const text = [...stepsText, ...phones.map((summary) => phonesMarkdown(target, summary))].join("\n");
+  await writeFile(join(dir, "summary.json"), JSON.stringify({ target, thresholds, steps, phones }, null, 2));
   await writeFile(join(dir, "summary.md"), text);
   return text;
 }

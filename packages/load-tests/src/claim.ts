@@ -155,6 +155,8 @@ interface CreditsRead {
   player: Player;
   credits: GameCredits;
   claims: Array<Claim & { hash: string }>;
+  /** Every credit of the game with a place in its award block's tree, claimed or not. */
+  leaves: Claim[];
 }
 
 /** Whether an award block's leaf ledger, a bit per leaf, marks `leafIndex` claimed. */
@@ -207,6 +209,98 @@ async function readChestCollections(chain: ClaimsChain, target: Target): Promise
   }
 }
 
+type CreditsGame = { kind: "live"; sinceBlock: number } | { kind: "ended" };
+
+/**
+ * `player`'s credits of game `gameIndex`, read as the app's `readGameCredits` reads them and
+ * counted as it counts, except that a credit with no root counts only from the game's reports on:
+ * an earlier award block whose every credit was claimed loses its tree, and its credits read as
+ * rootless too. A live game names the People block of its first report.
+ */
+function readGameCredits(reader: ClaimsChain, player: Player, gameIndex: number, game: CreditsGame): Promise<CreditsRead> {
+  return retry(CREDITS_READ_ATTEMPTS, 0, async () => {
+    const read = getClaims(reader, { claimant: { tag: "Account", address: player.address }, individualityAt: "best", signal: AbortSignal.timeout(CREDITS_READ_MS) });
+    const result = await withTimeout(read, CREDITS_READ_MS, `claims of ${player.address}`);
+    if (!result.ok) throw new Error(`claims of ${player.address}: ${result.error.message}`);
+    const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || (game.kind === "live" && claim.awardBlock >= game.sinceBlock));
+    const claims = runClaims.filter((claim): claim is Claim & { hash: string } => claim.gameIndex === gameIndex && claim.state === "claimable" && claim.hash !== null);
+    return { player, credits: gameCredits(runClaims, gameIndex, true), claims, leaves: runClaims.filter((claim) => claim.gameIndex === gameIndex && claim.leafIndex !== null) };
+  });
+}
+
+/** Lanes of a People and an Asset Hub connection each, for the players' credit reads. */
+function openCreditReaders(target: Target) {
+  return Array.from({ length: CREDITS_READ_CONNECTIONS }, () => {
+    const readerPeople = connectPeople(target);
+    const readerAssetHub = connectAssetHub(target);
+    return { readerPeople, readerAssetHub, reader: claimsChain(readerPeople.appClient, readerAssetHub.client) };
+  });
+}
+
+/** What the chain shows of the NFT credits an ended game awarded the bots, read without signing. */
+export interface CreditsOutcome {
+  /** Credits the game awarded the bots, as the app counts a game's credits. */
+  awarded: number;
+  /** Of those, the ones with a root on Asset Hub, which a claim can spend. */
+  claimable: number;
+  /** Of the claimable ones, the ones claimed, by whoever claimed them, when the wait ended. */
+  claimed: number;
+  /** From the first read until the last credit was claimed, or the wait ended. */
+  claimWaitMs: number;
+  /** Bots whose credits weren't read, by error. */
+  unread: Record<string, number>;
+}
+
+/** How long the run waits for the bots' credits to be claimed: by the Jollity worker after the collectables' Continue, or by the stash. */
+const CREDIT_CLAIM_WAIT_MS = 900_000;
+
+/**
+ * The credits ended game `gameIndex` awarded `players`, then how many of them are claimed, read
+ * again until every one is or the wait ends. Claimed credits are read from Asset Hub's leaf
+ * ledger: once every leaf of an award block is claimed Asset Hub deletes its tree, and `getClaims`
+ * then shows the block's credits as earned in no game.
+ */
+export async function observeCredits(target: Target, players: Player[], gameIndex: number): Promise<CreditsOutcome> {
+  const { client, api } = connectAssetHub(target);
+  const readers = openCreditReaders(target);
+  const unread: Record<string, number> = {};
+  try {
+    const reads = (
+      await readInLanes(players, readers, ({ reader }, player) =>
+        readGameCredits(reader, player, gameIndex, { kind: "ended" }).catch((error: Error) => {
+          bump(unread, error.message.replace(player.address, "<bot>"));
+          return undefined;
+        }),
+      )
+    ).filter((read) => read !== undefined);
+    const awarded = reads.reduce((sum, read) => sum + read.credits.total, 0);
+    const leaves = reads.flatMap((read) => read.leaves);
+    const blocks = [...new Set(leaves.map((leaf) => leaf.awardBlock))];
+    const readClaimed = async () => {
+      const ledgers = await withTimeout(api.query.NftClaims.ClaimedLeaves.getValues(blocks.map((block) => [block]), { at: "best" }), CHAIN_READ_MS, "claimed leaves read");
+      const ledgerOf = new Map(blocks.map((block, position) => [block, ledgers[position]]));
+      return leaves.filter((leaf) => leafClaimed(ledgerOf.get(leaf.awardBlock), leaf.leafIndex!)).length;
+    };
+    const started = Date.now();
+    let claimed = await readClaimed();
+    while (claimed < leaves.length && Date.now() - started < CREDIT_CLAIM_WAIT_MS) {
+      await sleep(30_000);
+      claimed = await readClaimed().catch((error: Error) => {
+        console.warn(`[credits] ${error.message}`);
+        return claimed;
+      });
+    }
+    console.log(`[credits] game ${gameIndex}: ${claimed} of ${leaves.length} claimable credits claimed, ${awarded} awarded to ${reads.length} bots read`);
+    return { awarded, claimable: leaves.length, claimed, claimWaitMs: Date.now() - started, unread };
+  } finally {
+    client.destroy();
+    for (const { readerPeople, readerAssetHub } of readers) {
+      readerPeople.client.destroy();
+      readerAssetHub.client.destroy();
+    }
+  }
+}
+
 /**
  * Waits for the credits game `gameIndex` awarded the players to arrive on Asset Hub, counted as
  * the app counts them, then has every player claim its own one at a time, each into the
@@ -219,32 +313,15 @@ export async function claimCredits(
   people: AppPeopleClient,
   players: Player[],
   gameIndex: number,
-  game: { kind: "live"; sinceBlock: number } | { kind: "ended" },
+  game: CreditsGame,
   connections: number,
   pool: SigningPool,
 ): Promise<ClaimResult> {
   const { client, api } = connectAssetHub(target);
   const chain = claimsChain(people, client);
-  const readers = Array.from({ length: CREDITS_READ_CONNECTIONS }, () => {
-    const readerPeople = connectPeople(target);
-    const readerAssetHub = connectAssetHub(target);
-    return { readerPeople, readerAssetHub, reader: claimsChain(readerPeople.appClient, readerAssetHub.client) };
-  });
+  const readers = openCreditReaders(target);
   const started = Date.now();
-  // The read the app's `readGameCredits` makes, counted as it counts, except that a credit with no
-  // root counts only from the game's reports on: an earlier award block whose every credit was
-  // claimed loses its tree, and its credits read as rootless too.
-  const readCredits = (reader: ClaimsChain, player: Player): Promise<CreditsRead> =>
-    retry(CREDITS_READ_ATTEMPTS, 0, async () => {
-      const read = getClaims(reader, { claimant: { tag: "Account", address: player.address }, individualityAt: "best", signal: AbortSignal.timeout(CREDITS_READ_MS) });
-      const result = await withTimeout(read, CREDITS_READ_MS, `claims of ${player.address}`);
-      if (!result.ok) throw new Error(`claims of ${player.address}: ${result.error.message}`);
-      const runClaims = result.value.claims.filter((claim) => claim.gameIndex !== null || (game.kind === "live" && claim.awardBlock >= game.sinceBlock));
-      const claims = runClaims.filter(
-        (claim): claim is Claim & { hash: string } => claim.gameIndex === gameIndex && claim.state === "claimable" && claim.hash !== null,
-      );
-      return { player, credits: gameCredits(runClaims, gameIndex, true), claims };
-    });
+  const readCredits = (reader: ClaimsChain, player: Player) => readGameCredits(reader, player, gameIndex, game);
   const readPlayers = (selected: Player[]) => readInLanes(selected, readers, ({ reader }, player) => readCredits(reader, player));
   const countCredits = (reads: CreditsRead[]) => {
     const sum = (pick: (credits: GameCredits) => number) => reads.reduce((total, read) => total + pick(read.credits), 0);

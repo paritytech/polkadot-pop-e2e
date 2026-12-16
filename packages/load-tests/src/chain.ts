@@ -1,18 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Enum, type PolkadotClient } from "polkadot-api";
 import { clearGames } from "@pop-e2e/chain-tests/src/lib/game-fork.js";
 import { fromPapi, groupSeats, reportTx, type ReportVote } from "@parity/product-sdk-individuality";
 import type { GameEngine } from "@jollity/protocol/src/engine";
 import { GROUP_READ_MS, readGroups, waitForGroups } from "./chain-seats.js";
 import { followBlockLoad, stateLabel, type BlockFollower, type BlockLoad } from "./block-load.js";
-import { accountSigner, submitBurst, summarizeBurst, type BurstSummary } from "./burst.js";
+import { accountSigner, submitBurst, summarizeBurst, type Burst, type BurstSummary } from "./burst.js";
 import { readProposals, type Proposal } from "./collator-log.js";
-import { claimCredits, type ClaimResult } from "./claim.js";
-import { buildDraw, claimDrawPrizes, GAME_AIRDROP_SOURCE, type DrawResult } from "./draw.js";
+import { claimCredits, observeCredits, type ClaimResult, type CreditsOutcome } from "./claim.js";
+import { buildDraw, claimDrawPrizes, GAME_AIRDROP_SOURCE, observeDraws, type DrawOutcome, type DrawResult } from "./draw.js";
 import {
   ALREADY_REGISTERED,
-  BIND_MS,
-  bindLiteBots,
   NOT_MEMBER_YET,
   planGame,
   PLAYER_FUNDS,
@@ -20,16 +19,16 @@ import {
   signSignUps,
   signUpLeadMs,
   topUpPlayers,
-  unboundBots,
   waitForGame,
   type GamePlan,
+  type SignedSignUps,
 } from "./join.js";
 import type { Keypair, Player } from "./keys.js";
 import { dispatchAsRoot, fundPlayers } from "./root.js";
 import { findBlockLimits, splitStates } from "./phases.js";
 import { claimFindings } from "./report.js";
 import { SigningPool } from "./signing-pool.js";
-import { bump } from "./stats.js";
+import { bump, total } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
 import { iso, readInLanes, retryUntil, sleep, withTimeout } from "./time.js";
 
@@ -47,7 +46,7 @@ export interface Phases {
 
 export interface ChainRun {
   runId: string;
-  /** The accounts that play, the same ones a run's message bots sign with. */
+  /** The accounts that play: lite bots, which play from their own hosts, or deposit-backed ones this run signs for. */
   players: Player[];
   target: Target;
   outDir: string;
@@ -71,9 +70,9 @@ export interface ChainRun {
   takeOver: boolean;
   /** How long a joining run waits for its game to open registration. */
   registrationWaitMs: number;
-  /** Claims the credits the game awarded as NFTs on Asset Hub once they arrive there. */
+  /** Deposit-backed players claim the credits the game awarded as NFTs on Asset Hub once they arrive there. */
   claim: boolean;
-  /** Every player enters the game's prize draws, and the winners claim; a game this run schedules gets one draw. */
+  /** Every deposit-backed player enters the game's prize draws, and the winners claim; a game this run schedules gets one draw. */
   draw: boolean;
 }
 
@@ -88,9 +87,10 @@ export interface ChainResult {
   game: { index: number; gamePlayTime: number; registrationEnds: number; reportEnds: number };
   /** Every game state and step seen, with the wall-clock time it was first seen. */
   timeline: Array<{ state: string; at: number }>;
-  signUp: BurstSummary;
+  /** The deposit-backed players' bursts; null for lite bots, which sign up and report from their own hosts. */
+  signUp: BurstSummary | null;
   report: BurstSummary | null;
-  /** Claiming the game's credits as NFTs on Asset Hub, when the run claims. */
+  /** Claiming the game's credits as NFTs on Asset Hub, when the run claims for deposit-backed players. */
   claim: ClaimResult | null;
   /** Every finalized People block from the run's start to its end. */
   blocks: BlockLoad[];
@@ -100,9 +100,9 @@ export interface ChainResult {
   notes: string[];
   /** Where People blocks came close to their limits without failing the run. */
   capacity: string[];
-  /** Lite bots' binds this run made, by outcome, with how long they took, and how many have a deposit reserved after signing up; null for deposit-backed bots. */
-  lite: { binds: Record<string, number>; bindMs: number; withDeposit: number } | null;
-  /** The prize draws: sign-ups that entered them and why the others didn't, then tickets, winners and claims; null without `draw`. */
+  /** What lite bots did in the game, read from the chain; null for deposit-backed players. */
+  outcomes: GameOutcomes | null;
+  /** The deposit-backed players' prize draws: sign-ups that entered them and why the others didn't, then tickets, winners and claims; null without `draw`. */
   draw: { entries: number; skips: Record<string, number>; outcome: DrawResult | null } | null;
   /** The game the run aimed at before it started, on a live network; null for a game the run schedules. */
   plan: GamePlan | null;
@@ -193,8 +193,66 @@ export async function readReports<Connection extends { engine: GameEngine; clien
 /** How long the run reads chain time again, reconnecting, before it gives up on the node. */
 const CHAIN_TIME_WAIT_MS = 600_000;
 
-/** How long the read of the lite bots' deposits may take. */
-const DEPOSIT_READ_MS = 60_000;
+/** How long one read of every bot's row may take. */
+const OUTCOME_READ_MS = 120_000;
+/** How often the run reads the bots' rows while the game takes reports: about every 3 blocks. */
+const REPORT_READ_EVERY_MS = 6_000;
+
+/** What the chain shows of a game lite bots played from their own hosts, as phones do: read, never signed. */
+export interface GameOutcomes {
+  /** Bots in `Game.Players` once registration ended; null when not read. */
+  signedUp: number | null;
+  /** Bots whose report counted at the last block read while the game took reports; null when not read. */
+  reported: number | null;
+  /** Bots whose `Score.Participants` names the game as their last attended one after it ended; null when not read. */
+  attended: number | null;
+  /** Null for a game without a prize draw, or when not read. */
+  draw: DrawOutcome | null;
+  /** Null without an Asset Hub, or when not read. */
+  credits: CreditsOutcome | null;
+}
+
+/** A `Game.Players` row: `registration` on previewnet's runtime, `registered` on paseo-next-v2's. */
+type PlayerRow = { registered?: boolean; registration?: { type: string }; sent_report: boolean } | undefined;
+
+async function readPlayerRows(api: PeopleApi, players: Player[], at: string): Promise<PlayerRow[]> {
+  const rows = await withTimeout(api.query.Game.Players.getValues(players.map((player) => [Enum("Account", player.address)]), { at }), OUTCOME_READ_MS, "player rows read");
+  return rows as unknown as PlayerRow[];
+}
+
+/** How many of `players` the game's `Game.Players` has signed up at the best block. */
+export async function readSignUps(api: PeopleApi, players: Player[]): Promise<number> {
+  const rows = await readPlayerRows(api, players, "best");
+  return rows.filter((row) => row?.registered ?? row?.registration?.type === "Registered").length;
+}
+
+/**
+ * How many of `players` have a report counted in game `gameIndex`: their `sent_report` at the
+ * last best block read while the game was in Reporting there, read every `REPORT_READ_EVERY_MS`
+ * until it isn't, since the pallet resets the rows once it processes them. Null when no read in
+ * Reporting succeeded by `until`.
+ */
+export async function readReported(client: Pick<PolkadotClient, "getBestBlocks">, api: PeopleApi, players: Player[], gameIndex: number, until: number): Promise<number | null> {
+  let reported: number | null = null;
+  while (Date.now() < until) {
+    try {
+      const [best] = await withTimeout(client.getBestBlocks(), GROUP_READ_MS, "best block read");
+      const game = await withTimeout(api.query.Game.Game.getValue({ at: best.hash }), GROUP_READ_MS, "game read");
+      if (game?.index !== gameIndex || game.state.type !== "Reporting") return reported;
+      reported = (await readPlayerRows(api, players, best.hash)).filter((row) => row?.sent_report).length;
+    } catch (error) {
+      console.warn(`[report] ${(error as Error).message}`);
+    }
+    await sleep(REPORT_READ_EVERY_MS);
+  }
+  return reported;
+}
+
+/** How many of `players` attended game `gameIndex`, by `Score.Participants` once the game ended. */
+async function readAttended(api: PeopleApi, players: Player[], gameIndex: number): Promise<number> {
+  const participants = await withTimeout(api.query.Score.Participants.getValues(players.map((player) => [Enum("Account", player.address)]), { at: "best" }), OUTCOME_READ_MS, "participants read");
+  return participants.filter((participant) => participant?.last_attended_game === gameIndex).length;
+}
 
 /** A chain run that stopped before its result, with the claim steps it never reached. */
 export class ChainStopped extends Error {
@@ -208,16 +266,20 @@ export class ChainStopped extends Error {
 }
 
 /**
- * Plays one game with `players` funded accounts: every player signs up at once, the chain
- * shuffles, and every player reports at once after the game's length. With a root key the game
- * is one this run schedules; without one the players join a scheduled game, reusing the same
- * accounts from game to game, so each pays its play deposit once. Every deadline is the chain's
- * clock, which a dev node runs at its own pace. A run that stops early throws `ChainStopped`.
+ * Plays one game with `players`. For deposit-backed players, funded accounts, the run signs: every
+ * player signs up at once, the chain shuffles, and every player reports at once after the game's
+ * length. Lite bots play from their own hosts as phones do, so the run signs nothing for them and
+ * reads from the chain what they did: sign-ups, reports, attendance, prize and NFT claims. With a
+ * root key the game is one this run schedules; without one the players join a scheduled game,
+ * reusing the same accounts from game to game, so each pays its play deposit once. Every deadline
+ * is the chain's clock, which a dev node runs at its own pace. A run that stops early throws
+ * `ChainStopped`.
  */
 export async function runChain(run: ChainRun): Promise<ChainResult> {
-  const { target } = run;
+  const { target, players } = run;
+  const isLite = players.length > 0 && players.every((player) => player.liteEntropy !== undefined);
   const { client, api, appClient, engine } = connectPeople(target);
-  const pool = SigningPool.open(target);
+  const pool = isLite ? undefined : SigningPool.open(target);
   const timeline: ChainResult["timeline"] = [];
   const findings: string[] = [];
   // Chain time and the game's state come over a connection of their own, opened again after a read
@@ -242,32 +304,25 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
   let gameIndex: number | undefined;
   let blockFollower: BlockFollower | undefined;
   // The claim steps the run hasn't reached, which a run that stops early skips.
-  const pending = new Set([...(run.claim ? ["NFT claims"] : []), ...(run.draw ? ["prize draw claims"] : [])]);
+  const pending = new Set(pool ? [...(run.claim ? ["NFT claims"] : []), ...(run.draw ? ["prize draw claims"] : [])] : []);
 
   try {
-    const { players } = run;
-    // Lite bots sign up free after a bind, so they get no funds.
-    const isLite = players.length > 0 && players.every((player) => player.liteEntropy !== undefined);
     const ownGame = target.sudo !== undefined && run.gameAt === undefined;
     const chainPhases = await readPhaseDurations(api);
     let phases = chainPhases;
     let gameAt = run.gameAt;
-    const unbound = isLite ? await unboundBots(api, players) : [];
-    const signUpMs = signUpLeadMs(players.length, pool.size);
+    const signUpMs = pool ? signUpLeadMs(players.length, pool.size) : 0;
     // On a live network the game is someone else's: one whose registration ends before this run's
-    // binds and sign-ups are in fails here, before anything slow.
-    const plan = ownGame ? null : await planGame(engine, api, gameAt, { bindMs: unbound.length * BIND_MS, signUpMs });
+    // sign-ups are in fails here, before anything slow.
+    const plan = ownGame ? null : await planGame(engine, api, gameAt, { bindMs: 0, signUpMs });
     if (plan) {
       gameAt = plan.playsAt;
       console.log(
         `[plan] ${new Date().toISOString()} target game ${plan.index ?? "next"} plays at ${iso(plan.playsAt)}, registration ends ${iso(plan.registrationEnds)}, needs ${Math.round(plan.neededMs / 1000)} s`,
       );
     }
-    // `load people` binds every lite bot; the ones still unbound are bound here, before the game opens.
-    const bind = unbound.length > 0 ? await bindLiteBots(pool, unbound) : { outcomes: {}, refusals: {}, durationMs: 0 };
-    if (isLite) console.log(`[bind] ${unbound.length} of ${players.length} lite bots needed a bind, ${(bind.durationMs / 1000).toFixed(1)} s`);
-    for (const [reason, count] of Object.entries(bind.refusals)) findings.push(`bind refused, ${reason}: ${count}`);
     if (ownGame) {
+      // Lite bots sign up free after a bind, so they get no funds.
       await clearAndFund(api, run, target.sudo!, isLite ? [] : players);
       const scheduled = await scheduleOwnGame(api, run, target.sudo!, chainPhases);
       gameAt = scheduled.gamePlayTime;
@@ -308,109 +363,131 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
       const remedy = ownGame ? `: fund ${GAME_AIRDROP_SOURCE} with the prize asset` : "";
       findings.push(`draw: game ${game.index} has no prize draw${remedy}`);
     }
-    // Funded only now on a live network: a deposit of the previous game counts until that game lets it go.
-    if (!ownGame && !isLite) await topUpPlayers(target, api, players);
-    const { extrinsics: signUpExtrinsics, refusals, drawEntries, drawTickets, drawSkips } = await signSignUps(pool, players, run.draw);
-    for (const [reason, count] of Object.entries(refusals)) {
-      if (reason !== ALREADY_REGISTERED) findings.push(`sign-up not built, ${reason}: ${count}`);
-    }
-    if (run.draw && game.airdrops_scheduled > 0) {
-      for (const [kind, count] of Object.entries(drawSkips)) {
-        if (kind !== NOT_MEMBER_YET) findings.push(`draw: ${count} sign-ups entered no draw, ${kind}`);
+    let signUp: Burst | null = null;
+    let signedSignUps: SignedSignUps | null = null;
+    const outcomes: GameOutcomes = { signedUp: null, reported: null, attended: null, draw: null, credits: null };
+    if (pool) {
+      // Funded only now on a live network: a deposit of the previous game counts until that game lets it go.
+      if (!ownGame) await topUpPlayers(target, api, players);
+      signedSignUps = await signSignUps(pool, players, run.draw);
+      const { extrinsics: signUpExtrinsics, refusals, drawSkips } = signedSignUps;
+      for (const [reason, count] of Object.entries(refusals)) {
+        if (reason !== ALREADY_REGISTERED) findings.push(`sign-up not built, ${reason}: ${count}`);
       }
-    }
+      if (run.draw && game.airdrops_scheduled > 0) {
+        for (const [kind, count] of Object.entries(drawSkips)) {
+          if (kind !== NOT_MEMBER_YET) findings.push(`draw: ${count} sign-ups entered no draw, ${kind}`);
+        }
+      }
 
-    console.log(`[chain] game ${game.index}: ${signUpExtrinsics.length} players sign up`);
-    const signUp = await submitBurst(signUpExtrinsics, api, client, target.rpc, run.connections, () => game.registration_ends * 1000);
-    console.log(`[chain] sign-ups: ${signUp.ok}/${signUp.submitted} in ${signUp.durationMs} ms`);
-    const signedUp = await withTimeout(api.query.Game.Game.getValue({ at: "best" }), GROUP_READ_MS, "game read").then(
-      (current) => (current?.index === game.index && current.state.type === "Registration" ? `${current.state.value.next_player_index} players in game ${game.index}` : `game ${game.index} ${current?.index === game.index ? current.state.type : "over"}`),
-      (error: Error) => error.message,
-    );
-    console.log(`[sign-up] ${new Date().toISOString()} on chain: ${signUp.inTime} of ${signUpExtrinsics.length} before registration ended; ${signedUp}`);
-    if (signUp.inTime < signUpExtrinsics.length) {
-      findings.push(`sign-up: ${signUpExtrinsics.length - signUp.inTime} of ${signUpExtrinsics.length} not in before registration ended`);
-    }
-    let lite: ChainResult["lite"] = null;
-    if (isLite) {
-      const accounts = await withTimeout(api.query.System.Account.getValues(players.map((player) => [player.address]), { at: "best" }), DEPOSIT_READ_MS, "lite deposit read");
-      lite = { binds: bind.outcomes, bindMs: bind.durationMs, withDeposit: accounts.filter((account) => account.data.reserved > 0n).length };
-      console.log(`[chain] lite sign-ups: ${lite.withDeposit} of ${players.length} lite bots have a deposit reserved`);
-      if (lite.withDeposit > 0) findings.push(`sign-up: ${lite.withDeposit} of ${players.length} lite bots have a deposit reserved`);
+      console.log(`[chain] game ${game.index}: ${signUpExtrinsics.length} players sign up`);
+      signUp = await submitBurst(signUpExtrinsics, api, client, target.rpc, run.connections, () => game.registration_ends * 1000);
+      console.log(`[chain] sign-ups: ${signUp.ok}/${signUp.submitted} in ${signUp.durationMs} ms`);
+      const signedUp = await withTimeout(api.query.Game.Game.getValue({ at: "best" }), GROUP_READ_MS, "game read").then(
+        (current) => (current?.index === game.index && current.state.type === "Registration" ? `${current.state.value.next_player_index} players in game ${game.index}` : `game ${game.index} ${current?.index === game.index ? current.state.type : "over"}`),
+        (error: Error) => error.message,
+      );
+      console.log(`[sign-up] ${new Date().toISOString()} on chain: ${signUp.inTime} of ${signUpExtrinsics.length} before registration ended; ${signedUp}`);
+      if (signUp.inTime < signUpExtrinsics.length) {
+        findings.push(`sign-up: ${signUpExtrinsics.length - signUp.inTime} of ${signUpExtrinsics.length} not in before registration ended`);
+      }
+    } else {
+      const untilRegistrationEnd = game.registration_ends * 1000 - (await chainNow());
+      await waitFor((state) => !state.startsWith("Registration"), Math.max(0, untilRegistrationEnd) + 600_000, "registration end");
+      if (timeline.at(-1)!.state.startsWith("Shuffle")) {
+        try {
+          outcomes.signedUp = await readSignUps(api, players);
+          console.log(`[sign-up] ${new Date().toISOString()} ${outcomes.signedUp} of ${players.length} bots in game ${game.index}`);
+          if (outcomes.signedUp < players.length) findings.push(`sign-up: ${players.length - outcomes.signedUp} of ${players.length} bots not in game ${game.index} when registration ended`);
+        } catch (error) {
+          findings.push(`sign-up: bots' rows not read, ${(error as Error).message}`);
+        }
+      }
     }
 
     const untilGame = game.game_date * 1000 - (await chainNow());
     await waitFor((state) => state.startsWith("Reporting") || state === "None" || state.startsWith("Cancelling"), Math.max(0, untilGame) + 600_000, "Reporting");
     const lastState = timeline.at(-1)!.state;
+    const reachedReporting = lastState.startsWith("Reporting");
     let report: BurstSummary | null = null;
     let claim: ClaimResult | null = null;
-    if (!lastState.startsWith("Reporting")) {
+    if (!reachedReporting) {
       findings.push(`shuffle: the game went to ${lastState} instead of Reporting`);
     } else {
-      // Built and signed now, while the last turns play, and sent once the last turn is over: over
-      // connections of their own, since reads that share one client queue behind each other.
-      // Every step ends by the end of reporting.
-      const reading = connectPeople(target);
-      const seatLanes = Array.from({ length: SEAT_READ_CONNECTIONS }, () => ({ connection: connectPeople(target) }));
-      let step = "roster read";
-      let reports: Player[] = [];
-      let reportExtrinsics: string[] = [];
-      const prepareReports = async () => {
-        const { game: current, playerCount } = await waitForGroups(reading.engine, game.index, Date.now() + 120_000);
-        step = "seat reads";
-        const { built, notBuilt } = await readReports(players, seatLanes, () => connectPeople(target), playerCount, current.max_group_size);
-        step = "signing";
-        const chain = fromPapi(client, api);
-        const signingStarted = Date.now();
-        const outcomes = await Promise.allSettled(
-          built.map(({ player, fullReport }) => pool.signOne({ player, chain: "people", signer: "participant", tx: reportTx(chain, { fullReport }) }, "report")),
-        );
-        const signed: Array<{ player: Player; extrinsic: string }> = [];
-        for (const [position, outcome] of outcomes.entries()) {
-          if (outcome.status === "fulfilled") signed.push({ player: built[position].player, extrinsic: outcome.value });
-          else bump(notBuilt, (outcome.reason as Error).message);
-        }
-        console.log(`[report] ${signed.length}/${built.length} reports signed in ${((Date.now() - signingStarted) / 1000).toFixed(1)} s on ${pool.size} threads`);
-        return { current, notBuilt, signed };
-      };
-      try {
-        const untilReportEnd = Math.max(0, game.report_ends * 1000 - (await chainNow()));
-        const { current, notBuilt, signed } = await withTimeout(prepareReports(), untilReportEnd, "reporting end");
-        reports = signed.map(({ player }) => player);
-        reportExtrinsics = signed.map(({ extrinsic }) => extrinsic);
-        if (current.rounds !== run.rounds || current.max_group_size !== run.maxGroupSize) {
-          findings.push(`game shape: the game plays ${current.rounds} rounds in groups of up to ${current.max_group_size}, the bots' messages assume ${run.rounds} of ${run.maxGroupSize}`);
-        }
-        if (reports.length < players.length) findings.push(`report: ${players.length - reports.length} of ${players.length} players' reports not built ${JSON.stringify(notBuilt)}`);
-      } catch (error) {
-        findings.push(`report: ${step} stopped, ${(error as Error).message}`);
-      } finally {
-        reading.client.destroy();
-        for (const { connection } of seatLanes) connection.client.destroy();
-      }
-      while ((await chainNow()) < game.game_date * 1000 + run.playMs) await sleep(1_000);
-      console.log(`[chain] ${reports.length} players report`);
-      const burst = await submitBurst(
-        reportExtrinsics,
-        api,
-        client,
-        target.rpc,
-        run.connections,
-        (chainStart) => Math.min(chainStart + run.reportWindowMs, game.report_ends * 1000),
-      );
-      report = summarizeBurst(burst);
-      console.log(`[chain] reports: ${burst.ok}/${burst.submitted}, ${burst.inTime} within ${run.reportWindowMs / 1000} s`);
-      if (burst.inTime < reports.length) {
-        findings.push(`report: ${reports.length - burst.inTime} of ${reports.length} not in within ${run.reportWindowMs / 1000} s`);
-      }
-      pending.delete("NFT claims");
-      if (run.claim && burst.firstBlock !== null) {
-        // The credits arrive on Asset Hub while the game still takes reports.
+      if (pool) {
+        // Built and signed now, while the last turns play, and sent once the last turn is over: over
+        // connections of their own, since reads that share one client queue behind each other.
+        // Every step ends by the end of reporting.
+        const reading = connectPeople(target);
+        const seatLanes = Array.from({ length: SEAT_READ_CONNECTIONS }, () => ({ connection: connectPeople(target) }));
+        let step = "roster read";
+        let reports: Player[] = [];
+        let reportExtrinsics: string[] = [];
+        const prepareReports = async () => {
+          const { game: current, playerCount } = await waitForGroups(reading.engine, game.index, Date.now() + 120_000);
+          step = "seat reads";
+          const { built, notBuilt } = await readReports(players, seatLanes, () => connectPeople(target), playerCount, current.max_group_size);
+          step = "signing";
+          const chain = fromPapi(client, api);
+          const signingStarted = Date.now();
+          const outcomes = await Promise.allSettled(
+            built.map(({ player, fullReport }) => pool.signOne({ player, chain: "people", signer: "participant", tx: reportTx(chain, { fullReport }) }, "report")),
+          );
+          const signed: Array<{ player: Player; extrinsic: string }> = [];
+          for (const [position, outcome] of outcomes.entries()) {
+            if (outcome.status === "fulfilled") signed.push({ player: built[position].player, extrinsic: outcome.value });
+            else bump(notBuilt, (outcome.reason as Error).message);
+          }
+          console.log(`[report] ${signed.length}/${built.length} reports signed in ${((Date.now() - signingStarted) / 1000).toFixed(1)} s on ${pool.size} threads`);
+          return { current, notBuilt, signed };
+        };
         try {
-          claim = await claimCredits(target, appClient, players, game.index, { kind: "live", sinceBlock: burst.firstBlock }, run.connections, pool);
-          findings.push(...claimFindings(claim));
+          const untilReportEnd = Math.max(0, game.report_ends * 1000 - (await chainNow()));
+          const { current, notBuilt, signed } = await withTimeout(prepareReports(), untilReportEnd, "reporting end");
+          reports = signed.map(({ player }) => player);
+          reportExtrinsics = signed.map(({ extrinsic }) => extrinsic);
+          if (current.rounds !== run.rounds || current.max_group_size !== run.maxGroupSize) {
+            findings.push(`game shape: the game plays ${current.rounds} rounds in groups of up to ${current.max_group_size}, the bots' messages assume ${run.rounds} of ${run.maxGroupSize}`);
+          }
+          if (reports.length < players.length) findings.push(`report: ${players.length - reports.length} of ${players.length} players' reports not built ${JSON.stringify(notBuilt)}`);
         } catch (error) {
-          findings.push(`claim: stopped on ${(error as Error).message}`);
+          findings.push(`report: ${step} stopped, ${(error as Error).message}`);
+        } finally {
+          reading.client.destroy();
+          for (const { connection } of seatLanes) connection.client.destroy();
+        }
+        while ((await chainNow()) < game.game_date * 1000 + run.playMs) await sleep(1_000);
+        console.log(`[chain] ${reports.length} players report`);
+        const burst = await submitBurst(
+          reportExtrinsics,
+          api,
+          client,
+          target.rpc,
+          run.connections,
+          (chainStart) => Math.min(chainStart + run.reportWindowMs, game.report_ends * 1000),
+        );
+        report = summarizeBurst(burst);
+        console.log(`[chain] reports: ${burst.ok}/${burst.submitted}, ${burst.inTime} within ${run.reportWindowMs / 1000} s`);
+        if (burst.inTime < reports.length) {
+          findings.push(`report: ${reports.length - burst.inTime} of ${reports.length} not in within ${run.reportWindowMs / 1000} s`);
+        }
+        pending.delete("NFT claims");
+        if (run.claim && burst.firstBlock !== null) {
+          // The credits arrive on Asset Hub while the game still takes reports.
+          try {
+            claim = await claimCredits(target, appClient, players, game.index, { kind: "live", sinceBlock: burst.firstBlock }, run.connections, pool);
+            findings.push(...claimFindings(claim));
+          } catch (error) {
+            findings.push(`claim: stopped on ${(error as Error).message}`);
+          }
+        }
+      } else {
+        const untilReportEnd = Math.max(0, game.report_ends * 1000 - (await chainNow()));
+        outcomes.reported = await readReported(client, api, players, game.index, Date.now() + untilReportEnd + 600_000);
+        console.log(`[report] ${new Date().toISOString()} ${outcomes.reported ?? "–"} bots' reports counted in game ${game.index}`);
+        if (outcomes.reported === null) findings.push("report: the bots' rows weren't read while the game took reports");
+        else if (outcomes.signedUp !== null && outcomes.reported < outcomes.signedUp) {
+          findings.push(`report: ${outcomes.signedUp - outcomes.reported} of ${outcomes.signedUp} bots signed up have no report counted by the end of reporting`);
         }
       }
       const remainingMs = (game.report_ends + phases.player_process) * 1000 - (await chainNow());
@@ -421,11 +498,13 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         findings.push(`player processing: ${(error as Error).message}`);
       }
     }
+    const ended = reachedReporting && timeline.at(-1)!.state === "None";
     let draw: ChainResult["draw"] = null;
     pending.delete("prize draw claims");
-    if (run.draw && game.airdrops_scheduled > 0) {
+    if (pool && signedSignUps && run.draw && game.airdrops_scheduled > 0) {
+      const { drawEntries, drawTickets, drawSkips } = signedSignUps;
       draw = { entries: drawEntries, skips: drawSkips, outcome: null };
-      if (drawEntries > 0 && timeline.at(-1)!.state === "None") {
+      if (drawEntries > 0 && ended) {
         try {
           const outcome = await claimDrawPrizes(engine, pool, client, api, target, players, game.index, run.connections);
           draw.outcome = outcome;
@@ -443,14 +522,34 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         findings.push("draw: the game didn't end, so no prize was claimed");
       }
     }
-    for (const [failure, count] of Object.entries(signUp.failures)) findings.push(`sign-up ${failure}: ${count}`);
+    if (isLite && ended) {
+      // The bots claim their prizes and NFTs after the game, so these reads wait for them to.
+      const [attended, drawOutcome, credits] = await Promise.allSettled([
+        readAttended(api, players, game.index),
+        game.airdrops_scheduled > 0 ? observeDraws(engine, api, players, game.index) : null,
+        target.assetHubRpc ? observeCredits(target, players, game.index) : null,
+      ]);
+      if (attended.status === "fulfilled") outcomes.attended = attended.value;
+      else findings.push(`attendance: not read, ${(attended.reason as Error).message}`);
+      if (drawOutcome.status === "fulfilled") outcomes.draw = drawOutcome.value;
+      else findings.push(`draw: not read, ${(drawOutcome.reason as Error).message}`);
+      if (outcomes.draw && outcomes.draw.claimed < outcomes.draw.wins) {
+        findings.push(`draw: ${outcomes.draw.wins - outcomes.draw.claimed} of ${outcomes.draw.wins} prizes the bots won not claimed within ${Math.round(outcomes.draw.claimWaitMs / 1000)} s`);
+      }
+      if (credits.status === "fulfilled") outcomes.credits = credits.value;
+      else findings.push(`NFT credits: not read, ${(credits.reason as Error).message}`);
+      if (outcomes.credits && outcomes.credits.awarded === 0 && (outcomes.reported ?? 0) > 0) findings.push("NFT credits: the game awarded the bots none");
+    } else if (isLite) {
+      findings.push("outcomes: the game didn't end, so attendance, prizes and NFT credits weren't read");
+    }
+    for (const [failure, count] of Object.entries(signUp?.failures ?? {})) findings.push(`sign-up ${failure}: ${count}`);
     for (const [failure, count] of Object.entries(report?.failures ?? {})) findings.push(`report ${failure}: ${count}`);
     // The game's last blocks are best, not yet finalized, when the run sees the game end.
     const lastBestBlock = blockFollower.bestNumber();
     const blocksComplete = await blockFollower.waitForBlock(lastBestBlock, FINALIZED_WAIT_MS);
     const blocks = [...blockFollower.blocks].sort((a, b) => a.number - b.number);
     const gameSummary = { index: game.index, gamePlayTime: game.game_date, registrationEnds: game.registration_ends, reportEnds: game.report_ends };
-    const signUpSummary = summarizeBurst(signUp);
+    const signUpSummary = signUp && summarizeBurst(signUp);
     const limits = findBlockLimits({ blocks, game: gameSummary, phases, signUp: signUpSummary, report });
     findings.push(...limits.findings);
     const notes = blockFollower.notes();
@@ -458,6 +557,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
     for (const [label, burst] of [["sign-up", signUp], ["report", report]] as const) {
       for (const [error, count] of Object.entries(burst?.connectFailures ?? {})) notes.push(`${label}: ${count} of ${run.connections} connections not opened, ${error}`);
     }
+    if (outcomes.credits && total(outcomes.credits.unread) > 0) notes.push(`NFT credits of ${total(outcomes.credits.unread)} bots not read ${JSON.stringify(outcomes.credits.unread)}`);
     let proposals: Proposal[] | null = null;
     const gameBlocks = splitStates(blocks, game.index).flatMap((window) => window.blocks);
     if (target.network === "previewnet" && gameBlocks.length > 0) {
@@ -485,7 +585,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
       proposals,
       notes,
       capacity: limits.capacity,
-      lite,
+      outcomes: isLite ? outcomes : null,
       plan,
       draw,
     };
@@ -504,7 +604,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         (error: Error) => console.warn(`[chain] phases not restored: ${error.message}`),
       );
     }
-    await pool.close();
+    await pool?.close();
     client.destroy();
   }
 }

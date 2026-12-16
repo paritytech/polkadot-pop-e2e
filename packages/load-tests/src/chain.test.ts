@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameEngine } from "@jollity/protocol/src/engine";
-import { buildReport, readReports } from "./chain.js";
+import { buildReport, readReported, readReports, readSignUps } from "./chain.js";
 import { derivePlayer } from "./keys.js";
+import type { PolkadotClient } from "polkadot-api";
+import type { PeopleApi } from "./target.js";
 
 const player = derivePlayer("chain-test", 0);
 const otherPlayer = derivePlayer("chain-test", 1);
@@ -67,5 +69,45 @@ describe("readReports", () => {
     expect(built.map((entry) => entry.player)).toEqual([otherPlayer]);
     expect(notBuilt).toEqual({ "seat read: no answer in 30 s": 1 });
     expect(destroyed).toEqual(["silent"]);
+  });
+});
+
+/** A People API whose `Game.Game` and `Game.Players` read back as `games` and `rows` say at each block hash. */
+function rowsApi(games: Record<string, string>, rows: Record<string, unknown[]>) {
+  return {
+    query: {
+      Game: {
+        Game: { getValue: async ({ at }: { at: string }) => ({ index: 7, state: { type: games[at] } }) },
+        Players: { getValues: async (_keys: unknown[], { at }: { at: string }) => rows[at] },
+      },
+    },
+  } as unknown as PeopleApi;
+}
+
+describe("readSignUps", () => {
+  // previewnet's runtime keeps `registration`, paseo-next-v2's `registered`.
+  it("counts the bots signed up on either runtime's row", async () => {
+    const rows = [{ registered: true }, { registration: { type: "Registered" } }, { registration: { type: "Unregistered" } }, { registered: false }, undefined];
+    expect(await readSignUps(rowsApi({}, { best: rows }), [player, otherPlayer, player, otherPlayer, player])).toBe(2);
+  });
+});
+
+describe("readReported", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The pallet resets the rows once it processes them after Reporting, so a later read shows no reports.
+  it("counts the reports of the last block read while the game was in Reporting", async () => {
+    vi.useFakeTimers();
+    const hashes = ["0x1", "0x2", "0x3"];
+    const client = { getBestBlocks: async () => [{ hash: hashes.shift()! }] } as unknown as Pick<PolkadotClient, "getBestBlocks">;
+    const api = rowsApi(
+      { "0x1": "Reporting", "0x2": "Reporting", "0x3": "PlayerProcess" },
+      { "0x1": [{ sent_report: true }, { sent_report: false }], "0x2": [{ sent_report: true }, { sent_report: true }], "0x3": [undefined, undefined] },
+    );
+    const reading = readReported(client, api, [player, otherPlayer], 7, Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await reading).toBe(2);
   });
 });

@@ -180,3 +180,21 @@ export function addCounts(target: object, counts: object): void {
     else for (const [entry, count] of Object.entries(value as Record<string, number>)) bump(field as Record<string, number>, entry, count);
   }
 }
+
+/** A section of a machine's result that sums across machines: numbers, counts by key, and histograms as their JSON. */
+export type CountSection = Record<string, number | Record<string, number> | { counts: Record<number, number> }>;
+
+export type SummedSection = Record<string, number | Record<string, number> | Histogram>;
+
+/** `sections` summed field by field, whatever fields they carry, each as the kind of its value. */
+export function sumSections(sections: CountSection[]): SummedSection {
+  const summed: SummedSection = {};
+  for (const section of sections) {
+    for (const [key, value] of Object.entries(section)) {
+      if (typeof value === "number") summed[key] = ((summed[key] as number | undefined) ?? 0) + value;
+      else if (typeof value.counts === "object") ((summed[key] ??= new Histogram()) as Histogram).merge(new Histogram(value.counts));
+      else for (const [entry, count] of Object.entries(value as Record<string, number>)) bump((summed[key] ??= {}) as Record<string, number>, entry, count);
+    }
+  }
+  return summed;
+}

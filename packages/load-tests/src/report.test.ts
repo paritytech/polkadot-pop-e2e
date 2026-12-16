@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { Histogram } from "./histogram.js";
 import { PROFILES } from "./profile.js";
-import { DEFAULT_THRESHOLDS, summarizeStep } from "./report.js";
+import { DEFAULT_THRESHOLDS, summarizeStep, writeSummary, type PhonesSummary } from "./report.js";
 import type { SignallingShardResult } from "./signalling.js";
 import { DeliveryCounter, STALL_MS, SignallingStats, countDeliveryGap, creditedDeliveries } from "./stats.js";
 import { summarizeVideoGroups, videoMarkdown } from "./video/report.js";
@@ -166,5 +170,29 @@ describe("videoMarkdown", () => {
     groups.stunOnly = new VideoStats();
     groups.relayOnly.bots = 3;
     expect(tableOf(groups).rows.map((cells) => cells[1])).toEqual(["all 3"]);
+  });
+});
+
+describe("writeSummary", () => {
+  it("sums the sign-up machines' sections and shows them with the chain's read of the game", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "load-summary-"));
+    const machine = (index: number, outcomes: Record<string, number>, durations: number[]) => {
+      const durationMs = new Histogram();
+      for (const ms of durations) durationMs.add(ms);
+      return JSON.stringify({ layer: "signup", target: "paseo", players: 4, shard: { index, count: 2 }, signUp: { outcomes, durationMs, bots: 2 } });
+    };
+    await writeFile(join(dir, "signup.n4.shard0.json"), machine(0, { registered: 2 }, [10_000, 12_000]));
+    await writeFile(join(dir, "signup.n4.shard1.json"), machine(1, { registered: 1, unfunded: 1 }, [11_000, 30_000]));
+    const outcomes = { signedUp: 3, reported: 3, attended: 2, draw: null, credits: null };
+    await writeFile(join(dir, "chain.n4.json"), JSON.stringify({ players: 4, target: "paseo", outcomes }));
+    const text = await writeSummary(dir, DEFAULT_THRESHOLDS);
+    const summary: { phones: PhonesSummary[] } = JSON.parse(await readFile(join(dir, "summary.json"), "utf8"));
+    const [phones] = summary.phones;
+    expect(phones.signUpMachines).toBe(2);
+    expect(phones.signUp?.outcomes).toEqual({ registered: 3, unfunded: 1 });
+    expect(phones.signUp?.bots).toBe(4);
+    expect(phones.outcomes).toEqual(outcomes);
+    expect(text).toContain("- durationMs: p50 / p95 / max");
+    expect(text).toContain("On chain: 3 of 4 bots signed up, 3 reports counted, 2 bots attended.");
   });
 });
