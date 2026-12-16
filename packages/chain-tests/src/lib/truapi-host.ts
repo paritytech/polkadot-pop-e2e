@@ -186,7 +186,14 @@ async function runScriptInTerminal(
   await assertPinnedVersion();
   const [terminal, terminalArgs] = inTerminal([binary(), "signing-host", "--script", script, ...truapiHostStackArgs()]);
   const child = spawn(terminal, terminalArgs, {
-    env: { ...process.env, ...env, HOST_CLI_SIGNER_MNEMONIC: mnemonic, TRUAPI_HOST_NO_UPDATE: "1" },
+    env: {
+      ...process.env,
+      ...env,
+      HOST_CLI_SIGNER_MNEMONIC: mnemonic,
+      TRUAPI_HOST_NO_UPDATE: "1",
+      // How the host submits and follows the transaction, in the output a failure reports.
+      RUST_LOG: "info,truapi::durable=debug,truapi::runtime::honour=debug",
+    },
   });
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");

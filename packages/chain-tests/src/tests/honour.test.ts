@@ -23,8 +23,8 @@ import { getNetworkConfig } from "../config/networks.js";
 /** The pallet's score for a subject nobody voted on. */
 const DEFAULT_SCORE = -1;
 
-/** Two votes, each waiting up to the five minutes a vote is valid and then for finality. */
-const VOTES_TIMEOUT_MS = 900_000;
+/** Two votes; one that no block includes fails after the five minutes it is valid. */
+const VOTES_TIMEOUT_MS = 720_000;
 
 describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().features.identity)(
   "Honour votes (fork)",
@@ -82,7 +82,9 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
           ),
         ];
         try {
-          const outcomes = await castHonourVotes(mnemonic, votes, VOTES_TIMEOUT_MS);
+          const outcomes = await castHonourVotes(mnemonic, votes, VOTES_TIMEOUT_MS).catch((err: Error) => {
+            throw new Error(`${err.message}\nHonour events on chain: ${JSON.stringify({ voteCasts, honourChanges })}`);
+          });
           expect(outcomes.map(({ error, final }) => ({ error, final }))).toEqual(
             votes.map(({ direction }) => ({ final: { tag: "Done", value: { action: { tag: "Vote", value: direction } } } })),
           );
