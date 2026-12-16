@@ -528,9 +528,9 @@ export class VideoMesh {
     for (const [type, count] of Object.entries(link.remoteCandidates)) bump(stats.remoteCandidates, type, count);
     // TURN servers that gave this link no relay candidate, such as with the server's relay ports all
     // allocated (508); counted from the candidates, since onIceCandidateError doesn't always fire.
+    // A link closed while still gathering, as at a round switch, may have its relay still on the way.
     const turnUrls = this.options.ice.turn.filter((server) => /^turns?:/.test(String(server.urls))).length;
-    // A link that never sent its description gathered no candidates at all.
-    const relaysMissing = link.descriptionSent ? turnUrls - (link.localCandidates.relay ?? 0) : 0;
+    const relaysMissing = link.pc.iceGatheringState === "complete" ? turnUrls - (link.localCandidates.relay ?? 0) : 0;
     if (relaysMissing > 0) bump(stats.candidateErrors, "TURN server without a relay candidate", relaysMissing);
     if (link.up && when !== "rebuild") {
       // A co-player with no round left closes its side at the same moment, so a link closed by
