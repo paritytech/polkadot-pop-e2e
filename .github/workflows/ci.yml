@@ -53,6 +53,14 @@ jobs:
       - name: Unit tests (stack descriptor mapping)
         run: pnpm --filter @pop-e2e/chain-tests exec vitest run src/tests/unit/stack-config.test.ts
 
+      # The bots run the Jollity app's own lib from this checkout, at the workspace's pin.
+      - run: pnpm --filter @pop-e2e/load-tests app
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: The app exports what the load tests load
+        run: pnpm --silent --filter @pop-e2e/load-tests app:check
+
       - name: Typecheck and unit-test the load tests
         run: |
           pnpm --filter @pop-e2e/load-tests typecheck
