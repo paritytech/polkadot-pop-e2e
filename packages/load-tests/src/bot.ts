@@ -41,6 +41,7 @@ export class SignallingBot {
   private readonly botSigners: Set<string>;
   private transport: SignalTransport | undefined;
   private links: VideoMesh | undefined;
+  private readonly botPeers: number;
 
   private isBot(peer: string): boolean {
     return this.options.game.bots.has(peer);
@@ -48,7 +49,7 @@ export class SignallingBot {
 
   constructor(private readonly options: BotOptions) {
     const { roster, game, namespace, self, stats } = options;
-    const botPeers = roster.filter((peer) => this.isBot(peer)).length;
+    this.botPeers = roster.filter((peer) => this.isBot(peer)).length;
     this.counter = new DeliveryCounter(stats, options.window, self);
     this.botSigners = new Set([...game.bots].map((bot) => toHex(accountId.enc(bot)).toLowerCase()));
     // The app's wire (JOLLITY_WIRE) posts a hello under the player's own topic, which every co-player
@@ -56,7 +57,7 @@ export class SignallingBot {
     // deliveries aren't measured.
     const hashTopic = async (suffix: string) => toHex(await sha256(`${namespace}|${JOLLITY_WIRE.labelPrefix}:${game.room}:${suffix}`));
     this.recipientsByTopic = Promise.all([
-      hashTopic(`from:${self}`).then((topic) => [topic, botPeers] as const),
+      hashTopic(`from:${self}`).then((topic) => [topic, this.botPeers] as const),
       ...roster.map((peer) => hashTopic(`inbox:${peer}`).then((topic) => [topic, this.isBot(peer) ? 1 : 0] as const)),
     ]).then((entries) => new Map(entries));
     this.listenedTopics = Promise.all([hashTopic(`inbox:${self}`), ...roster.map((peer) => hashTopic(`from:${peer}`))]).then((topics) => new Set(topics));
@@ -88,9 +89,8 @@ export class SignallingBot {
   /** Opens the room: from now on the transport signals, and its heartbeat re-sends. */
   open(): void {
     const { self, roster, stats, video, game, appTransport } = this.options;
-    const botPeers = roster.filter((peer) => this.isBot(peer)).length;
-    stats.links += botPeers;
-    stats.playerLinks += roster.length - botPeers;
+    stats.links += this.botPeers;
+    stats.playerLinks += roster.length - this.botPeers;
     const wire: LinkWire = {
       signal: (peer, payload) => this.transport?.send(peer, payload),
       onLinked: (peer, linked) => this.transport?.setLinked?.(peer, linked),

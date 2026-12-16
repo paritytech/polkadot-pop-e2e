@@ -1,3 +1,4 @@
+import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { blake2b256, entropyToMnemonic, mnemonicToEntropy, ss58Address } from "@polkadot-labs/hdkd-helpers";
 import { getPublicKey } from "@scure/sr25519";
 import { deriveProductAccount, deriveProductSecret } from "@pop-e2e/chain-tests/src/lib/truapi-identity.js";
@@ -7,8 +8,6 @@ export interface Player {
   index: number;
   publicKey: Uint8Array;
   address: string;
-  /** A lite bot's ring-VRF entropy, whose lite person signs this account up for free. */
-  liteEntropy?: Uint8Array;
 }
 
 /** Player `index` with sr25519 secret key `secretKey`. */
@@ -22,8 +21,8 @@ export function hostMnemonic(seed: string, host: number): string {
   return entropyToMnemonic(blake2b256(new TextEncoder().encode(`${seed}/host/${host}`)).slice(0, 16));
 }
 
-/** Product account `account` of `productId` in host `host`'s wallet, the account that host signs with. */
-export function hostPlayer(seed: string, productId: string, host: number, account: number): Player {
+/** The app's sign-up account of `productId` in host `host`'s wallet, the account that host signs with. */
+export function hostPlayer(seed: string, productId: string, host: number): Player {
   const secret = deriveProductSecret(mnemonicToEntropy(hostMnemonic(seed, host)), productId);
-  return playerFromSecret(host, deriveProductAccount(secret, account).secretKey);
+  return playerFromSecret(host, deriveProductAccount(secret, signupAccountIndex()).secretKey);
 }

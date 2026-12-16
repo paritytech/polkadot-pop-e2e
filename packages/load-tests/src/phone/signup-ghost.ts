@@ -3,23 +3,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { sleep, withTimeout } from "../time.js";
 import { appModule, openApp, type ChainHealthResult, type GameStatus } from "./app.js";
+import type { CardState, ChainHealthModule } from "./health.js";
 import { errorClassOf, outcomeOfPhase, type SignUpGhostPlan, type SignUpGhostResult, type SignUpOutcome } from "./signup-outcome.js";
-
-/** `ChainHealthCardState` of lib/chain-health.ts, as far as the home page reads it. */
-interface ChainHealthCard {
-  lost: boolean;
-  reason?: string;
-}
-
-interface ChainHealthModule {
-  acceptChainHealthResult(result: ChainHealthResult): boolean;
-  reduceChainHealthCard(state: ChainHealthCard, result: ChainHealthResult): ChainHealthCard;
-  armChainLostRecheck(options: {
-    probe: () => Promise<ChainHealthResult | undefined>;
-    hidden: () => boolean;
-    onVisibility: (listener: () => void) => () => void;
-  }): () => void;
-}
 
 /** `homeScreen` of lib/home-screen.ts, for a page past its gates. */
 interface HomeScreenModule {
@@ -63,13 +48,12 @@ const [chainHealth, { homeScreen }, { registerButton }, { addDevLogSink }] = awa
   appModule<RegisterButtonModule>("lib/registration/register-button"),
   appModule<LogStoreModule>("lib/debug/log-store"),
 ]);
-// The app's debug sheet, into this bot's log.
 addDevLogSink((entry) => console.log(`[app ${entry.level}] ${entry.tag}: ${entry.message} ${entry.dataText() ?? ""}`));
 
 const source = await withTimeout(openApp(), OPEN_MS, "app open").catch((error: unknown) => finish("failed", error));
 
 let status: GameStatus = { kind: "loading" };
-let card: ChainHealthCard = { lost: false };
+let card: CardState = { lost: false };
 let consecutiveLost = 0;
 const wakers = new Set<() => void>();
 const wake = () => wakers.forEach((waker) => waker());

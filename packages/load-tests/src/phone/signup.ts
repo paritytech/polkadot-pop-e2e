@@ -1,18 +1,15 @@
 // The sign-up job: each bot of this machine opens the app in its own truapi-host at a tap time in the
 // game's registration and taps Register as a person would (signup-ghost.ts).
-import { spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Histogram } from "../histogram.js";
 import { waitForGame } from "../join.js";
-import { hostMnemonic } from "../keys.js";
-import { shardBots, type Shard } from "../host.js";
+import { shardBots, startHost, type Shard } from "../host.js";
 import { bump } from "../stats.js";
-import { APP_NETWORKS, connectPeople, type Target } from "../target.js";
+import { connectPeople, type Target } from "../target.js";
 import { iso, sleepUntil, withTimeout } from "../time.js";
-import { APP_ROOT, requireAppCheckout } from "./app.js";
+import { requireAppCheckout } from "./app.js";
 import type { SignUpGhostPlan, SignUpGhostResult } from "./signup-outcome.js";
 
 export interface SignUpOptions {
@@ -38,7 +35,7 @@ export interface SignUpOptions {
   outDir: string;
 }
 
-/** Counts of one machine's sign-ups that sum across machines (stats.ts `addCounts`). */
+/** Counts of one machine's sign-ups that sum across machines. */
 export interface SignUpCounts {
   outcomes: Record<string, number>;
   /** From the tap to the end of the sign-up. */
@@ -147,7 +144,6 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   const { target, shard } = options;
   requireAppCheckout();
   const offsets = shardBots(options.players, shard);
-  if (offsets.length === 0) throw new Error(`machine ${shard.index} has no bots: ${options.players} bots for ${shard.count} machines`);
 
   const { client, engine } = connectPeople(target);
   const calendar = await (async () => {
@@ -199,28 +195,13 @@ async function startBot(
   const resultPath = join(run.workDir, `${name}.result.json`);
   const planPath = join(run.planDir, `${name}.plan.json`);
   await writeFile(planPath, JSON.stringify({ bot, endAt: run.endAt, resultPath } satisfies SignUpGhostPlan));
-  const log = createWriteStream(join(run.workDir, `${name}.log`));
-  const child = spawn(options.binary, ["signing-host", ...options.stackArgs, "--product-id", options.productId, "--auto-accept", "--script", SCRIPT], {
-    env: {
-      ...process.env,
-      TRUAPI_HOST_NO_UPDATE: "1",
-      TRUAPI_HOST_BASE_PATH: join(run.planDir, name),
-      HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(options.seed, bot),
-      NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[options.target.network],
-      APP_ROOT,
-      SIGNUP_PLAN: planPath,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
+  const host = startHost({ ...options, network: options.target.network }, bot, SCRIPT, {
+    basePath: join(run.planDir, name),
+    logPath: join(run.workDir, `${name}.log`),
+    env: { SIGNUP_PLAN: planPath },
   });
-  // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
-  child.stdout!.pipe(log, { end: false });
-  child.stderr!.pipe(log, { end: false });
-  child.once("close", () => log.end());
-  const timer = setTimeout(() => child.kill("SIGKILL"), Math.max(0, run.endAt + EXIT_GRACE_MS - Date.now()));
-  const exit = await new Promise<string | null>((done) => {
-    child.once("error", (error) => done(`spawn: ${error.message}`));
-    child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
-  }).finally(() => clearTimeout(timer));
+  const timer = setTimeout(() => host.child.kill("SIGKILL"), Math.max(0, run.endAt + EXIT_GRACE_MS - Date.now()));
+  const exit = await host.exit.finally(() => clearTimeout(timer));
   const result = await readFile(resultPath, "utf8").then((text) => JSON.parse(text) as SignUpGhostResult, () => undefined);
   return result ?? { exit: exit ?? "no result" };
 }

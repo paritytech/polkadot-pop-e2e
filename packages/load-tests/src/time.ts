@@ -2,20 +2,19 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 
 export const sleepUntil = (at: number) => sleep(Math.max(0, at - Date.now()));
 
+/** Resolves once `signal` aborts. */
+export function untilAborted(signal: AbortSignal): Promise<void> {
+  return signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+}
+
 /** `seconds` of chain time as UTC, to the second. */
 export const iso = (seconds: number) => `${new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 
-/**
- * `promise`, or a rejection that contains `what` after `ms`, with `onTimeout` called first: one
- * reply that never comes must not hang a caller.
- */
-export function withTimeout<T>(promise: Promise<T>, ms: number, what: string, onTimeout?: () => void): Promise<T> {
+/** `promise`, or a rejection that contains `what` after `ms`: one reply that never comes must not hang a caller. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      onTimeout?.();
-      reject(new Error(`${what}: no answer in ${ms / 1000} s`));
-    }, ms);
+    timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

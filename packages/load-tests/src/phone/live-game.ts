@@ -25,6 +25,11 @@ export interface LiveGameView {
   reportSent: boolean | undefined;
 }
 
+export interface ClockState {
+  ready: boolean;
+  coldStartedAt?: number;
+}
+
 /** The game source as the game screen uses it (lib/game-source.ts `GameSource`). */
 export interface GameScreenSource extends GameSource {
   /** The player's account as its 32 bytes. */
@@ -32,7 +37,7 @@ export interface GameScreenSource extends GameSource {
   /** The store clock's calibration (lib/store-calibration.ts `Calibrate`). */
   calibrateSignalling?: () => Promise<{ outcome: string }>;
   /** `ChainClockState`: whether the clock can time a turn, and when a cold one became ready. */
-  clockState?: () => { ready: boolean; coldStartedAt?: number };
+  clockState?: () => ClockState;
   /** WebRTC signalling over the statement store, proved as the player. */
   signalling?: CreateTransport;
 }

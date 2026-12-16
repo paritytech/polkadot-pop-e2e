@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LinkRecovery, type LinkSnapshot } from "./recovery.js";
 
-const connecting: LinkSnapshot = { state: "connecting", haveLocalOffer: false, localDescription: true, remoteDescription: true, hasChannel: true, laneOpen: false };
+const connecting: LinkSnapshot = {
+  state: "connecting",
+  haveLocalOffer: false,
+  localDescription: true,
+  remoteDescription: true,
+  hasChannel: true,
+  laneOpen: false,
+  mediaSeen: true,
+  srflxOrRelaySeen: true,
+  gatheringComplete: true,
+  turnConfigured: false,
+  relayOnly: false,
+};
 
 /** One link's recovery against a connection whose state the test sets, with the actions it took and when, in seconds. */
 function supervise(initiator: boolean) {

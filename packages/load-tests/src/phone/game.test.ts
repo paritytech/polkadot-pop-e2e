@@ -63,7 +63,7 @@ describe("PhoneGame", () => {
     const leave = new AbortController();
     const lib: AppLib = {
       ...app,
-      votes: { loadVotes: async () => ({ ok: true, value: null }), saveVotes: async () => {} },
+      votes: { loadVotes: async () => ({ ok: true, value: null }), saveVotes: async () => {}, clearVotes: async () => {} },
       ice: { ...app.ice, fetchIceServers: async () => [{ urls: "stun:stun.invalid" }] },
       drawLoad: { loadDraw: () => ({ release() {} }) },
     };

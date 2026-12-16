@@ -27,6 +27,7 @@ describe("VideoMesh", () => {
         stats,
         playerStats: new VideoStats(),
         recoveryCounts: {},
+        isBot: () => true,
         signal: (to: string, payload: RtcPayload) => setTimeout(() => meshes.get(to)?.onSignal(self, payload), 5),
         onLinked: (to: string, up: boolean) => up && linked.push(`${self}->${to}`),
       });

@@ -87,8 +87,6 @@ export interface PhoneRun {
   /** The lite bots' seed and first bot index: bot `firstBot + offset` is host `firstBot + offset` of `seed`. */
   seed: string;
   firstBot: number;
-  /** The product account each bot plays as, the app's sign-up account. */
-  account: number;
   players: number;
   shard: Shard;
   /** The game the bots are signed up to, as the chain holds it. */
@@ -112,7 +110,48 @@ const EXIT_GRACE_MS = 60_000;
 
 /** The bot offsets of `count` bots that shard `shard` runs, dealt to shards in turn. */
 export function shardBots(count: number, shard: Shard): number[] {
-  return Array.from({ length: count }, (_, offset) => offset).filter((offset) => offset % shard.count === shard.index);
+  const offsets = Array.from({ length: count }, (_, offset) => offset).filter((offset) => offset % shard.count === shard.index);
+  if (offsets.length === 0) throw new Error(`machine ${shard.index} has no bots: ${count} bots for ${shard.count} machines`);
+  return offsets;
+}
+
+export interface HostLaunch {
+  binary: string;
+  stackArgs: string[];
+  productId: string;
+  seed: string;
+  network: Target["network"];
+}
+
+/** Starts bot `bot`'s `truapi-host signing-host --script <script>`, logging both streams to `logPath`; `exit` resolves to the failure, or null on exit 0. */
+export function startHost(
+  host: HostLaunch,
+  bot: number,
+  script: string,
+  options: { basePath: string; logPath: string; env: Record<string, string> },
+): { child: ChildProcess; exit: Promise<string | null> } {
+  const log = createWriteStream(options.logPath);
+  const child = spawn(host.binary, ["signing-host", ...host.stackArgs, "--product-id", host.productId, "--auto-accept", "--script", script], {
+    env: {
+      ...process.env,
+      TRUAPI_HOST_NO_UPDATE: "1",
+      TRUAPI_HOST_BASE_PATH: options.basePath,
+      HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(host.seed, bot),
+      // The app's network, from which its chain reads take the genesis fallback and TLD.
+      NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[host.network],
+      ...options.env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
+  child.stdout!.pipe(log, { end: false });
+  child.stderr!.pipe(log, { end: false });
+  child.once("close", () => log.end());
+  const exit = new Promise<string | null>((done) => {
+    child.once("error", (error) => done(`spawn: ${error.message}`));
+    child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
+  });
+  return { child, exit };
 }
 
 type ProcessTable = Map<number, { parent: number; cpuSeconds: number; rssKb: number }>;
@@ -152,7 +191,7 @@ function treeUsage(table: ProcessTable, root: number): { cpuSeconds: number; rss
 export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const { shard, target, video, game } = run;
   const owned = shardBots(run.players, shard);
-  const accounts = Array.from({ length: run.players }, (_, offset) => hostPlayer(run.seed, run.productId, run.firstBot + offset, run.account).address);
+  const accounts = Array.from({ length: run.players }, (_, offset) => hostPlayer(run.seed, run.productId, run.firstBot + offset).address);
   // The room opens with the connection stage (the app's handover, lib/joined.ts `handoverAt`) and
   // lasts until the game's play ends, on the chain's timing of the game.
   const timing = { gameDate: game.game_date, reportEnds: game.report_ends, rounds: game.rounds, maxGroupSize: game.max_group_size };
@@ -187,28 +226,13 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     await writeFile(planPath, JSON.stringify(plan));
     resultPaths.push(resultPath);
     await sleepUntil(alarmAt);
-    const log = createWriteStream(join(workDir, `${name}.log`));
-    const child = spawn(run.binary, ["signing-host", ...run.stackArgs, "--product-id", run.productId, "--auto-accept", "--script", SCRIPT], {
-      env: {
-        ...process.env,
-        TRUAPI_HOST_NO_UPDATE: "1",
-        TRUAPI_HOST_BASE_PATH: join(planDir, name),
-        HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, bot),
-        // The app's network, from which its chain reads take the genesis fallback and TLD.
-        NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[target.network],
-        PHONE_PLAN: planPath,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
-    child.stdout!.pipe(log, { end: false });
-    child.stderr!.pipe(log, { end: false });
-    child.once("close", () => log.end());
-    const exit = new Promise<string | null>((done) => {
-      child.once("error", (error) => done(`spawn: ${error.message}`));
-      child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
-    });
-    processes.push({ child, exit });
+    processes.push(
+      startHost({ ...run, network: target.network }, bot, SCRIPT, {
+        basePath: join(planDir, name),
+        logPath: join(workDir, `${name}.log`),
+        env: { PHONE_PLAN: planPath },
+      }),
+    );
   };
   const launches = Promise.all(owned.map(launch));
 

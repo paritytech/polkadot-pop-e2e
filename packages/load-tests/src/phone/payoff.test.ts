@@ -265,7 +265,7 @@ const source = (): GameSource => ({ player: "5Bot", prizeDrawView: async () => [
 
 function context(overrides: Partial<PayoffContext> = {}): PayoffContext & { abort(): void } {
   const controller = new AbortController();
-  return { gameIndex: 7, reported: true, player: "5Bot", leaveAt: Date.now() + 600_000, signal: controller.signal, abort: () => controller.abort(), ...overrides };
+  return { gameIndex: 7, reported: true, signal: controller.signal, abort: () => controller.abort(), ...overrides };
 }
 
 const WON: PrizeDrawView = {

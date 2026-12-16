@@ -6,6 +6,7 @@
 // by itself and presses Continue on the collectables screen.
 import { Histogram } from "../histogram.js";
 import { bump } from "../stats.js";
+import { untilAborted } from "../time.js";
 import { appModule, type GameSource } from "./app.js";
 import type { AppModulePath } from "./app-exports.js";
 
@@ -13,11 +14,7 @@ export interface PayoffContext {
   gameIndex: number;
   /** The bot's report landed; false when the window closed without it. */
   reported: boolean;
-  /** The bot's account, as the source's `player`. */
-  player: string;
-  /** Epoch ms the host process leaves by. */
-  leaveAt: number;
-  /** Aborted at `leaveAt`. */
+  /** Aborted when the host process leaves. */
   signal: AbortSignal;
 }
 
@@ -349,14 +346,6 @@ const CLAIM_OUTCOMES: Record<string, string> = {
   "the automatic claim did not land: the chat has it": "not-claimed",
 };
 
-/** Resolves once `signal` aborts. */
-function aborted(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) resolve();
-    else signal.addEventListener("abort", () => resolve(), { once: true });
-  });
-}
-
 /** A one-shot timer the person or the browser runs; returns its cancel. */
 function after(ms: number, run: () => void): () => void {
   const timer = setTimeout(run, ms);
@@ -370,8 +359,8 @@ class PayoffRecord {
   draw: PrizeDrawView | undefined;
   claimStarted = false;
   claimOutcome: string | undefined;
-  readonly claimSettled: Promise<void>;
-  private settleClaim!: () => void;
+  readonly claimEnd: Promise<void>;
+  private endClaim!: () => void;
   private lookupsInFlight = 0;
   private readonly writes: Promise<unknown>[] = [];
   private readonly holderSlots = new WeakMap<DrawWheel, Set<string>>();
@@ -382,14 +371,14 @@ class PayoffRecord {
     private readonly app: PayoffApp,
     readonly gameIndex: number,
   ) {
-    this.claimSettled = new Promise((resolve) => (this.settleClaim = resolve));
+    this.claimEnd = new Promise((resolve) => (this.endClaim = resolve));
     this.removeSink = app.addDevLogSink((entry) => {
       const { tag, message, data } = entry;
       if (tag !== "claim" || !data || typeof data !== "object" || !("game" in data) || data.game !== gameIndex) return;
       const outcome = CLAIM_OUTCOMES[message];
       if (!outcome || this.claimOutcome) return;
       this.claimOutcome = outcome;
-      this.settleClaim();
+      this.endClaim();
     });
   }
 
@@ -398,7 +387,7 @@ class PayoffRecord {
     this.writes.push(write.catch(() => {}));
   }
 
-  writesLanded(): Promise<unknown> {
+  writesDone(): Promise<unknown> {
     return Promise.all(this.writes);
   }
 
@@ -478,7 +467,7 @@ export async function runPayoff(source: GameSource, context: PayoffContext, app?
   const loaded = app ?? (await loadPayoffApp());
   const record = new PayoffRecord(loaded, context.gameIndex);
   const restoreReads = countDrawReads(source, record.stats);
-  const end = aborted(context.signal);
+  const end = untilAborted(context.signal);
   try {
     const route = payoffRoute(loaded, context);
     bump(record.stats.route, route.slice(1));
@@ -486,8 +475,8 @@ export async function runPayoff(source: GameSource, context: PayoffContext, app?
     else bump(record.stats.drawLoad, "skipped");
     if (!context.signal.aborted) await collectablesPage(source, context, loaded, record, end);
     // the claim carries on after the draw page (lib/draw/auto-claim.ts header)
-    if (record.claimStarted && !record.claimOutcome) await Promise.race([record.claimSettled, end]);
-    await Promise.race([record.writesLanded(), end]);
+    if (record.claimStarted && !record.claimOutcome) await Promise.race([record.claimEnd, end]);
+    await Promise.race([record.writesDone(), end]);
   } finally {
     restoreReads();
   }
@@ -708,8 +697,8 @@ async function collectablesPage(source: GameSource, context: PayoffContext, app:
   host.detach();
   const pressed = person.pressed();
   const view = host.view();
-  const answered = view.kind === "chest" && (Boolean(view.vessel?.pieces.length) || (typeof view.notice === "object" && view.notice !== null));
-  const outcome = !done ? (answered ? "deadline" : "waiting") : pocketed ? "pocketed" : (pressed ?? "empty");
+  const showsContent = view.kind === "chest" && (Boolean(view.vessel?.pieces.length) || (typeof view.notice === "object" && view.notice !== null));
+  const outcome = !done ? (showsContent ? "deadline" : "waiting") : pocketed ? "pocketed" : (pressed ?? "empty");
   bump(record.stats.collectables, outcome);
 }
 
@@ -722,7 +711,7 @@ export function collectablesPerson(host: CollectablesScreenHost): { look(): void
   const timers: Array<() => void> = [];
   const later = (ms: number, run: () => void) => timers.push(after(ms, run));
   let landing = false;
-  let landed = false;
+  let vesselArrived = false;
   let flying = 0;
   let opening = false;
   let closing = false;
@@ -735,11 +724,11 @@ export function collectablesPerson(host: CollectablesScreenHost): { look(): void
     if (vessel && !landing) {
       landing = true;
       later(VESSEL_LAND_MS, () => {
-        landed = true;
+        vesselArrived = true;
         host.send({ type: "landed" });
       });
     }
-    if (vessel && landed && vessel.pieces.length > flying) {
+    if (vessel && vesselArrived && vessel.pieces.length > flying) {
       const count = vessel.pieces.length;
       flying = count;
       later(ORB_FLIGHT_MS, () => host.send({ type: "collected", count }));

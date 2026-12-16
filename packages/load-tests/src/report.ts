@@ -5,6 +5,7 @@ import type { Sample } from "./prometheus.js";
 import type { ChainResult, GameOutcomes } from "./chain.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
 import type { HostUsage, PhonesShardResult } from "./host.js";
+import type { SignUpShardResult } from "./phone/signup.js";
 import { STALL_MS, SignallingStats, bump, creditedDeliveries, sumSections, total, type CountSection, type SummedSection } from "./stats.js";
 import { summarizeVideoGroups, videoFindings, videoMarkdown, type VideoGroupSummaries } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
@@ -304,13 +305,7 @@ export function chainMarkdown(result: ChainResult): string {
 type PhonesShardJson = Omit<PhonesShardResult, "phones" | "payoff"> & { phones: CountSection; payoff: CountSection };
 
 /** A `load signup` machine's result: its bots' Register taps, summed. */
-interface SignUpShardResult {
-  layer: "signup";
-  target: string;
-  players: number;
-  shard: { index: number; count: number };
-  signUp: CountSection;
-}
+type SignUpShardJson = Omit<SignUpShardResult, "signUp"> & { signUp: CountSection };
 
 /** One run's phones with `players` lite bots: every machine's sections summed, and what the chain shows of them. */
 export interface PhonesSummary {
@@ -363,7 +358,7 @@ export async function writeSummary(dir: string, thresholds: Thresholds): Promise
     const result = await readJson<PhonesShardJson>(file);
     byPlayers.set(result.players, [...(byPlayers.get(result.players) ?? []), result]);
   }
-  const signUps = await Promise.all(files.filter((name) => /^signup\.n\d+\.shard\d+\.json$/.test(name)).map((file) => readJson<SignUpShardResult>(file)));
+  const signUps = await Promise.all(files.filter((name) => /^signup\.n\d+\.shard\d+\.json$/.test(name)).map((file) => readJson<SignUpShardJson>(file)));
   const chains = await Promise.all(files.filter((name) => /^chain\.n\d+\.json$/.test(name)).map((file) => readJson<ChainResult>(file)));
   const target = byPlayers.values().next().value?.[0].target ?? signUps[0]?.target ?? chains[0]?.target;
   if (target === undefined) throw new Error(`no phone, sign-up or chain results in ${dir}`);

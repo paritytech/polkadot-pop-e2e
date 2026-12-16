@@ -154,12 +154,11 @@ export class SignallingStats {
 
 /** Adds `counts`, a stats object or its JSON, to `target`'s fields of the same names: numbers, histograms and counts by key. */
 export function addCounts(target: object, counts: object): void {
-  const own = target as Record<string, number | Histogram | Record<string, number>>;
-  for (const [key, value] of Object.entries(counts) as Array<[string, number | { counts: Record<number, number> } | Record<string, number>]>) {
-    const field = own[key];
-    if (typeof value === "number") own[key] = (field as number) + value;
-    else if (field instanceof Histogram) field.merge(new Histogram((value as { counts: Record<number, number> }).counts));
-    else for (const [entry, count] of Object.entries(value as Record<string, number>)) bump(field as Record<string, number>, entry, count);
+  const own = target as SummedSection;
+  for (const [key, value] of Object.entries(counts) as Array<[string, CountSection[string]]>) {
+    if (typeof value === "number") own[key] = ((own[key] as number | undefined) ?? 0) + value;
+    else if (typeof value.counts === "object") ((own[key] ??= new Histogram()) as Histogram).merge(new Histogram(value.counts));
+    else for (const [entry, count] of Object.entries(value as Record<string, number>)) bump((own[key] ??= {}) as Record<string, number>, entry, count);
   }
 }
 
@@ -171,12 +170,6 @@ export type SummedSection = Record<string, number | Record<string, number> | His
 /** `sections` summed field by field, whatever fields they carry, each as the kind of its value. */
 export function sumSections(sections: CountSection[]): SummedSection {
   const summed: SummedSection = {};
-  for (const section of sections) {
-    for (const [key, value] of Object.entries(section)) {
-      if (typeof value === "number") summed[key] = ((summed[key] as number | undefined) ?? 0) + value;
-      else if (typeof value.counts === "object") ((summed[key] ??= new Histogram()) as Histogram).merge(new Histogram(value.counts));
-      else for (const [entry, count] of Object.entries(value as Record<string, number>)) bump((summed[key] ??= {}) as Record<string, number>, entry, count);
-    }
-  }
+  for (const section of sections) addCounts(summed, section);
   return summed;
 }

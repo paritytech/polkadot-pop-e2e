@@ -1,4 +1,3 @@
-import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { Binary, type PolkadotClient } from "polkadot-api";
 import { mnemonicToEntropy } from "@polkadot-labs/hdkd-helpers";
 import { fetchRingMembers, LITE_PEOPLE_IDENTIFIER } from "@pop-e2e/chain-tests/src/lib/ring.js";
@@ -32,7 +31,7 @@ export function deriveLiteBot(seed: string, gameProduct: string, tld: string, in
   const entropy = mnemonicToEntropy(mnemonic);
   return {
     mnemonic,
-    player: { ...hostPlayer(seed, gameProduct, index, signupAccountIndex()), liteEntropy: liteRingEntropy(entropy, tld) },
+    player: { ...hostPlayer(seed, gameProduct, index), liteEntropy: liteRingEntropy(entropy, tld) },
     candidate: identityKey(entropy, tld),
   };
 }

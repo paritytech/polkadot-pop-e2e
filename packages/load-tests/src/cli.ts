@@ -1,4 +1,3 @@
-import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { appendFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { runChain } from "./chain.js";
@@ -181,7 +180,6 @@ async function summarizeFailure(title: string, error: Error): Promise<void> {
 
 switch (values.help ? undefined : command) {
   case "people": {
-    // truapi-host connects to DUB and People through STACK or NETWORK alone, never `--rpc`.
     if (targetOptions.rpc.length > 0 && !process.env.STACK) {
       throw new Error("people attests through the stack's identity backend: set STACK to the stack's descriptor, with --rpc only in place of its People endpoint");
     }
@@ -222,7 +220,6 @@ switch (values.help ? undefined : command) {
       const shard = parseShard(values.shard);
       const players = positiveInteger("players", values.players);
       const own = shardBots(players, shard);
-      if (own.length === 0) throw new Error(`machine ${shard.index} has no bots: ${players} bots for ${shard.count} machines`);
       console.log(`[host] waiting for this machine's ${own.length} bots to be signed up to ${gameAt === undefined ? "a game" : `the game at ${iso(gameAt)}`}`);
       const watched = deriveLiteBots(target, own.slice(0, 50)).map(({ player }) => player);
       const game = await waitForSignUp(target, watched, gameAt, registrationWaitMs());
@@ -237,7 +234,6 @@ switch (values.help ? undefined : command) {
         runId: values["run-id"],
         seed,
         firstBot: from,
-        account: signupAccountIndex(),
         players,
         shard,
         game,

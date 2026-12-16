@@ -94,7 +94,7 @@ export function connectPeople(target: Target): PeopleConnection {
   const client = createClient(getWsProvider(target.rpc[0]));
   const api = client.getTypedApi(PEOPLE_DESCRIPTORS[target.network]) as PeopleApi;
   const appClient: AppPeopleClient = { client, api: api as unknown as AppPeopleClient["api"] };
-  return { client, api, appClient, engine: createChainEngine(appClient, { tld: NETWORK_CONFIG[APP_NETWORKS[target.network]].dotnsTLD }) };
+  return { client, api, appClient, engine: createChainEngine(appClient, { tld: networkTld(target.network) }) };
 }
 
 export function connectAssetHub(target: Target): { client: PolkadotClient; api: AssetHubApi } {

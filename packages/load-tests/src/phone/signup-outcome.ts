@@ -32,7 +32,6 @@ export interface SignUpGhostResult {
   outcome: SignUpOutcome;
   /** The app's seat path at the tap, or "unread". */
   seatPath: string;
-  /** From the first status to the tap: the wait for the Register button. */
   durations: { open?: number; tap?: number; signUp?: number };
   errorClass?: string;
   error?: string;

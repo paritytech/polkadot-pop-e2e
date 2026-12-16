@@ -52,8 +52,8 @@ export interface VideoMeshOptions extends BotVideo, LinkWire {
   window: { start: number; end: number };
   /** Where the link recovery counts its actions. */
   recoveryCounts: Record<string, number>;
-  /** Whether a co-player is one of the run's bots; absent, every co-player is. */
-  isBot?: (peer: string) => boolean;
+  /** Whether a co-player is one of the run's bots. */
+  isBot: (peer: string) => boolean;
 }
 
 interface Link {
@@ -237,7 +237,7 @@ export class VideoMesh {
   }
 
   private isBot(peer: string): boolean {
-    return this.options.isBot?.(peer) ?? true;
+    return this.options.isBot(peer);
   }
 
   private statsOf(peer: string): VideoStats {

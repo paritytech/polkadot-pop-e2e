@@ -6,7 +6,7 @@ import { appModule, type ChainHealthResult, type ChainHealthWhere, type GameSour
 export type HealthPhase = "pre-game" | "round" | "post-game";
 
 /** `ChainHealthCardState` of lib/chain-health.ts. */
-interface CardState {
+export interface CardState {
   lost: boolean;
   reason?: string;
   answering?: boolean;
@@ -23,11 +23,12 @@ export type TurnOutcome =
   | { received: "true" | "cached"; ttlLeftS: number; source?: string }
   | { received: "false"; stage: string; status?: number; reason: string; cause?: string; source?: string };
 
-interface ChainHealthModule {
+export interface ChainHealthModule {
   ROUND_RECHECK_MS: number;
   roundRecheckDelayMs(samples: { healthyInARow: number; timeoutsInARow: number; hostStuck: boolean }, random: number): number;
   nextChainHealthOrder(): number;
   acceptChainHealthResult(result: ChainHealthResult): boolean;
+  reduceChainHealthCard(state: CardState, result: ChainHealthResult): CardState;
   armChainLostRecheck(options: {
     probe: () => Promise<ChainHealthResult | undefined>;
     hidden: () => boolean;
@@ -140,7 +141,7 @@ export class PhoneHealth {
   }
 
   /** A registered player's probes before the handover (use-chain-health-card.ts:473-485): each minute, every 20 s from T-5 min or after a timeout, until T-30 s. */
-  armPreGame(gameAt: number, waiting: boolean): () => void {
+  startPreGameProbes(gameAt: number, waiting: boolean): () => void {
     return this.cardModule.armPreGameChainHealthProbes({
       nowSeconds: () => this.source.nowSeconds(),
       gameAt,

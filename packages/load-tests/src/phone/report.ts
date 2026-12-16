@@ -2,14 +2,14 @@
 // countdown, the report the verdicts make, its attempts and retries, and the handover after the
 // window. The decisions are the app's own (lib/report-outbox.ts, lib/report-retry.ts); the
 // runner around them follows lib/game-session.ts:1961-2300.
-import type { GameTimingInfo } from "@jollity/game-chain";
-import { appModule, type GameSource, type ReportStatus } from "./app.js";
+import type { GameSource } from "./app.js";
+import type { AppLib } from "./game.js";
 import type { LiveGameView, PlayerId, Vote } from "./live-game.js";
 import type { PhoneStats } from "./stats.js";
 import { bump } from "../stats.js";
 import { sleep } from "../time.js";
 
-type ReportVote = "Person" | "NotPerson";
+export type ReportVote = "Person" | "NotPerson";
 
 /** `OutboxClock` of lib/report-outbox.ts. */
 interface OutboxClock {
@@ -51,7 +51,7 @@ export interface OutboxModule {
   reportOutbox(state: OutboxState, event: { kind: string } & Record<string, unknown>): { state: OutboxState; commands: OutboxCommand[] };
 }
 
-interface RetryModule {
+export interface RetryModule {
   REPORT_RETRY_MS: number;
   submitReportAttempt(
     source: { nowSeconds: () => number; reportStatus: GameSource["reportStatus"]; submitReport: NonNullable<GameSource["submitReport"]> },
@@ -61,36 +61,9 @@ interface RetryModule {
   ): Promise<"sent" | "closed" | { kind: "chain-closed"; at: string }>;
 }
 
-interface RosterModule {
-  buildReport(rounds: LiveGameView["seats"], mySeat: number[], verdictOf: (id: PlayerId) => Vote | undefined): ReportVote[][];
-}
-
-interface ReportDeps {
-  outbox: OutboxModule;
-  retry: RetryModule;
-  roster: RosterModule;
-  missed: { reportMissed(status: Pick<ReportStatus, "closed" | "report">): boolean };
-  clock: { chainNowMs(): number | null };
-  bridge: { markSeen(gameIndex: number, part: "report"): Promise<void> };
-  votes: { clearVotes(): Promise<void> };
-}
 
 /** How a phone's report ended: landed, missed or gone with the window, or the phone left first. */
 export type ReportEnd = "sent" | "missed" | "gone" | "left";
-
-/** The app's report decisions, loaded from its lib. */
-export async function loadReportDeps(): Promise<ReportDeps> {
-  const [outbox, retry, roster, missed, clock, bridge, votes] = await Promise.all([
-    appModule<OutboxModule>("lib/report-outbox"),
-    appModule<RetryModule>("lib/report-retry"),
-    appModule<RosterModule>("lib/game-roster"),
-    appModule<ReportDeps["missed"]>("lib/report-missed"),
-    appModule<ReportDeps["clock"]>("lib/chain-clock"),
-    appModule<ReportDeps["bridge"]>("lib/worker-bridge"),
-    appModule<ReportDeps["votes"]>("lib/game-votes"),
-  ]);
-  return { outbox, retry, roster, missed, clock, bridge, votes };
-}
 
 /** The live game's handover after the window closed without the report: lib/game-session.ts:2190-2222. */
 const LIVE_POLL_MS = 2_500;
@@ -100,7 +73,8 @@ const COUNTDOWN_TICK_MS = 100;
 export interface ReportDesk {
   source: GameSource;
   view: LiveGameView;
-  deps: ReportDeps;
+  /** The app's report decisions. */
+  app: Pick<AppLib, "outbox" | "retry" | "roster" | "missed" | "chainClock" | "bridge" | "votes">;
   /** The outbox the session shares, holding the handover probe's lost host and the saved votes. */
   outbox: { state: OutboxState };
   /** The verdict per co-player the confirm tiles show, which the report files. */
@@ -120,20 +94,20 @@ export interface ReportDesk {
  * closed without the report, `reportStatus` says where the phone goes.
  */
 export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
-  const { source, view, deps, stats, signal } = desk;
+  const { source, view, app, stats, signal } = desk;
   const { timing, gameIndex } = view;
   const outbox = desk.outbox;
   const dispatch = (event: { kind: string } & Record<string, unknown>) => {
-    const reduced = deps.outbox.reportOutbox(outbox.state, event);
+    const reduced = app.outbox.reportOutbox(outbox.state, event);
     outbox.state = reduced.state;
     return reduced.commands;
   };
   // sourceTime and outboxClock: the source's smooth game clock, on whole seconds without one.
-  const outboxClock = (gameMs = deps.clock.chainNowMs() ?? Math.ceil(source.nowSeconds()) * 1000): OutboxClock => ({
+  const outboxClock = (gameMs = app.chainClock.chainNowMs() ?? Math.ceil(source.nowSeconds()) * 1000): OutboxClock => ({
     monotonicMs: performance.now(),
     gameMs,
     latchMs: Date.now(),
-    chainAnchored: deps.clock.chainNowMs() !== null,
+    chainAnchored: app.chainClock.chainNowMs() !== null,
   });
   const inputs: OutboxInputs = {
     gameIndex,
@@ -143,7 +117,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     votesMissing: 0,
     hasSubmitPath: Boolean(source.submitReport),
   };
-  const windowOpen = (reportEnds: GameTimingInfo["reportEnds"]) => source.nowSeconds() < reportEnds;
+  const windowOpen = () => source.nowSeconds() < timing.reportEnds;
   let confirmedAt = 0;
 
   const finish = async (end: ReportEnd): Promise<ReportEnd> => {
@@ -151,8 +125,8 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     if (end === "sent") {
       if (confirmedAt > 0) stats.reportMs.add(Date.now() - confirmedAt);
       bump(stats.reportAttempts, String(outbox.state.attempts));
-      void deps.bridge.markSeen(gameIndex, "report");
-      void deps.votes.clearVotes();
+      void app.bridge.markSeen(gameIndex, "report");
+      void app.votes.clearVotes();
     }
     return end;
   };
@@ -167,7 +141,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
         dispatch({ kind: "handover-result", result: "sent" });
         return finish("sent");
       }
-      if (status && deps.missed.reportMissed(status)) {
+      if (status && app.missed.reportMissed(status)) {
         dispatch({ kind: "handover-result", result: "missed" });
         return finish("missed");
       }
@@ -191,7 +165,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
       dispatch({ kind: "attempt-started", generation, monotonicMs: attemptStartedAt });
       let failure: { reason: "refused" | "timeout"; detail: string };
       try {
-        const result = await deps.retry.submitReportAttempt(
+        const result = await app.retry.submitReportAttempt(
           { nowSeconds: source.nowSeconds, reportStatus: source.reportStatus, submitReport: source.submitReport! },
           report,
           gameIndex,
@@ -206,20 +180,20 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
           dispatch({ kind: "attempt-result", generation, clock: outboxClock(), result: "chain-closed" });
           return "chain-closed";
         }
-        failure = { reason: "timeout", detail: "the report window closed before the report landed" };
+        failure = { reason: "timeout", detail: "the report window closed before the report was included" };
       } catch (error) {
         failure = { reason: "refused", detail: (error as Error).message ?? String(error) };
         bump(stats.report, `attempt failed: ${failure.detail.slice(0, 80)}`);
       }
-      if (!windowOpen(timing.reportEnds)) return "failed";
+      if (!windowOpen()) return "failed";
       const rushed = desk.retryRush();
       if (rushed) dispatch({ kind: "host-chain-lost" });
       const commands = dispatch({ kind: "attempt-result", generation, clock: outboxClock(), result: failure.reason === "timeout" ? "closed" : "refused", detail: failure.detail });
       const schedule = commands.find((command) => command.kind === "schedule-retry");
       const reducerDelay =
-        schedule && "delayMs" in schedule ? schedule.delayMs : rushed ? 0 : Math.max(0, deps.retry.REPORT_RETRY_MS - (performance.now() - attemptStartedAt));
+        schedule && "delayMs" in schedule ? schedule.delayMs : rushed ? 0 : Math.max(0, app.retry.REPORT_RETRY_MS - (performance.now() - attemptStartedAt));
       await sleep(Math.min(reducerDelay, Math.max(0, (timing.reportEnds - source.nowSeconds()) * 1000)));
-      if (!windowOpen(timing.reportEnds)) return "failed";
+      if (!windowOpen()) return "failed";
       if (!dispatch({ kind: "retry-fired", generation, clock: outboxClock() }).some((command) => command.kind === "submit")) return "failed";
     }
   };
@@ -229,7 +203,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     confirmedAt = Date.now();
     const confirmNowSeconds = source.nowSeconds();
     if (confirmNowSeconds >= timing.reportEnds) return handover();
-    const report = deps.roster.buildReport(view.seats, view.mySeat, desk.verdictOf);
+    const report = app.roster.buildReport(view.seats, view.mySeat, desk.verdictOf);
     dispatch({ kind: "sync", inputs, clock: outboxClock() });
     const submit = dispatch({ kind: "confirm", clock: outboxClock(confirmNowSeconds * 1000), report, filedBy }).find((command) => command.kind === "submit");
     const submitted = submit && "generation" in submit ? await submitWithRetries(report, submit.generation) : "failed";
@@ -237,13 +211,13 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     // The chain closed the report window: the app's window reads closed and its handover polls at once (game-session.ts:2145-2151,2173,2189).
     if (submitted === "chain-closed") return handover();
     // A failure, or no way to submit, leaves the confirm stage up until the window closes; then the chain says where to go.
-    while (!signal.aborted && windowOpen(timing.reportEnds)) await sleep(Math.max(0, (timing.reportEnds - source.nowSeconds()) * 1000) + 100);
+    while (!signal.aborted && windowOpen()) await sleep(Math.max(0, (timing.reportEnds - source.nowSeconds()) * 1000) + 100);
     return handover();
   };
 
   // The auto-confirm engine: game-session.ts:2269-2300.
   dispatch({ kind: "sync", inputs, clock: outboxClock() });
-  if (!windowOpen(timing.reportEnds)) return handover();
+  if (!windowOpen()) return handover();
   dispatch({ kind: "countdown-started", inputs, clock: outboxClock() });
   while (!signal.aborted) {
     const fire = dispatch({ kind: "tick", clock: outboxClock() }).find((command) => command.kind === "confirm");

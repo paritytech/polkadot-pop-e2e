@@ -31,14 +31,14 @@ export interface LinkSnapshot {
   remoteDescription: boolean;
   hasChannel: boolean;
   laneOpen: boolean;
-  /** Video from the co-player arrived on this connection. Absent: the link models no media. */
-  mediaSeen?: boolean;
-  /** A srflx or relay candidate was gathered; absent where the link gathers none. */
-  srflxOrRelaySeen?: boolean;
-  gatheringComplete?: boolean;
+  /** Video from the co-player arrived on this connection. */
+  mediaSeen: boolean;
+  /** A srflx or relay candidate was gathered. */
+  srflxOrRelaySeen: boolean;
+  gatheringComplete: boolean;
   /** The connection was made with a TURN server, and with relay candidates only. */
-  turnConfigured?: boolean;
-  relayOnly?: boolean;
+  turnConfigured: boolean;
+  relayOnly: boolean;
 }
 
 /**
@@ -114,7 +114,7 @@ export function decideRecovery(peer: PeerRecovery, now: number, snapshot: LinkSn
   const nextAttemptAt = after(peer.lastAttemptAt, nextAttemptWaitMs(peer.failCount, restartedStillDown));
   const backedOff = nextAttemptAt === null || now >= nextAttemptAt;
   if (snapshot.state === "connected") {
-    const neverOpened = snapshot.mediaSeen === false && !snapshot.laneOpen && reached(after(peer.upAt, RECOVERY.connectedWithoutChannelMs));
+    const neverOpened = !snapshot.mediaSeen && !snapshot.laneOpen && reached(after(peer.upAt, RECOVERY.connectedWithoutChannelMs));
     return neverOpened && peer.noVideoRebuilds === 0 && backedOff ? "channel-never-opened" : undefined;
   }
   if (!before(after(peer.lastSignalAt, RECOVERY.presenceFreshMs)) && !before(after(peer.downAt, RECOVERY.dropChaseMs))) return undefined;
@@ -133,7 +133,7 @@ export function decideRecovery(peer: PeerRecovery, now: number, snapshot: LinkSn
     peer.localDescribedAt === null || peer.remoteDescribedAt === null ? null : Math.max(peer.localDescribedAt, peer.remoteDescribedAt);
   const gatherStallBy = peer.link !== "connecting" || peer.gatherStallRebuilds > 0 ? null : after(describedAt, RECOVERY.gatherStallMs);
   const gatherStalled =
-    reached(gatherStallBy) && snapshot.srflxOrRelaySeen === false && snapshot.gatheringComplete === false && snapshot.turnConfigured === true && snapshot.relayOnly === false;
+    reached(gatherStallBy) && !snapshot.srflxOrRelaySeen && !snapshot.gatheringComplete && snapshot.turnConfigured && !snapshot.relayOnly;
   const due =
     snapshot.state === "failed" ||
     (snapshot.state === "disconnected" && reached(after(peer.disconnectedAt, RECOVERY.disconnectGraceMs + 1))) ||

@@ -11,16 +11,16 @@ import { toHex, type SignalStats } from "@jollity/statement-core";
 import { RTCPeerConnection } from "werift";
 import { SignallingBot, type BotOptions } from "../bot.js";
 import { bump, type SignallingStats } from "../stats.js";
-import { sleep } from "../time.js";
+import { sleep, untilAborted } from "../time.js";
 import { peerConfig } from "../video/ice.js";
 import { botVideo, type RunIce } from "../video/run.js";
 import type { VideoGroup, VideoGroups } from "../video/stats.js";
-import { appModule, appPackage, openApp, type ChainHealthResult, type ChainHealthWhere, type GameSource, type GameStatus } from "./app.js";
+import { appModule, appPackage, openApp, type ChainHealthResult, type ChainHealthWhere, type GameSource, type GameStatus, type ReportStatus } from "./app.js";
 import { installBrowser } from "./browser.js";
 import { PhoneHealth, type HealthPhase, type TurnOutcome } from "./health.js";
-import type { GameScreenSource, LiveGameView, LiveSeat, PlayerId, Vote } from "./live-game.js";
+import type { ClockState, GameScreenSource, LiveGameView, LiveSeat, PlayerId, Vote } from "./live-game.js";
 import { runPayoff, type PayoffResult } from "./payoff.js";
-import { fileReport, loadReportDeps, type OutboxModule, type OutboxState, type ReportEnd } from "./report.js";
+import { fileReport, type OutboxModule, type OutboxState, type ReportEnd, type ReportVote, type RetryModule } from "./report.js";
 import { meterHostStatements, type HostStatementStore } from "./statements.js";
 import type { PhoneStats } from "./stats.js";
 
@@ -109,11 +109,6 @@ interface TurnWorld {
   renderedVotes: TurnBooks["turnVotes"];
 }
 
-interface ClockState {
-  ready: boolean;
-  coldStartedAt?: number;
-}
-
 interface EvidenceState {
   intakeClosed: boolean;
   confirmGateOpen: boolean;
@@ -168,7 +163,10 @@ export interface AppLib {
     playerProjection(input: ConfirmInput, id: PlayerId): { seen: boolean; neverShared: boolean };
   };
   history: { markVideoRoleSeen(history: TurnBooks["videoRoleHistory"], id: PlayerId, fromTurn: number | null): { history: TurnBooks["videoRoleHistory"]; changed: boolean } };
-  roster: { coPlayers(rounds: LiveSeat[][], mySeat: number[]): PlayerId[] };
+  roster: {
+    coPlayers(rounds: LiveSeat[][], mySeat: number[]): PlayerId[];
+    buildReport(rounds: LiveGameView["seats"], mySeat: number[], verdictOf: (id: PlayerId) => Vote | undefined): ReportVote[][];
+  };
   roundVote: {
     voteForRound(
       books: TurnBooks,
@@ -188,6 +186,7 @@ export interface AppLib {
   votes: {
     loadVotes(gameIndex: number, account: string): Promise<{ ok: true; value: StoredVotes | null } | { ok: false }>;
     saveVotes(votes: StoredVotes): Promise<void>;
+    clearVotes(): Promise<void>;
   };
   joined: { markJoined(gameAt: number, viaWaitingRoom?: boolean): void; cameThroughWaitingRoom(gameAt: number): boolean; handoverAt(gameAt: number): number };
   chainClock: { chainNowMs(): number | null };
@@ -206,6 +205,9 @@ export interface AppLib {
   calibration: { CALIBRATION_WAIT_MS: number };
   source: { playerIdOf(ref: NonNullable<LiveSeat["player"]>): PlayerId };
   outbox: OutboxModule;
+  retry: RetryModule;
+  missed: { reportMissed(status: Pick<ReportStatus, "closed" | "report">): boolean };
+  bridge: { markSeen(gameIndex: number, part: "report"): Promise<void> };
 }
 
 /** `StoredVotes` of lib/game-votes.ts. */
@@ -249,6 +251,9 @@ export async function loadAppLib(): Promise<AppLib> {
     calibration: "lib/store-calibration",
     source: "lib/game-source",
     outbox: "lib/report-outbox",
+    retry: "lib/report-retry",
+    missed: "lib/report-missed",
+    bridge: "lib/worker-bridge",
   } as const;
   const loaded = await Promise.all(Object.entries(entries).map(async ([name, path]) => [name, await appModule(path)] as const));
   return Object.fromEntries(loaded) as unknown as AppLib;
@@ -297,7 +302,7 @@ interface GameEnd {
  * taps, and files the report; then the payoff runs. Returns the payoff's counts, if it ran.
  */
 export async function playPhone(setup: PhoneSetup): Promise<PayoffResult | undefined> {
-  const { phones, gameAt, leaveAt } = setup;
+  const { phones, leaveAt } = setup;
   installBrowser();
   const openedAt = Date.now();
   let source: GameScreenSource;
@@ -324,7 +329,7 @@ export async function playPhone(setup: PhoneSetup): Promise<PayoffResult | undef
     const end = await game.play();
     health.stop();
     return end && source.player
-      ? await runPayoff(source, { gameIndex: end.gameIndex, reported: end.reported, player: source.player, leaveAt, signal: leave.signal })
+      ? await runPayoff(source, { ...end, signal: leave.signal })
       : undefined;
   } finally {
     health.stop();
@@ -345,7 +350,7 @@ async function homeScreen(setup: PhoneSetup, source: GameScreenSource, app: AppL
   let status: GameStatus | undefined;
   const stopStatus = source.watchStatus((next) => (status = next));
   void health.probe("open");
-  const stopProbes = health.armPreGame(gameAt, true);
+  const stopProbes = health.startPreGameProbes(gameAt, true);
   const warmStartedAt = Date.now();
   void app.warmup.warmPlayerIceServers(source.playerAccountId).then(() => phones.turnMs.add(Date.now() - warmStartedAt));
   void app.drawSchedule.preloadDrawSchedule(source, gameAt);
@@ -539,7 +544,7 @@ export class PhoneGame {
       } catch (error) {
         // The app's poll has no catch: a read that throws ends it, and the phone stays on the screen.
         bump(phones.gameView, `failed: ${(error as Error).message.slice(0, 80)}`);
-        await sleepUntilAborted(this.signal);
+        await untilAborted(this.signal);
         return undefined;
       }
       if (view) return view;
@@ -565,20 +570,20 @@ export class PhoneGame {
       this.voteRestoreReleased = this.votesRestored = true;
       return;
     }
-    let settled = false;
+    let restoreDone = false;
     const release = setTimeout(() => (this.voteRestoreReleased = true), VOTE_RELEASE_MS);
     const read = (backoffMs: number): void => {
-      let given = false;
-      const giveUp = () => {
-        if (given || settled || this.signal.aborted) return;
-        given = true;
+      let retryScheduled = false;
+      const scheduleRetry = () => {
+        if (retryScheduled || restoreDone || this.signal.aborted) return;
+        retryScheduled = true;
         setTimeout(() => read(Math.min(backoffMs * 2, VOTE_RETRY_MAX_MS)), backoffMs);
       };
-      setTimeout(giveUp, VOTE_READ_ATTEMPT_MS);
+      setTimeout(scheduleRetry, VOTE_READ_ATTEMPT_MS);
       void this.app.votes.loadVotes(view.gameIndex, account).then((result) => {
-        if (this.signal.aborted || settled) return;
-        if (!result.ok) return giveUp();
-        settled = true;
+        if (this.signal.aborted || restoreDone) return;
+        if (!result.ok) return scheduleRetry();
+        restoreDone = true;
         clearTimeout(release);
         const stored = result.value;
         if (stored) {
@@ -949,11 +954,10 @@ export class PhoneGame {
       const seen = app.evidence.playerProjection(input(), id);
       bump(setup.phones.votes, `${verdictOf(id)} ${seen.seen ? "seen" : seen.neverShared ? "never shared" : "unseen"}`);
     }
-    const deps = await loadReportDeps();
     const end: ReportEnd = await fileReport({
       source,
       view,
-      deps,
+      app,
       outbox: this.outbox,
       verdictOf,
       retryRush: () => {
@@ -968,8 +972,4 @@ export class PhoneGame {
     this.submitted = end === "sent";
     return end === "left" ? undefined : { gameIndex: view.gameIndex, reported: end === "sent" };
   }
-}
-
-function sleepUntilAborted(signal: AbortSignal): Promise<void> {
-  return signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 }
