@@ -3,9 +3,9 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { runChain } from "./chain.js";
 import { runPhones, shardBots, type Shard } from "./host.js";
+import { requireAppCheckout } from "./phone/app.js";
 import { planGame, waitForSignUp } from "./join.js";
 import { deriveLiteBot, LITE_FIRST_INDEX, provisionLitePeople, type LiteBot } from "./lite.js";
-import { PROFILES } from "./profile.js";
 import { chainMarkdown, DEFAULT_THRESHOLDS, writeSummary } from "./report.js";
 import { gameProductId, networkTld, resolveTarget, connectPeople, type Target } from "./target.js";
 import { iso } from "./time.js";
@@ -46,7 +46,6 @@ Bots:
                         network and its index alone, so a later run with the same seed and range finds the same lite people
   --attest-concurrency <n>  people: attests running at once (default 3); DUB registers about 4.5
                         names a minute, and truapi-host waits 2 min for a name, so more fail
-  --product-id <id>     Product the bots play as (default the app's: dim2.testnet, dim2.paseo)
 
 Game:
   --game-at <s|iso>     Play time of the game to play (default: the closest scheduled one)
@@ -63,22 +62,18 @@ Sign-up (signup and target):
 Phones (host; truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
   --shard <i/n>         This machine's share of the bots, also for signup (default 0/1)
   --stay <s>            How long each phone stays after the game's play for its report and payoff (default 480)
-  --profile <name>      ${Object.keys(PROFILES).join(" | ")} (default jollity)
-  --link-failures <share>  Without --video: share of co-player pairs whose links never connect, which
-                        the app's recovery then re-offers about every 20 s (default 0)
   --run-id <id>         Separates the results of runs (default local-<time>)
   --out <dir>           Result directory (default results/<run-id>)
-  --video               Real WebRTC peer connections (werift) in place of descriptions of Chrome's size:
-                        each link negotiated as the app's mesh does, H.264 360x360 at 24 fps to the
-                        current round's group, the next round's co-players on standby
-  --relay               With --video: every bot relay-only, as --relay-bots with every bot
-  --stun <url,...>      With --video: STUN servers (default the app's six); empty for none
-  --turn-bots <n>       With --video: only bots --lite-from..--lite-from+n-1 use the TURN credentials
-                        their app fetched; the others use the app's STUN servers only (default every bot; 0 for none)
-  --relay-bots <n>      With --video: bots --lite-from..--lite-from+n-1 allow relay candidates only,
-                        as a phone on a network where only TURN works; at most --turn-bots (default 0)
-  --ice-address <ip>    With --video: gather host candidates on this address alone, such as 127.0.0.1
-                        when every bot runs on one machine
+  Each phone's mesh makes real WebRTC peer connections (werift), each link negotiated as the app's
+  mesh does, H.264 360x360 at 24 fps to the current round's group, the next round's co-players on standby.
+  --relay               Every bot relay-only, as --relay-bots with every bot
+  --stun <url,...>      STUN servers (default the app's six); empty for none
+  --turn-bots <n>       Only bots --lite-from..--lite-from+n-1 use the TURN credentials their app
+                        fetched; the others use the app's STUN servers only (default every bot; 0 for none)
+  --relay-bots <n>      Bots --lite-from..--lite-from+n-1 allow relay candidates only, as a phone on a
+                        network where only TURN works; at most --turn-bots (default 0)
+  --ice-address <ip>    Gather host candidates on this address alone, such as 127.0.0.1 when every
+                        bot runs on one machine
 `;
 
 const { positionals, values } = parseArgs({
@@ -90,17 +85,13 @@ const { positionals, values } = parseArgs({
     seed: { type: "string", default: process.env.LOAD_SEED ?? "pop-e2e-load" },
     players: { type: "string" },
     shard: { type: "string", default: "0/1" },
-    profile: { type: "string", default: "jollity" },
-    "link-failures": { type: "string", default: "0" },
     "run-id": { type: "string", default: `local-${Date.now()}` },
     out: { type: "string" },
     "game-at": { type: "string" },
     "registration-wait": { type: "string", default: "120" },
-    "product-id": { type: "string" },
     "lite-from": { type: "string", default: String(LITE_FIRST_INDEX) },
     "attest-concurrency": { type: "string", default: "3" },
     help: { type: "boolean", short: "h" },
-    video: { type: "boolean", default: false },
     relay: { type: "boolean", default: false },
     stun: { type: "string" },
     stay: { type: "string", default: "480" },
@@ -153,7 +144,8 @@ const outDir = values.out ?? `results/${values["run-id"]}`;
 const targetOptions = { rpc: list(values.rpc), network: values.network, metrics: list(values.metrics) };
 const gameAt = gameTime(values["game-at"]);
 const registrationWaitMs = () => positiveInteger("registration-wait", values["registration-wait"]) * 60_000;
-const productIdOf = (target: Target) => values["product-id"] ?? gameProductId(target.network);
+/** The app's product on the network, as the app resolves it (`productAccount()`). */
+const productIdOf = (target: Target) => gameProductId(target.network);
 
 /** The lite bots' seed on the network, and the first bot index. Lite bots are the same on every run, since a lite person stays one. */
 function liteRange(target: Target): { seed: string; from: number } {
@@ -194,72 +186,74 @@ switch (values.help ? undefined : command) {
       throw new Error("people attests through the stack's identity backend: set STACK to the stack's descriptor, with --rpc only in place of its People endpoint");
     }
     const target = await resolveTarget(targetOptions);
-    const bots = deriveLiteBots(target, firstOffsets(positiveInteger("players", values.players)));
-    console.log(`[people] ${target.label}: lite bots ${bots[0].player.index}..${bots.at(-1)!.player.index} of seed ${values.seed}`);
-    const result = await provisionLitePeople(target, bots, {
-      concurrency: positiveInteger("attest-concurrency", values["attest-concurrency"]),
-      inclusionTimeoutMs: 20 * 60_000,
-    });
-    const { p50, p95, max } = result.attestMs;
-    console.log(
-      [
-        `### Lite people on ${target.label}`,
-        "",
-        `- ${bots.length} lite bots, ${bots[0].player.index}..${bots.at(-1)!.player.index}: ${result.alreadyLite} lite people already, ${result.attestCount} attested now, ${result.pending} pending at DUB, failures ${JSON.stringify(result.failures)}`,
-        `- attest p50 / p95 / max: ${[p50, p95, max].map((ms) => (ms === null ? "–" : `${(ms / 1000).toFixed(1)} s`)).join(" / ")}, ${values["attest-concurrency"]} at a time`,
-        `- ${result.inRing} of ${bots.length} in a lite ring root after ${(result.durationMs / 1000).toFixed(1)} s`,
-      ].join("\n"),
-    );
-    if (result.inRing < bots.length) throw new Error(`${bots.length - result.inRing} of ${bots.length} lite bots are in no ring root`);
+    try {
+      const bots = deriveLiteBots(target, firstOffsets(positiveInteger("players", values.players)));
+      console.log(`[people] ${target.label}: lite bots ${bots[0].player.index}..${bots.at(-1)!.player.index} of seed ${values.seed}`);
+      const result = await provisionLitePeople(target, bots, {
+        concurrency: positiveInteger("attest-concurrency", values["attest-concurrency"]),
+        inclusionTimeoutMs: 20 * 60_000,
+      });
+      const { p50, p95, max } = result.attestMs;
+      console.log(
+        [
+          `### Lite people on ${target.label}`,
+          "",
+          `- ${bots.length} lite bots, ${bots[0].player.index}..${bots.at(-1)!.player.index}: ${result.alreadyLite} lite people already, ${result.attestCount} attested now, ${result.pending} pending at DUB, failures ${JSON.stringify(result.failures)}`,
+          `- attest p50 / p95 / max: ${[p50, p95, max].map((ms) => (ms === null ? "–" : `${(ms / 1000).toFixed(1)} s`)).join(" / ")}, ${values["attest-concurrency"]} at a time`,
+          `- ${result.inRing} of ${bots.length} in a lite ring root after ${(result.durationMs / 1000).toFixed(1)} s`,
+        ].join("\n"),
+      );
+      if (result.inRing < bots.length) throw new Error(`${bots.length - result.inRing} of ${bots.length} lite bots are in no ring root`);
+    } catch (error) {
+      await summarizeFailure(`Lite people on ${target.label}`, error as Error);
+      throw error;
+    }
     break;
   }
   case "host": {
     const stackArgs = await truapiHostStackArgs("host");
     const target = await resolveTarget(targetOptions);
-    if (stackArgs[0] === "--stack" && process.env.TRUAPI_CHAIN_BACKEND === "light-client") {
-      throw new Error("truapi-host runs on a light client only on a built-in network: unset STACK or TRUAPI_CHAIN_BACKEND");
-    }
-    const profile = PROFILES[values.profile];
-    if (!profile) throw new Error(`unknown --profile ${values.profile}`);
-    const linkFailureShare = Number(values["link-failures"]);
-    if (!(linkFailureShare >= 0 && linkFailureShare <= 1)) throw new Error(`--link-failures must be a share from 0 to 1, not '${values["link-failures"]}'`);
-    if ((values.relay || values["relay-bots"] !== undefined) && !values.video) throw new Error("--relay and --relay-bots send media through TURN servers: add --video");
-    const shard = parseShard(values.shard);
-    const players = positiveInteger("players", values.players);
-    const own = shardBots(players, shard);
-    if (own.length === 0) throw new Error(`machine ${shard.index} has no bots: ${players} bots for ${shard.count} machines`);
-    console.log(`[host] waiting for this machine's ${own.length} bots to be signed up to ${gameAt === undefined ? "a game" : `the game at ${iso(gameAt)}`}`);
-    const watched = deriveLiteBots(target, own.slice(0, 50)).map(({ player }) => player);
-    const game = await waitForSignUp(target, watched, gameAt, registrationWaitMs());
-    console.log(`[host] game ${game.index} plays at ${iso(game.game_date)}`);
-    let video: VideoRun | undefined;
-    if (values.video) {
+    try {
+      if (stackArgs[0] === "--stack" && process.env.TRUAPI_CHAIN_BACKEND === "light-client") {
+        throw new Error("truapi-host runs on a light client only on a built-in network: unset STACK or TRUAPI_CHAIN_BACKEND");
+      }
+      // The phones run the app checkout: missing, the run stops now, not after the sign-up wait.
+      requireAppCheckout();
+      const shard = parseShard(values.shard);
+      const players = positiveInteger("players", values.players);
+      const own = shardBots(players, shard);
+      if (own.length === 0) throw new Error(`machine ${shard.index} has no bots: ${players} bots for ${shard.count} machines`);
+      console.log(`[host] waiting for this machine's ${own.length} bots to be signed up to ${gameAt === undefined ? "a game" : `the game at ${iso(gameAt)}`}`);
+      const watched = deriveLiteBots(target, own.slice(0, 50)).map(({ player }) => player);
+      const game = await waitForSignUp(target, watched, gameAt, registrationWaitMs());
+      console.log(`[host] game ${game.index} plays at ${iso(game.game_date)}`);
       // Each phone's app fetches its own TURN credentials; the split decides which bots use them.
       const split = parseBotSplit({ turnBots: values["turn-bots"], relayBots: values["relay-bots"], relay: values.relay });
-      video = { ice: { stunUrls: values.stun === undefined ? APP_STUN_URLS : list([values.stun]), interfaceAddress: values["ice-address"] }, split };
+      const video: VideoRun = { ice: { stunUrls: values.stun === undefined ? APP_STUN_URLS : list([values.stun]), interfaceAddress: values["ice-address"] }, split };
       const count = (group: VideoGroup) => own.filter((offset) => videoGroupOf(offset, split) === group).length;
       console.log(`[host] of ${own.length} bots: ${count("relayOnly")} relay-only, ${count("turnAndDirect")} with TURN and direct, ${count("stunOnly")} STUN only`);
+      const { seed, from } = liteRange(target);
+      await runPhones({
+        runId: values["run-id"],
+        seed,
+        firstBot: from,
+        account: signupAccountIndex(),
+        players,
+        shard,
+        game,
+        stayMs: seconds("stay", values.stay),
+        target,
+        productId: productIdOf(target),
+        binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",
+        stackArgs,
+        outDir,
+        video,
+      });
+      if (shard.count === 1) console.log(await writeSummary(outDir, DEFAULT_THRESHOLDS));
+    } catch (error) {
+      await summarizeFailure(`Phones on ${target.label}`, error as Error);
+      throw error;
     }
-    const { seed, from } = liteRange(target);
-    await runPhones({
-      runId: values["run-id"],
-      seed,
-      firstBot: from,
-      account: signupAccountIndex(),
-      players,
-      shard,
-      gameAt: game.game_date,
-      profile,
-      linkFailureShare,
-      stayMs: seconds("stay", values.stay),
-      target,
-      productId: productIdOf(target),
-      binary: process.env.TRUAPI_HOST_BIN ?? "truapi-host",
-      stackArgs,
-      outDir,
-      video,
-    });
-    if (shard.count === 1) console.log(await writeSummary(outDir, DEFAULT_THRESHOLDS));
     break;
   }
   case "chain": {

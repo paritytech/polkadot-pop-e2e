@@ -2,7 +2,7 @@
 
 Plays a real scheduled Jollity game on previewnet or paseo-next-v2 with N bots that act as phones, to find how many players a game carries and which part fails first: the People chain, its statement store, the RPC path or light-client peers in front of it, or Asset Hub.
 
-Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-host signing-host` runs the deployed Jollity app's lib (`apps/jollity-app/lib`). The harness stands in for the person, who taps Register and never taps again, and for the browser (WebRTC through werift, no DOM). The runner signs nothing for the bots.
+Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-host signing-host` runs the deployed Jollity app's lib (`apps/jollity-app/lib`). The harness stands in for the person, who taps Register and, in the game, Person on each co-player whose video they see, and for the browser (WebRTC through werift, no DOM). The runner signs nothing for the bots.
 
 ## Running it in CI
 
@@ -12,8 +12,7 @@ Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-
 |---|---|
 | `network` | previewnet or paseo-next-v2 |
 | `players` | bots in the game, up to 5000 |
-| `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the default: 400 bots, 150 with `video`, at most 350 with `chain_backend: light-client` (see [Video](#video)) |
-| `video` | bots play H.264 video to their group over real WebRTC links (see [Video](#video)) |
+| `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the default: 150 bots, each playing video (see [Video](#video)) |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `signup_window` | minutes before the registration's end, less a 30 s margin, over which the bots tap Register (default 4) |
 | `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot; previewnet takes `rpc` only |
@@ -27,8 +26,8 @@ A game run has five parts:
 - **`plan`** picks the run's game once (`load target`): `game_at`, or else the game in registration, or else the next one scheduled. It fails at once when the sign-up machines' start-up and the tap window don't fit before that game's registration ends, naming the next game that leaves enough time.
 - **`signup · machine N`**, one per `bots_per_machine` bots, starts each bot's truapi-host at a tap time spread uniformly over the `signup_window` before the registration ends; the app binds the bot's game account to its lite person, links its name and signs it up, as a phone does (`load signup`).
 - **`phones · machine N`** waits until its bots are signed up to the plan's game, so bots another run signed up to an earlier game don't take it there, then starts each bot's truapi-host at the game's alarm, 60 s before it, and runs the game, its report and the payoff (`load host`, see [Phones](#phones)).
-- **`chain`** signs nothing: it follows the game's blocks and reads from the chain what the bots did (`load chain`, see [Reading the results](#reading-the-results)). When it fails, it cancels the rest of the run.
-- **`summary`** merges every machine's result: the messages table, and one section with the bots' sign-up taps, what their apps saw in the game and after it, and the chain's read of the same game.
+- **`chain`** signs nothing: it follows the game's blocks and reads from the chain what the bots did (`load chain`, see [Reading the results](#reading-the-results)). When it fails, it cancels the rest of the run; a run that `plan` or `wait` refused stays failed.
+- **`summary`** merges every machine's result: the messages table, and one section with the bots' sign-up taps, what their apps saw in the game and after it, and the chain's read of the same game. When individuality-apps' latest successful `Deploy main` ran another commit than the pin, it notes that the bots ran an app other than the deployed one.
 
 Two limits outside the test decide what a run can show:
 
@@ -37,7 +36,7 @@ Two limits outside the test decide what a run can show:
 
 ## What runs the app's code
 
-The bots run the Jollity app's own code from [individuality-apps](https://github.com/paritytech/individuality-apps/tree/53e702c871c1aa295bf142c06267be5b4284cefd). `app/prepare.sh` checks the app out at the commit the root `package.json` pins the app packages to, in `packages/load-tests/.app` (or `APP_ROOT`), and installs its own dependencies from its lockfile; each bot's host loads the app's lib from there. The runner itself uses the pinned packages (`pnpm.overrides`, `*` in this package) for its chain reads. The pins of `@parity/product-sdk-host`, `product-sdk-individuality` and `product-sdk-nfts` follow the versions those packages declare; `src/app-pins.test.ts` fails when they drift.
+The bots run the Jollity app's own code from [individuality-apps](https://github.com/paritytech/individuality-apps), at the commit the root `package.json` pins the app packages to (`pnpm.overrides`). `app/prepare.sh` checks the app out at that commit, in `packages/load-tests/.app` (or `APP_ROOT`), and installs its own dependencies from its lockfile; each bot's host loads the app's lib from there. `src/phone/app-exports.ts` lists every app module and name the harness loads; `pnpm app:check` (Bun, after `prepare.sh`, in CI and before each machine's bots start) fails naming any the checkout lacks. The runner itself uses the pinned packages (`pnpm.overrides`, `*` in this package) for its chain reads. The pins of `product-sdk-individuality` and `product-sdk-nfts` follow the versions those packages declare; `src/app-pins.test.ts` fails when they drift.
 
 - **Lite people**: `truapi-host attest`, the host's own attestation through the stack's identity backend (DUB), as chain-tests runs it; it also registers the bot's lite username.
 - **Sign-up**: the app's `getGameSource()` in the bot's host, its background bind and name link, and `register()`, the Register tap (`src/phone/signup-ghost.ts`).
@@ -46,13 +45,11 @@ The bots run the Jollity app's own code from [individuality-apps](https://github
 
 ## How a bot signals
 
-A bot signals through the statement transport the app's own game source builds (`source.signalling`), over the bot's host's statement store. The run counts the room's statements at the host (`src/phone/statements.ts`): proofs and submits with their round trip, each accepted statement due to its bot recipients, and every statement a room subscription delivers from another bot. A hello a bot's store accepts is due to each of its bot co-players, and a statement under a co-player's inbox to that co-player alone; a real player's statements don't count. A bot has one statement per channel, so a newer one can replace a statement before it reaches a co-player; it carries what the replaced one did, so a co-player that receives a statement counts every earlier one of that channel as delivered too. A receiver measures latency from the time its expiry was stamped with.
-
-Without `--video`, a bot plays the app's mesh for its room with stand-in links: each link negotiates with a Chrome data-channel-only description (about 1 KB of SDP) and 8 trickled candidates (about 1.7 KB of JSON), the lower account offering, and counts as up once both descriptions and the candidates are through. `--link-failures <share>` makes that share of co-player pairs never connect, which the app's recovery re-offers about every 20 s.
+A bot signals through the statement transport the app's own game source builds (`source.signalling`), over the bot's host's statement store. The run counts the room's statements where the app's transport puts them, on the statement store of the truapi client the app's own copy of `@parity/product-sdk-host` holds (`src/phone/statements.ts`), the copy resolved from the app checkout: a second copy keeps a client of its own, which the app never uses. A phone whose app opened and counted no subscription fails the run. It counts proofs and submits with their round trip, each accepted statement due to its bot recipients, and every statement a room subscription delivers from another bot. A hello a bot's store accepts is due to each of its bot co-players, and a statement under a co-player's inbox to that co-player alone; a real player's statements don't count. A bot has one statement per channel, so a newer one can replace a statement before it reaches a co-player; it carries what the replaced one did, so a co-player that receives a statement counts every earlier one of that channel as delivered too. A receiver measures latency from the time its expiry was stamped with.
 
 ## Video
 
-With `--video` (the workflow's `video` input) a bot opens real WebRTC peer connections in place of the Chrome-sized descriptions, with [werift](https://github.com/shinyoshiaki/werift-webrtc), which runs in the bun script inside truapi-host. Each link is set up as the app's mesh (`lib/webrtc/mesh.ts`) sets it up:
+A bot's mesh opens real WebRTC peer connections with [werift](https://github.com/shinyoshiaki/werift-webrtc), which runs in the bun script inside truapi-host. Each link is set up as the app's mesh (`lib/webrtc/mesh.ts`) sets it up, and recovered on the app's supervisor timings (`lib/webrtc/supervisor-timing.ts`):
 
 - The lower account offers a data-channel-only description over the same statement transport, and candidates gathered after it trickle the same way. The app's `"data"` channel comes with it.
 - Once the channel opens, the offerer adds video and sends a full-SDP offer down the channel's renegotiation lane (`encodeChannelMessage` and `PeerConnectionSignal` from statement-core); the answer comes back the same way.
@@ -63,7 +60,7 @@ With `--video` (the workflow's `video` input) a bot opens real WebRTC peer conne
 
 **TURN.** The app fetches its TURN credentials itself (`lib/webrtc/ice.ts`, `lib/host/turn-proof.ts`): its warm-up when the alarm opens it, then the mesh's own fetch, the ring proof made by the bot's host and posted to the network's issuer. `--turn-bots <n>` (in the workflow's `args`) gives TURN to bots `--lite-from`..`--lite-from + n - 1` only; the others still fetch, as their app does, but use the app's STUN servers alone. Each video link takes three of the TURN server's relay ports per side with TURN, so a mixed game leaves the ports to real players. `--relay-bots <n>` (default 0, at most `--turn-bots`) makes the first n of those relay-only, as a phone on a mobile network where only TURN works. The video table then has a row per side of each split, with TURN and without, relay-only and free, and counts each link's path as the app does: relay when either end of its selected candidate pair is a relay candidate, else direct.
 
-A video bot sends and receives about 1.5 Mbit/s of video each way, 1.6 with packet headers. A parity-large machine has 32 Gbps, about 7 Gbps of it per runner to external IPs, so CPU and memory decide how many bots fit, not the network. In game 352, 400 light-client bots, each its own truapi-host, took 2.8% of a core and 147 MB each on one parity-large, about 59 of its 64 GB. In game 354, video bots on the light client took 11.8% of a core and 197 MB each: 250 of them used 29.5 of the 32 vCPU and their cameras skipped 11.2% of frames. So the workflow puts 400 bots, or 150 video bots, on each parity-large, at most 350 with the light client; recalibrate from the messages table's **Host CPU / RSS per bot** after a run of each mode. The summary gets a **Video on …** table:
+A video bot sends and receives about 1.5 Mbit/s of video each way, 1.6 with packet headers. A parity-large machine has 32 Gbps, about 7 Gbps of it per runner to external IPs, so CPU and memory decide how many bots fit, not the network. In game 352, 400 light-client bots, each its own truapi-host, took 2.8% of a core and 147 MB each on one parity-large, about 59 of its 64 GB. In game 354, video bots on the light client took 11.8% of a core and 197 MB each: 250 of them used 29.5 of the 32 vCPU and their cameras skipped 11.2% of frames. So the workflow puts 150 bots on each parity-large; recalibrate from the messages table's **Host CPU / RSS per bot** after a run. The summary gets a **Video on …** table:
 
 - **Links up / attempted**: links up when the game ended, as the messages table counts them; **With video**: links whose video renegotiation completed. Each link counts once per side. Only links and streams between bots count here and in the findings, as deliveries do; a row **to real players** shows the bots' links and streams to real players in their groups, and the notes their links up, without judging them.
 - **Connect**: room open to the channel opening; **Candidate types**: the local candidate of each connected link's selected pair (`host`, `srflx`, `prflx`, `relay`). **Candidates gathered / received**: every link's own candidates and its co-player's, by type. A failed link's finding lists the candidates it had, and ICE candidate errors (701 for a TURN server that didn't answer) are a finding of their own.
@@ -71,7 +68,7 @@ A video bot sends and receives about 1.5 Mbit/s of video each way, 1.6 with pack
 - **Frames received / expected**: frames that arrived in the window against 24 per second of every stream's camera-on time after its video was negotiated. **Loss** is sequence gaps; **kbps per stream** is received payload over camera-on time.
 - **PLI sent / received, IDRs forced**, and **TURN**: bots that had TURN servers when their room opened, every credential request by outcome (`ok`, or the issuer's cause and HTTP status), and the issuer's answer time.
 
-A 500-bot video run on previewnet takes the lite bots made once with `load people --players 500`, then the workflow with `network: previewnet`, `players: 500` and `video: true`: 4 parity-large machines.
+A 500-bot video run on previewnet takes the lite bots made once with `load people --players 500`, then the workflow with `network: previewnet`, `players: 500`: 4 parity-large machines.
 
 ## Reading the results
 
@@ -118,17 +115,21 @@ Each bot has a wallet of its own, the one truapi-host derives for host `<index>`
 
 Each bot's truapi-host starts when the app's alarm would open it, 60 s before the game (`joinAtMs`; the CLI host's own alarm never rings), and runs the deployed app's lib (`src/phone/game.ts`):
 
-- the home screen: `getGameSource`, the open probe, the TURN warm-up, the store calibration, the draw schedule, and the handover at once, since the status is past T-64;
-- the game screen: `gameView` every 2.5 s until it resolves (or, past reporting, the report's status sends the phone on), the handover probe, the round probes on the app's own schedule and stuck-host evidence (`lib/chain-health.ts`, `lib/use-chain-health-card.ts`), the mesh on the app's statement transport with the bot's links, and the turn books (`lib/turn-books.ts`), which seal each turn's untapped co-players NotPerson;
-- the report: the app's verdicts over what the bot's mesh decoded (`lib/evidence-projection.ts`), auto-confirmed 7 s after every verdict is in, at the latest 3 s before `report_ends` (`lib/report-outbox.ts`), sent and retried as the app does (`lib/report-retry.ts`); then the payoff (`src/phone/payoff.ts`): the prize draw with its name reads and automatic claim, and the collectables' Continue, until `--stay` (default 480 s) after the game's play.
+- the home screen (`app/page.tsx`): `getGameSource`, the open probe and the registered player's pre-game probes, the TURN warm-up, the store calibration and the draw schedule; in the waiting room, once a probe finds the host answering, the app's network check (`lib/webrtc/waiting-network-check.ts`, on a throwaway werift connection with the bot's ICE setup) and path probe, again 15 s before the handover; then the handover (`homeHandover`) once the check allows it;
+- the game screen: `gameView` every 2.5 s until it resolves (or, past reporting, the report's status sends the phone on), the handover probe, the round probes on the app's own schedule and stuck-host evidence, statement traffic included (`lib/chain-health.ts`, `lib/use-chain-health-card.ts`), the mesh on the app's statement transport, the stored books' read and saves (`lib/game-votes.ts`), and the turn books (`lib/turn-books.ts`), which seal each turn's untapped co-players NotPerson;
+- the person: when a co-player's video decodes in the bot's open turn, the person taps Person on that tile after `PERSON_TAP_DELAY_MS` (1 to 4 s, uniform), through the app's tap (`lib/round-vote.ts`, only on a tile the app takes a tap on) and the Accept gesture over the link (`lib/webrtc/gesture.ts`);
+- the report: the app's verdicts (`lib/evidence-projection.ts`), auto-confirmed 7 s after every verdict is in, at the latest 3 s before `report_ends` (`lib/report-outbox.ts`), sent and retried as the app does (`lib/report-retry.ts`); then the payoff (`src/phone/payoff.ts`): the prize draw with its name reads and automatic claim, and the collectables' Continue, until `--stay` (default 480 s) after the game's play.
 
-Each machine's result has `phones` (opens, probes by where and outcome, TURN outcomes, the live view, calibrations, the report's end, latency and attempts, and the verdicts filed) and `payoff`.
+The room's window, the phones' leave and the alarm come from the chain's timing of the game (`gameDuration`) and the app's connection stage (`CONNECTION_STAGE_DURATION`). Each machine's result has `phones` (opens, the handover and the waiting room's checks, probes by where and outcome, TURN outcomes, the live view, calibrations, the person's taps, the report's end, latency and attempts, the verdicts filed, and phones that counted no subscription or ended on an error), `payoff`, and `missingResults`: phones that wrote no result. A phone writes its result even when it is cut off 30 s after its leave.
 
 ## Known differences from the app
 
 What the bots still do differently from a phone running the Jollity app and its host:
 
 - **Votes**: a bot's mesh's decoded keyframes stand in for the frames the app's tiles present.
+- **Taps (assumption)**: the person taps Person on every co-player whose video they see, once per turn, 1 to 4 s (uniform, `PERSON_TAP_DELAY_MS`) after it first decodes in that turn; they never tap NotPerson, ban, or change a verdict on the confirm screen. How real people tap is not recorded.
+- **Waiting room**: the camera counts as live at once, and the bot's werift connection gathers in place of the browser's for the network check; the check doesn't re-run on network changes or a return to the foreground.
+- **Claim outcome**: the automatic claim's outcome is read from the app's debug log line (`lib/draw/auto-claim.ts`), the only place the app reports it.
 - **Link recovery**: the app's media-stall heals and away marks aren't modelled, and a bot's links keep the ICE servers they opened with (the app hands late TURN credentials to its links).
 - **Worker**: the Jollity worker bundle doesn't run in the bots' hosts, so NFT credits are claimed only by whoever else claims them.
 

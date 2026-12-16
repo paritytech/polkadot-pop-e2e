@@ -1,5 +1,5 @@
 name: Load test
-run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.video && ' · video' || '' }}${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
+run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
 
 # Plays the closest scheduled Jollity game on a live network with N lite bots as phones: each bot's
 # truapi-host runs the deployed app, which signs the bot up at a tap time in the registration, then
@@ -18,13 +18,9 @@ on:
         type: string
         default: "300"
       bots_per_machine:
-        description: "Bots one machine runs; empty for the default per parity-large: 400 bots, 150 with video, at most 350 with light-client"
+        description: "Bots one machine runs; empty for the default per parity-large: 150, each playing video"
         type: string
         default: ""
-      video:
-        description: "Bots play H.264 video to their group over real WebRTC links, as phones do, through TURN credentials from the network's issuer"
-        type: boolean
-        default: false
       game_at:
         description: Play time (ISO or unix seconds) of the scheduled game to join; empty joins the closest one
         type: string
@@ -106,13 +102,14 @@ jobs:
       - if: ${{ inputs.start_at != '' && matrix.leg == 1 }}
         # Only whether the game is scheduled counts here: hours ahead, the timing check underrates a
         # game the chain hasn't created yet, and the plan job checks the timing at start_at.
+        # A failed install fails the check; `load target` writes no summary here, since the plan job's is the run's.
         run: |
-          set +e -uo pipefail
-          pnpm install --frozen-lockfile
+          set -uo pipefail
+          pnpm install --frozen-lockfile || exit 1
           read -ra extra <<< "$ARGS"
           game=(--signup-window "$SIGNUP_WINDOW")
           if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          out=$(pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1); status=$?
+          out=$(GITHUB_STEP_SUMMARY= pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1); status=$?
           echo "$out"
           if grep -q "no game is scheduled" <<< "$out"; then echo "::error::$(grep -o 'no game is scheduled.*' <<< "$out" | head -1)"; exit 1; fi
           if (( status != 0 )); then echo "::warning::the timing is checked again at start_at"; fi
@@ -140,7 +137,6 @@ jobs:
       - id: plan
         env:
           PER_MACHINE: ${{ inputs.bots_per_machine }}
-          VIDEO: ${{ inputs.video }}
           CHAIN_BACKEND: ${{ inputs.chain_backend }}
         run: |
           set -euo pipefail
@@ -149,13 +145,12 @@ jobs:
             exit 1
           fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
-          default=$([ "$VIDEO" = true ] && echo 150 || echo 400)
-          if [ "$CHAIN_BACKEND" = light-client ] && [ "$default" -gt 350 ]; then default=350; fi
+          default=150
           per=${PER_MACHINE:-$default}
           machines=$(( (PLAYERS + per - 1) / per ))
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
           echo "shards=[$(seq -s, 0 $((machines - 1)))]" >> "$GITHUB_OUTPUT"
-          echo "$PLAYERS bots, $per per machine on $machines parity-large machine(s), video $VIDEO" >> "$GITHUB_STEP_SUMMARY"
+          echo "$PLAYERS bots, $per per machine on $machines parity-large machine(s)" >> "$GITHUB_STEP_SUMMARY"
       # The run's game, picked once: every sign-up and phone machine plays it, whatever game
       # another run has the same bots signed up to.
       - uses: actions/checkout@v7
@@ -205,11 +200,12 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # A run whose chain job stops early has no game for its machines: stop them too.
+  # A run whose chain job stops early has no game for its machines: stop them too. Only the chain
+  # job's own failure: a run the plan or the wait refused stays failed, not cancelled.
   cancel:
     name: cancel the run when the chain job fails
     needs: chain
-    if: failure()
+    if: ${{ failure() && needs.chain.result == 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -240,6 +236,10 @@ jobs:
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
       - uses: oven-sh/setup-bun@v2
+      - name: Check the app exports what the harness loads
+        env:
+          APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
+        run: pnpm --silent --filter @pop-e2e/load-tests app:check
       - name: Sign the bots up from the app
         env:
           SHARD: ${{ matrix.shard }}
@@ -263,8 +263,8 @@ jobs:
           if-no-files-found: ignore
 
   # Each machine waits until its bots are signed up to the run's game, then starts each bot's host
-  # at the game's alarm, 60 s before it, through the game, its report and payoff. With video, each
-  # bot also connects to its co-players and sends them about 1.5 Mbit/s of video each way.
+  # at the game's alarm, 60 s before it, through the game, its report and payoff. Each bot connects
+  # to its co-players and sends them about 1.5 Mbit/s of video each way.
   phones:
     name: phones · machine ${{ matrix.shard }}
     needs: plan
@@ -285,6 +285,10 @@ jobs:
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
       - uses: oven-sh/setup-bun@v2
+      - name: Check the app exports what the harness loads
+        env:
+          APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
+        run: pnpm --silent --filter @pop-e2e/load-tests app:check
       - name: Play the game as phones
         env:
           SHARD: ${{ matrix.shard }}
@@ -293,12 +297,10 @@ jobs:
           GAME_AT: ${{ needs.plan.outputs.game_at }}
           TRUAPI_CHAIN_BACKEND: ${{ inputs.chain_backend }}
           TRUAPI_HOST_LOG: ${{ inputs.host_log }}
-          VIDEO: ${{ inputs.video }}
         run: |
           set -euo pipefail
           read -ra extra <<< "$ARGS"
           game=(--game-at "$GAME_AT" --registration-wait 240)
-          if [ "$VIDEO" = true ]; then game+=(--video); fi
           pnpm --silent --filter @pop-e2e/load-tests load host --players "$PLAYERS" "${game[@]}" \
             --shard "$SHARD/$MACHINES" --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
       - name: Upload the phone results
@@ -336,6 +338,18 @@ jobs:
           if ! compgen -G "load-results/host.n*.shard*.json" >/dev/null; then echo "No phone results" >> "$GITHUB_STEP_SUMMARY"; fi
           if compgen -G "load-results/*.json" >/dev/null; then
             pnpm --silent --filter @pop-e2e/load-tests load summary --out "$RESULTS"
+          fi
+      # The bots run the app at the workspace's pin; a deploy of another commit plays a different app.
+      - name: Note when deployed main differs from the pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned=$(node -e 'console.log(require("./package.json").pnpm.overrides["@jollity/protocol"].match(/#([0-9a-f]{40})/)[1])')
+          deployed=$(gh api "repos/paritytech/individuality-apps/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0] | select(.name == "Deploy main") | "\(.head_sha) \(.html_url)"' 2>/dev/null) || exit 0
+          read -r sha url <<< "$deployed"
+          if [ -n "${sha:-}" ] && [ "$sha" != "$pinned" ]; then
+            echo "> **Note:** deployed main is individuality-apps ${sha:0:8} ([Deploy main]($url)); the bots ran the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7
         with:
