@@ -32,7 +32,7 @@ export interface SignUpLead {
 /**
  * The game playing at `gameAt` (chain seconds), or else the current game while it takes sign-ups,
  * or else the next one scheduled. Fails when the game's registration ends before `lead` is over,
- * naming the next game that leaves enough time.
+ * and the error points to the next game that leaves enough time.
  */
 export function pickGame(calendar: GameCalendar, gameAt: number | undefined, lead: SignUpLead): GamePlan {
   const { game, schedules, phases, now } = calendar;
@@ -127,13 +127,14 @@ export async function waitForGame(engine: GameEngine, gameAt: number | undefined
 
 /**
  * Whether a phone machine plays `game` now: some of its bots are signed up, the game hasn't
- * started, and it is the run's game, the one playing at `gameAt` (chain seconds) when given. A
- * sign-up goes only into a game in registration, so without `gameAt` the game in registration or
- * its shuffle is the one the bots signed up to; with it, bots another run signed up to an earlier
+ * started, and it is the run's game, the one playing at `gameAt` (chain seconds) when set. A
+ * sign-up goes only into a game in registration, so without `gameAt` the game in registration,
+ * its shuffle, or its reporting before game time (the shuffle can finish ahead of game time) is
+ * the one the bots signed up to; with it, bots another run signed up to an earlier
  * game don't count.
  */
 export function isFollowedGame(game: PalletGame, signedUp: boolean, now: number, gameAt: number | undefined): boolean {
-  const seating = game.state.type === "Registration" || game.state.type === "Shuffle";
+  const seating = game.state.type === "Registration" || game.state.type === "Shuffle" || game.state.type === "Reporting";
   return seating && signedUp && game.game_date > now && (gameAt === undefined || game.game_date === gameAt);
 }
 

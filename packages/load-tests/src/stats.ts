@@ -16,6 +16,14 @@ export function countDeliveryGap(stats: SignallingStats, lastDeliveryAt: number,
 }
 
 /**
+ * True when a phone's room opened links but the meter on the app's statement store counted no
+ * subscription. A phone that never got to the game (no sign-up, no host) opens no room.
+ */
+export function meterMissed(stats: SignallingStats): boolean {
+  return stats.links + stats.playerLinks > 0 && stats.subscribed === 0;
+}
+
+/**
  * A statement as the counts read it: its channel, its packed expiry, and the time decoded from that
  * expiry. The expiry rises with every statement of a channel; the decoded time can fall, since
  * statement-core's expiry floor carries a burst's expiries past the end of their second.

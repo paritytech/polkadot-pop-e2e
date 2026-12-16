@@ -124,7 +124,7 @@ export function summarizeStep(results: PhonesShardResult[], thresholds: Threshol
   // A phone without a result is missing from every count below, so its losses can't show.
   if (missingResults > 0) findings.push(`phones: ${missingResults} of ${hosts.processes} wrote no result`);
   // Their statements are missing from the delivery counts, so a loss among them can't show.
-  if (unmetered > 0) findings.push(`phones: ${unmetered} opened the app with no subscription on the meter`);
+  if (unmetered > 0) findings.push(`phones: ${unmetered} opened links with no subscription on the meter`);
   if (stats.linksUp < stats.links) findings.push(`signalling: ${stats.links - stats.linksUp} of ${stats.links} links not up when the game ended`);
   if (submitTotal > 0 && submitFailures / submitTotal > thresholds.maxSubmitFailureRate) {
     findings.push(`submit: ${submitFailures}/${submitTotal} not accepted`);
@@ -363,13 +363,13 @@ export async function writeSummary(dir: string, thresholds: Thresholds): Promise
   const target = byPlayers.values().next().value?.[0].target ?? signUps[0]?.target ?? chains[0]?.target;
   if (target === undefined) throw new Error(`no phone, sign-up or chain results in ${dir}`);
 
-  const steps = [...byPlayers.values()].sort((a, b) => a[0].players - b[0].players).map((results) => summarizeStep(results as unknown as PhonesShardResult[], thresholds));
+  const steps = [...byPlayers.values()].sort((first, second) => first[0].players - second[0].players).map((results) => summarizeStep(results as unknown as PhonesShardResult[], thresholds));
   const withVideo = steps.flatMap((step) => (step.video ? [{ players: step.players, video: step.video }] : []));
   const stepsText = steps.length > 0 ? [stepsMarkdown(target, steps), ...(withVideo.length > 0 ? [videoMarkdown(target, withVideo)] : [])] : [];
 
   const hostResults = [...byPlayers.values()].flat();
   const phoneCounts = [...new Set([...signUps.map((result) => result.players), ...hostResults.map((result) => result.players), ...chains.map((chain) => chain.players)])];
-  const phones = phoneCounts.sort((a, b) => a - b).map((players): PhonesSummary => {
+  const phones = phoneCounts.sort((first, second) => first - second).map((players): PhonesSummary => {
     const machineSignUps = signUps.filter((result) => result.players === players);
     const hosts = hostResults.filter((result) => result.players === players);
     const sum = (sections: CountSection[]) => (sections.length > 0 ? sumSections(sections) : null);

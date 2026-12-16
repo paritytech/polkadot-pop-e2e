@@ -22,7 +22,7 @@ describe("pickGame", () => {
 
   // The plan job picks the game minutes before the sign-up machines start, so a game whose
   // sign-ups fit at planning time can be out of reach once they do.
-  it("fails on a game the start-up and sign-ups don't fit, naming the next game that fits", () => {
+  it("fails on a game the start-up and sign-ups don't fit, and points to the next game that fits", () => {
     expect(() => pickGame(calendar, undefined, { startMs: 300_000, signUpMs: 144_000 })).toThrow(
       `game 357 at 2027-01-15 08:06:30 UTC: registration ends 2027-01-15 08:05:00 UTC, 300 s from now, and the run needs 444 s (start-up 300 s, sign-ups 144 s); the next game that fits is game 358 at 2027-01-15 09:00:00 UTC, --game-at ${now + 3_600}`,
     );
@@ -73,5 +73,12 @@ describe("isFollowedGame", () => {
 
   it("without a target, plays the game its bots are signed up to", () => {
     expect(isFollowedGame(earlier, true, now, undefined)).toBe(true);
+  });
+
+  // The shuffle can finish before game time; a machine that first sees its sign-ups then still plays.
+  it("plays a game already in reporting before its game time", () => {
+    const reporting = { ...earlier, state: { type: "Reporting", value: undefined } } as unknown as PalletGame;
+    expect(isFollowedGame(reporting, true, now, undefined)).toBe(true);
+    expect(isFollowedGame({ ...reporting, game_date: now } as PalletGame, true, now, undefined)).toBe(false);
   });
 });

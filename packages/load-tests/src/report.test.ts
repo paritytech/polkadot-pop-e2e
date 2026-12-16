@@ -80,7 +80,7 @@ describe("summarizeStep", () => {
     dead.phones.unmetered = 2;
     const summary = summarizeStep([shard(0, 10, 990), dead], DEFAULT_THRESHOLDS);
     expect(summary.verdict).toBe("fail");
-    expect(summary.findings).toEqual(expect.arrayContaining(["phones: 3 of 100 wrote no result", "phones: 2 opened the app with no subscription on the meter"]));
+    expect(summary.findings).toEqual(expect.arrayContaining(["phones: 3 of 100 wrote no result", "phones: 2 opened links with no subscription on the meter"]));
   });
 
   it("does not blame the target when a load process fell behind", () => {
