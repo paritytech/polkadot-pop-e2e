@@ -350,7 +350,7 @@ export function phonesMarkdown(target: string, summary: PhonesSummary): string {
  * The phone machines' messages are judged against `thresholds`; the sign-up and phone sections are
  * summed over machines and shown with the chain's read of the same game.
  */
-export async function writeSummary(dir: string, thresholds: Thresholds): Promise<string> {
+export async function writeSummary(dir: string, thresholds: Thresholds): Promise<{ text: string; failed: boolean }> {
   const files = await readdir(dir);
   const readJson = async <T>(file: string) => JSON.parse(await readFile(join(dir, file), "utf8")) as T;
   const byPlayers = new Map<number, PhonesShardJson[]>();
@@ -386,5 +386,5 @@ export async function writeSummary(dir: string, thresholds: Thresholds): Promise
   const text = [...stepsText, ...phones.map((summary) => phonesMarkdown(target, summary))].join("\n");
   await writeFile(join(dir, "summary.json"), JSON.stringify({ target, thresholds, steps, phones }, null, 2));
   await writeFile(join(dir, "summary.md"), text);
-  return text;
+  return { text, failed: steps.some((step) => step.verdict === "fail") || chains.some((chain) => chain.verdict === "fail") };
 }

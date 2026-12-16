@@ -342,6 +342,7 @@ jobs:
       # The bots run the app at the workspace's pin. Previewnet serves each main deploy; paseo-next-v2's
       # dim2.paseo serves the daily release, which promotes what main deployed.
       - name: Note when the network serves another app commit than the pin
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           NETWORK: ${{ inputs.network }}
@@ -354,7 +355,8 @@ jobs:
           if [ -n "${sha:-}" ] && [ "$sha" != "null" ] && [ "$sha" != "$pinned" ]; then
             echo "> **Note:** $NETWORK serves individuality-apps ${sha:0:8} ([$title]($url)); the bots used the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v7
+      - if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: load-results-${{ inputs.network }}-${{ inputs.players }}
           path: load-results/

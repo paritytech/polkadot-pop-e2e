@@ -245,7 +245,7 @@ switch (values.help ? undefined : command) {
         outDir,
         video,
       });
-      if (shard.count === 1) console.log(await writeSummary(outDir, DEFAULT_THRESHOLDS));
+      if (shard.count === 1) console.log((await writeSummary(outDir, DEFAULT_THRESHOLDS)).text);
     } catch (error) {
       await summarizeFailure(`Phones on ${target.label}`, error as Error);
       throw error;
@@ -273,7 +273,10 @@ switch (values.help ? undefined : command) {
     break;
   }
   case "summary": {
-    await printSummary(await writeSummary(outDir, DEFAULT_THRESHOLDS));
+    const summary = await writeSummary(outDir, DEFAULT_THRESHOLDS);
+    await printSummary(summary.text);
+    // The jobs that produced the results end green on a failed verdict, so the run fails here.
+    if (summary.failed) process.exitCode = 1;
     break;
   }
   case "signup": {

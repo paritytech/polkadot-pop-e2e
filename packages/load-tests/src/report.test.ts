@@ -202,8 +202,9 @@ describe("writeSummary", () => {
     await writeFile(join(dir, "signup.n4.shard0.json"), machine(0, { registered: 2 }, [10_000, 12_000]));
     await writeFile(join(dir, "signup.n4.shard1.json"), machine(1, { registered: 1, unfunded: 1 }, [11_000, 30_000]));
     const outcomes = { signedUp: 3, reported: 3, attended: 2, draw: null, credits: null };
-    await writeFile(join(dir, "chain.n4.json"), JSON.stringify({ players: 4, target: "paseo", outcomes }));
-    const text = await writeSummary(dir, DEFAULT_THRESHOLDS);
+    await writeFile(join(dir, "chain.n4.json"), JSON.stringify({ players: 4, target: "paseo", verdict: "fail", outcomes }));
+    const { text, failed } = await writeSummary(dir, DEFAULT_THRESHOLDS);
+    expect(failed).toBe(true);
     const summary: { phones: PhonesSummary[] } = JSON.parse(await readFile(join(dir, "summary.json"), "utf8"));
     const [phones] = summary.phones;
     expect(phones.signUpMachines).toBe(2);
