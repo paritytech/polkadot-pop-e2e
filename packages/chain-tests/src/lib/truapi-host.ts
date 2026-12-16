@@ -131,8 +131,8 @@ export interface HonourVoteOutcome {
   tag: string;
   /** `honour.vote`'s error; absent when the host took the vote. */
   error?: unknown;
-  /** The final status: `Done`, `Failed` or `None`. */
-  final?: { tag: string; value?: unknown };
+  /** The first status that shows a block or an end: `InBlock`, `Done`, `Failed` or `None`. */
+  status?: { tag: string; value?: unknown };
 }
 
 const HONOUR_SCRIPT = fileURLToPath(new URL("../../host-scripts/honour-vote.js", import.meta.url));
@@ -142,8 +142,8 @@ const HONOUR_SHEETS: ReadonlySet<string> = new Set(["cast Honour vote", "acknowl
 
 /**
  * Casts `votes` on tag subjects as `mnemonic`'s person, through the host's `honour.vote`, and
- * returns each vote's outcome once its status is final. Fails when the script fails or prints
- * fewer outcomes than votes.
+ * returns each vote's outcome once its status shows a block or an end. Fails when the script
+ * fails or prints fewer outcomes than votes.
  */
 export async function castHonourVotes(mnemonic: string, votes: HonourVote[], timeoutMs: number): Promise<HonourVoteOutcome[]> {
   const output = await runScriptInTerminal(

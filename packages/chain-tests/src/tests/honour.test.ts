@@ -69,8 +69,8 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
           return id.value;
         });
 
-        // Events of finalized blocks as they come: by the time a vote's status is final, its
-        // block can be one this client no longer reads at.
+        // Events of finalized blocks as they come: the host reports a vote's block before it is
+        // final, and this client may no longer read at that block once it is.
         const voteCasts: Array<{ subject: string; direction: string }> = [];
         const honourChanges: Array<{ subject: string; old_value: number; new_value: number }> = [];
         const subscriptions = [
@@ -85,10 +85,11 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
           const outcomes = await castHonourVotes(mnemonic, votes, VOTES_TIMEOUT_MS).catch((err: Error) => {
             throw new Error(`${err.message}\nHonour events on chain: ${JSON.stringify({ voteCasts, honourChanges })}`);
           });
-          expect(outcomes.map(({ error, final }) => ({ error, final }))).toEqual(
-            votes.map(({ direction }) => ({ final: { tag: "Done", value: { action: { tag: "Vote", value: direction } } } })),
-          );
-          // The host's connection reports `Done`; this client can see the block a little later.
+          for (const [index, { error, status }] of outcomes.entries()) {
+            expect(error).toBeUndefined();
+            expect(["InBlock", "Done"]).toContain(status?.tag);
+            expect(status?.value).toMatchObject({ action: { tag: "Vote", value: votes[index].direction } });
+          }
           await vi.waitFor(
             () => {
               for (const [index, { direction }] of votes.entries()) {
