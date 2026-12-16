@@ -1,13 +1,14 @@
 /**
  * The host side of the tests, run through the truapi-host CLI so the gate
- * exercises the same truapi core hosts ship: attestation, and the statement
- * allowance and PGAS claims. The CLI runs against the stack the tests read: the
+ * exercises the same truapi core hosts ship: attestation, the statement
+ * allowance and PGAS claims, and Honour votes. The CLI runs against the stack the tests read: the
  * `STACK` descriptor when set, such as a gate fork's, else the network's built-in one.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { toHex } from "polkadot-api/utils";
+import { fromHex, toHex } from "polkadot-api/utils";
 import { getNetworkConfig, networkKey, truapiHostStackArgs } from "../config/networks.js";
 import { ATTEST_TIMEOUT_MS } from "./attestation-budget.js";
 
@@ -108,4 +109,130 @@ export async function claimPgas(mnemonic: string, target: Uint8Array, deadline: 
       console.log(`[truapi-host] pgas-check: Asset Hub behind People's ring, retrying (${attempt}/${PGAS_ATTEMPTS})`);
     }
   }
+}
+
+/** The People (full person) ring member key truapi derives from `mnemonic`. */
+export async function peopleMemberKey(mnemonic: string): Promise<Uint8Array> {
+  const stdout = await truapiHost(mnemonic, ["alloc-check"], 120_000);
+  const key = stdout.match(/^People member=(0x[0-9a-f]{64})\b/m)?.[1];
+  if (!key) throw new Error(`[truapi-host-setup] alloc-check printed no People member key: ${stdout.trim()}`);
+  return fromHex(key);
+}
+
+export type HonourDirection = "Up" | "Down";
+
+export interface HonourVote {
+  tag: string;
+  direction: HonourDirection;
+}
+
+/** What the host reported for one vote of `castHonourVotes`. */
+export interface HonourVoteOutcome {
+  tag: string;
+  /** `honour.vote`'s error; absent when the host took the vote. */
+  error?: unknown;
+  /** The final status: `Done`, `Failed` or `None`. */
+  final?: { tag: string; value?: unknown };
+}
+
+const HONOUR_SCRIPT = fileURLToPath(new URL("../../host-scripts/honour-vote.js", import.meta.url));
+
+// Approved, so a host rejection such as `NotEligible` is the vote's `error`.
+const HONOUR_SHEETS: ReadonlySet<string> = new Set(["cast Honour vote", "acknowledge Honour notice"]);
+
+/**
+ * Casts `votes` on tag subjects as `mnemonic`'s person, through the host's `honour.vote`, and
+ * returns each vote's outcome once its status is final. Fails when the script fails or prints
+ * fewer outcomes than votes.
+ */
+export async function castHonourVotes(mnemonic: string, votes: HonourVote[], timeoutMs: number): Promise<HonourVoteOutcome[]> {
+  const output = await runScriptInTerminal(
+    mnemonic,
+    HONOUR_SCRIPT,
+    { HONOUR_VOTES: JSON.stringify(votes) },
+    HONOUR_SHEETS,
+    timeoutMs,
+  );
+  const outcomes = output
+    .split("\n")
+    .filter((line) => line.startsWith('{"honourVote":'))
+    .map((line) => {
+      // host-scripts/honour-vote.js prints one outcome per line in this shape.
+      const entry: { honourVote: HonourVoteOutcome } = JSON.parse(line);
+      return entry.honourVote;
+    });
+  if (outcomes.length !== votes.length) {
+    throw new Error(`[truapi-host] the Honour script reported ${outcomes.length} of ${votes.length} votes:\n${output}`);
+  }
+  return outcomes;
+}
+
+const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const SHEET = /── confirm: (.+?) ──[\s\S]*?\[y\] Approve/g;
+
+/**
+ * Runs a product `script` in a signing host and answers each confirmation sheet: Approve when
+ * its action is in `approvalActions`, else Reject. Returns the host's output.
+ *
+ * The host takes an Honour sheet's answer only from a terminal, so the CLI runs in one.
+ */
+async function runScriptInTerminal(
+  mnemonic: string,
+  script: string,
+  env: Record<string, string>,
+  approvalActions: ReadonlySet<string>,
+  timeoutMs: number,
+): Promise<string> {
+  await assertPinnedVersion();
+  const [terminal, terminalArgs] = inTerminal([binary(), "signing-host", "--script", script, ...truapiHostStackArgs()]);
+  const child = spawn(terminal, terminalArgs, {
+    env: { ...process.env, ...env, HOST_CLI_SIGNER_MNEMONIC: mnemonic, TRUAPI_HOST_NO_UPDATE: "1" },
+  });
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  let raw = "";
+  const text = () => raw.replace(ANSI_ESCAPE, "").replaceAll("\r", "");
+  let sheetCount = 0;
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    const finish = (code: number | null) => {
+      clearTimeout(timer);
+      child.kill("SIGTERM");
+      resolve(code);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`[truapi-host] signing-host --script killed after ${timeoutMs / 1000}s:\n${text()}`));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk: string) => {
+      raw += chunk;
+      const output = text();
+      for (const [, action = ""] of [...output.matchAll(SHEET)].slice(sheetCount)) {
+        child.stdin.write(approvalActions.has(action) ? "y\r" : "n\r");
+        sheetCount++;
+      }
+      // The host prints these as it exits, but a terminal wrapper can outlive it.
+      if (output.includes("✓ Script finished")) finish(0);
+      else if (output.includes("Script failed")) finish(1);
+    });
+    child.stderr.on("data", (chunk: string) => (raw += chunk));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(new Error(`[truapi-host-setup] cannot run ${terminal} for a terminal: ${err.message}`));
+    });
+    child.on("close", finish);
+  });
+  if (exitCode !== 0) throw new Error(`[truapi-host] signing-host --script exited with ${exitCode}:\n${text()}`);
+  return text();
+}
+
+/**
+ * `command` run in a new terminal: util-linux `script` on Linux, Python's `pty` on macOS, whose
+ * `script` rejects a stdin that is not a terminal.
+ */
+function inTerminal(command: string[]): [string, string[]] {
+  if (process.platform === "darwin") {
+    return ["python3", ["-c", "import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)", ...command]];
+  }
+  const shellCommand = command.map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
+  return ["script", ["--quiet", "--return", "--flush", "--command", shellCommand, "/dev/null"]];
 }
