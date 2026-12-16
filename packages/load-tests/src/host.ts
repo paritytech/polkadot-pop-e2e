@@ -1,86 +1,116 @@
+// The phones job: each bot of this machine is a phone whose truapi-host runs the deployed app from
+// its alarm through the game, its report and the payoff (phone/game-ghost.ts).
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { joinAtMs } from "@individuality/sign-up/reminder";
-import type { ChainSeats } from "./chain-seats.js";
-import { hostGhostPlayer, hostMnemonic } from "./keys.js";
+import { hostMnemonic, hostPlayer } from "./keys.js";
 import { emptyPayoffStats, type PayoffResult } from "./phone/payoff.js";
 import { PhoneStats } from "./phone/stats.js";
-import { playMs, type Phase, type PhoneModel, type SignallingProfile } from "./profile.js";
-import type { HostUsage, Shard, StartPlayers, StepRun } from "./signalling.js";
-import { APP_NETWORKS } from "./target.js";
+import { gameMs, playMs, type SignallingProfile } from "./profile.js";
+import { scrapeAll, type NodeMetrics } from "./prometheus.js";
+import { addCounts, bump, SignallingStats } from "./stats.js";
+import { APP_NETWORKS, type Target } from "./target.js";
 import { sleepUntil } from "./time.js";
-import { addCounts, bump, type SignallingStats } from "./stats.js";
-import { videoGroupOf, type RunIce } from "./video/run.js";
-import type { VideoGroup, VideoGroups } from "./video/stats.js";
+import { videoGroupOf, type RunIce, type VideoRun } from "./video/run.js";
+import { VideoGroups, type VideoGroup } from "./video/stats.js";
 
-/** What one host's ghost script plays: written by the runner, read by `host-ghost.ts`. */
-export interface HostGhostPlan {
-  profile: SignallingProfile;
-  phase: Phase;
-  phone: PhoneModel;
-  namespace: string;
-  /** Every player's account, by player index: its id on the wire, its co-players' included. */
-  accounts: string[];
-  /** When the room opens, the pre-connect before the game. */
-  gameStart: number;
-  window: { start: number; end: number };
-  /** Ghost `k` is player `firstPlayer + k`, signing as product account `firstAccount + k` of its host. */
-  firstPlayer: number;
-  firstAccount: number;
-  ghosts: number;
-  joinAt: number[];
-  stopAt: number;
-  leaveAt: number;
-  resultPath: string;
-  /** With video: the run's ICE settings, and each ghost's group of them. */
-  video?: { ice: RunIce; groups: VideoGroup[] };
-  game?: HostGame;
-  /** A lite bot's phone: the deployed app runs in the host, opened by the alarm of the game at `gameAt` (chain seconds). */
-  app?: { gameAt: number };
+export interface Shard {
+  index: number;
+  count: number;
 }
 
-/**
- * A game's seats, at `seatsPath` once the runner writes them, which the ghosts wait for before
- * playing. With video the ghosts play on the app's own room under the app's product account as
- * namespace, where real players answer too; without it, on the run's topics among the bots alone,
- * where stand-in links send no real player a fake description.
- */
-export type HostGame = { seatsPath: string; room: { key: string } } | { seatsPath: string; botsOnly: true };
+/** What one phone plays: written by the runner, read by `phone/game-ghost.ts`. */
+export interface PhonePlan {
+  profile: SignallingProfile;
+  /** The app's product account, the namespace of its rooms' topics. */
+  namespace: string;
+  /** Every bot's account: deliveries count between them alone. */
+  accounts: string[];
+  window: { start: number; end: number };
+  linkFailureShare: number;
+  /** The game the bot is signed up to, in chain seconds; its alarm opens the app. */
+  gameAt: number;
+  leaveAt: number;
+  resultPath: string;
+  /** With video: the run's ICE settings, and this bot's group of them. */
+  video?: { ice: RunIce; group: VideoGroup };
+}
 
-/** What a host's ghost script writes to `resultPath`; a phone adds what its app did and its payoff. */
-export interface HostGhostResult {
+/** What a phone writes to `resultPath`. */
+export interface PhoneResult {
   stats: SignallingStats;
   video?: VideoGroups;
-  phones?: PhoneStats;
+  phones: PhoneStats;
   payoff?: PayoffResult;
 }
 
-export interface HostOptions {
-  ghostsPerHost: number;
-  /** The host index of player 0: lite bots are hosts from their first bot index on, one ghost each. */
-  firstHost: number;
-  /** The product account of each host's first ghost: the app's sign-up account for lite bots. */
-  firstAccount: number;
-  botsPerProcess: number;
+/** CPU and memory of the truapi-host processes a machine started, per bot. */
+export interface HostUsage {
+  processes: number;
+  /** Processes that exited with an error, by exit code or signal. */
+  failures: Record<string, number>;
+  cpuPercentPerBot: number;
+  rssMbPerBot: number;
+}
+
+/** A machine's `host.n<players>.shard<i>.json`, which the summary job merges with the other machines'. */
+export interface PhonesShardResult {
+  layer: "host";
+  runId: string;
+  players: number;
+  shard: Shard;
+  target: string;
+  profile: SignallingProfile;
+  /** The room's life, from its opening until the game's play ends. */
+  window: { start: number; end: number };
+  /** How late this machine started after the alarm. */
+  lateMs: number;
+  stats: SignallingStats;
+  clientLoopDelayMs: { p50: number; p99: number; max: number };
+  /** Node metrics at the window's start and end, scraped by shard 0 only. */
+  metrics?: { start: NodeMetrics; end: NodeMetrics };
+  hosts: HostUsage;
+  video?: VideoGroups;
+  phones: PhoneStats;
+  payoff: PayoffResult;
+}
+
+export interface PhoneRun {
+  runId: string;
+  /** The lite bots' seed and first bot index: bot `firstBot + offset` is host `firstBot + offset` of `seed`. */
+  seed: string;
+  firstBot: number;
+  /** The product account each bot plays as, the app's sign-up account. */
+  account: number;
+  players: number;
+  shard: Shard;
+  /** The game the bots are signed up to, in chain seconds. */
+  gameAt: number;
+  profile: SignallingProfile;
+  linkFailureShare: number;
+  /** How long each phone stays after the game's play for its report and payoff. */
+  stayMs: number;
+  target: Target;
   productId: string;
   binary: string;
   /** `--stack <location>` or `--network <key>`: the stack the hosts run against. */
   stackArgs: string[];
-  /** In a game: its index, and a read of the chain's seats of `bots` once the shuffle seats them. */
-  game?: { index: number; readSeats(bots: string[]): Promise<ChainSeats> };
-  /**
-   * Lite bots as phones: each host runs the deployed app from its alarm, T-60 s, and stays
-   * `stayMs` past the game's play for its report and payoff. The app finds the seats itself.
-   */
-  phones?: { stayMs: number };
+  outDir: string;
+  video?: VideoRun;
 }
 
-const SCRIPT = resolve(import.meta.dirname, "host-ghost.ts");
+const SCRIPT = resolve(import.meta.dirname, "phone/game-ghost.ts");
 const EXIT_GRACE_MS = 60_000;
+
+/** The bot offsets of `count` bots that shard `shard` runs, dealt to shards in turn. */
+export function shardBots(count: number, shard: Shard): number[] {
+  return Array.from({ length: count }, (_, offset) => offset).filter((offset) => offset % shard.count === shard.index);
+}
 
 type ProcessTable = Map<number, { parent: number; cpuSeconds: number; rssKb: number }>;
 
@@ -111,208 +141,145 @@ function treeUsage(table: ProcessTable, root: number): { cpuSeconds: number; rss
   return usage;
 }
 
-/** The hosts of `count` bots that shard `shard` runs, dealt to shards in turn, and their players. */
-export function shardHosts(count: number, ghostsPerHost: number, shard: Shard): Array<{ host: number; players: number[] }> {
-  return Array.from({ length: Math.ceil(count / ghostsPerHost) }, (_, host) => host)
-    .filter((host) => host % shard.count === shard.index)
-    .map((host) => ({
-      host,
-      players: Array.from({ length: Math.min(ghostsPerHost, count - host * ghostsPerHost) }, (_, ghost) => host * ghostsPerHost + ghost),
-    }));
-}
-
-/** The truapi-host processes of shard `shard`: each host's product accounts in runs of `botsPerProcess`. */
-export function shardProcesses(
-  count: number,
-  ghostsPerHost: number,
-  botsPerProcess: number,
-  shard: Shard,
-): Array<{ host: number; firstAccount: number; firstPlayer: number; ghosts: number }> {
-  return shardHosts(count, ghostsPerHost, shard).flatMap(({ host, players }) =>
-    Array.from({ length: Math.ceil(players.length / botsPerProcess) }, (_, processIndex) => {
-      const firstAccount = processIndex * botsPerProcess;
-      return { host, firstAccount, firstPlayer: players[firstAccount], ghosts: Math.min(botsPerProcess, players.length - firstAccount) };
-    }),
-  );
-}
-
 /**
- * Ghosts inside `truapi-host signing-host --script host-ghost.ts` processes, each signing and
- * submitting through its host as the app does. A host's `ghostsPerHost` product accounts are
- * split over processes of `botsPerProcess`, each its own client of People. Hosts, not ghosts,
- * are split over shards. With `phones`, each host is a lite bot's phone, which starts when its
- * alarm rings.
+ * Plays this machine's share of the run's bots as phones, each in its own
+ * `truapi-host signing-host --script phone/game-ghost.ts` started when its alarm rings, 60 s
+ * before the game, and writes the machine's result.
  */
-export function hostGhosts(run: StepRun, options: HostOptions): StartPlayers {
-  const { ghostsPerHost, firstHost } = options;
-  const { video } = run;
-  const accounts = Array.from(
-    { length: Math.max(...run.steps) },
-    (_, index) => hostGhostPlayer(run.seed, options.productId, ghostsPerHost, options.firstAccount, firstHost * ghostsPerHost + index).address,
-  );
-  return async ({ count, stepStart, room }) => {
-    const owned = shardProcesses(count, ghostsPerHost, options.botsPerProcess, run.shard);
-    const ownedGhosts = owned.reduce((sum, { ghosts }) => sum + ghosts, 0);
-    const workDir = resolve(run.outDir, "hosts", `n${count}`);
-    // Plans contain the bots' TURN credentials, so they stay out of the uploaded results.
-    const planDir = join(tmpdir(), "pop-e2e-load", run.runId, `n${count}`);
-    await Promise.all([mkdir(workDir, { recursive: true }), mkdir(planDir, { recursive: true })]);
-    const exits: Array<Promise<string | null>> = [];
-    const processes: Array<{ child: ChildProcess; ghosts: number }> = [];
-    const resultPaths: string[] = [];
-    const seatsPath = join(planDir, "seats.json");
-    const { phones } = options;
-    const game: HostGame | undefined =
-      options.game && !phones ? (run.video ? { seatsPath, room: { key: `g${options.game.index}` } } : { seatsPath, botsOnly: true }) : undefined;
-    // A phone: the app the alarm opens at T-60 s for the game `preconnectMs` after the room opens.
-    const gameAt = (room.gameStart + room.profile.preconnectMs) / 1000;
-    const alarmAt = joinAtMs(gameAt);
-    const phonesLeaveAt = phones && gameAt * 1000 + playMs(room.profile) + phones.stayMs;
-    const launches: Array<Promise<void>> = [];
-    let joined = 0;
-    for (const { host, firstAccount, firstPlayer, ghosts } of owned) {
-      const name = `host${host}-${firstAccount}`;
-      const resultPath = join(workDir, `${name}.result.json`);
-      const planPath = join(planDir, `${name}.plan.json`);
-      const plan: HostGhostPlan = {
-        profile: room.profile,
-        namespace: phones || (game && "room" in game) ? options.productId : room.namespace,
-        accounts: accounts.slice(0, count),
-        phase: room.phase,
-        phone: room.phone,
-        gameStart: room.gameStart,
-        window: room.window,
-        firstPlayer,
-        firstAccount: options.firstAccount + firstAccount,
-        ghosts,
-        joinAt: Array.from({ length: ghosts }, () => (phones ? alarmAt : stepStart + (joined++ * run.timing.rampMs) / ownedGhosts)),
-        stopAt: phonesLeaveAt || room.window.end,
-        leaveAt: phonesLeaveAt || room.window.end + run.timing.drainMs,
-        resultPath,
-        ...(video && {
-          video: {
-            ice: video.ice,
-            groups: Array.from({ length: ghosts }, (_, ghost) => videoGroupOf(firstPlayer + ghost, video.split)),
-          },
-        }),
-        ...(game && { game }),
-        ...(phones && { app: { gameAt } }),
-      };
-      await writeFile(planPath, JSON.stringify(plan));
-      resultPaths.push(resultPath);
-      const launch = () => {
-        const log = createWriteStream(join(workDir, `${name}.log`));
-        const child = spawn(
-          options.binary,
-          ["signing-host", ...options.stackArgs, "--product-id", options.productId, "--auto-accept", "--script", SCRIPT],
-          {
-            env: {
-              ...process.env,
-              TRUAPI_HOST_NO_UPDATE: "1",
-              TRUAPI_HOST_BASE_PATH: join(tmpdir(), "pop-e2e-load", run.runId, `n${count}`, name),
-              HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, firstHost + host),
-              // The app's network, from which its chain reads take the genesis fallback and TLD.
-              NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[run.target.network],
-              GHOST_PLAN: planPath,
-            },
-            stdio: ["ignore", "pipe", "pipe"],
-          },
-        );
-        // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
-        child.stdout!.pipe(log, { end: false });
-        child.stderr!.pipe(log, { end: false });
-        child.once("close", () => log.end());
-        processes.push({ child, ghosts });
-        exits.push(
-          new Promise((done) => {
-            child.once("error", (error) => done(`spawn: ${error.message}`));
-            child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
-          }),
-        );
-      };
-      // A phone's host starts when its alarm rings: the CLI host's own alarm never does.
-      if (phones) launches.push(sleepUntil(alarmAt).then(launch));
-      else launch();
-    }
-    const unseated: Record<string, number> = {};
-    const chainGame = options.game;
-    const seating =
-      chainGame && game
-        ? (async () => {
-            const bots = owned.flatMap(({ firstPlayer, ghosts }) => accounts.slice(firstPlayer, firstPlayer + ghosts));
-            try {
-              const seats = await chainGame.readSeats(bots);
-              // Moved into place once complete, so a ghost never reads a partial file.
-              await writeFile(`${game.seatsPath}.part`, JSON.stringify(seats));
-              await rename(`${game.seatsPath}.part`, game.seatsPath);
-              for (const [reason, count] of Object.entries(seats.unseated)) bump(unseated, reason, count);
-              console.log(`[host] ${Object.keys(seats.rounds).length} of ${bots.length} bots seated, ${Object.keys(seats.identifiers).length} co-players' identifiers read`);
-            } catch (error) {
-              bump(unseated, (error as Error).message, bots.length);
-              console.error(`[host] chain seats not read, the bots don't play: ${(error as Error).message}`);
-            }
-          })()
-        : undefined;
+export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
+  const { profile, shard, target, video } = run;
+  const owned = shardBots(run.players, shard);
+  const accounts = Array.from({ length: run.players }, (_, offset) => hostPlayer(run.seed, run.productId, run.firstBot + offset, run.account).address);
+  const roomOpensAt = run.gameAt * 1000 - profile.preconnectMs;
+  const window = { start: roomOpensAt, end: roomOpensAt + gameMs(profile) };
+  // The CLI host's own alarm never rings, so the runner opens the app at the alarm's time.
+  const alarmAt = joinAtMs(run.gameAt);
+  const leaveAt = run.gameAt * 1000 + playMs(profile) + run.stayMs;
+  const lateMs = Math.max(0, Date.now() - alarmAt);
+  if (lateMs > 1_000) console.warn(`[host] starting ${lateMs} ms after the alarm`);
 
-    const sample = async () => {
-      const table = await readProcessTable();
-      return processes.map(({ child }) => (child.pid !== undefined && table.has(child.pid) ? treeUsage(table, child.pid) : undefined));
+  const workDir = resolve(run.outDir, "hosts", `n${run.players}`);
+  // Plans contain the bots' TURN credentials, so they stay out of the uploaded results.
+  const planDir = join(tmpdir(), "pop-e2e-load", run.runId, `n${run.players}`);
+  await Promise.all([mkdir(workDir, { recursive: true }), mkdir(planDir, { recursive: true })]);
+  const processes: Array<{ child: ChildProcess; exit: Promise<string | null> }> = [];
+  const resultPaths: string[] = [];
+  const launch = async (offset: number) => {
+    const bot = run.firstBot + offset;
+    const name = `bot${bot}`;
+    const resultPath = join(workDir, `${name}.result.json`);
+    const planPath = join(planDir, `${name}.plan.json`);
+    const plan: PhonePlan = {
+      profile,
+      namespace: run.productId,
+      accounts,
+      window,
+      linkFailureShare: run.linkFailureShare,
+      gameAt: run.gameAt,
+      leaveAt,
+      resultPath,
+      ...(video && { video: { ice: video.ice, group: videoGroupOf(offset, video.split) } }),
     };
-    // A phone's host runs from its alarm, after the window opened.
-    const sampledFrom = phones ? Math.max(room.window.start, alarmAt + 1_000) : room.window.start;
-    let atWindowStart: Array<ReturnType<typeof treeUsage> | undefined> = [];
-    let atWindowEnd: Array<ReturnType<typeof treeUsage> | undefined> = [];
-    const sampling = (async () => {
-      await sleepUntil(sampledFrom);
-      atWindowStart = await sample();
-      await sleepUntil(room.window.end);
-      atWindowEnd = await sample();
-    })();
-    const phoneCounts = { phones: new PhoneStats(), payoff: emptyPayoffStats() };
-
-    const failures: Record<string, number> = {};
-    return {
-      stopSending() {},
-      async leave() {
-        await Promise.all(launches);
-        const deadline = (phonesLeaveAt || room.window.end + run.timing.drainMs) + EXIT_GRACE_MS;
-        const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, deadline - Date.now()));
-        for (const failure of await Promise.all(exits)) if (failure) bump(failures, failure);
-        clearTimeout(timer);
-        await sampling;
-        await seating;
-        for (const path of resultPaths) {
-          const result = await readFile(path, "utf8").then((text) => JSON.parse(text) as HostGhostResult, () => undefined);
-          if (!result) continue;
-          room.stats.add(result.stats);
-          if (result.video) room.video?.add(result.video);
-          if (result.phones) phoneCounts.phones.add(result.phones);
-          if (result.payoff) addCounts(phoneCounts.payoff, result.payoff);
-        }
+    await writeFile(planPath, JSON.stringify(plan));
+    resultPaths.push(resultPath);
+    await sleepUntil(alarmAt);
+    const log = createWriteStream(join(workDir, `${name}.log`));
+    const child = spawn(run.binary, ["signing-host", ...run.stackArgs, "--product-id", run.productId, "--auto-accept", "--script", SCRIPT], {
+      env: {
+        ...process.env,
+        TRUAPI_HOST_NO_UPDATE: "1",
+        TRUAPI_HOST_BASE_PATH: join(planDir, name),
+        HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(run.seed, bot),
+        // The app's network, from which its chain reads take the genesis fallback and TLD.
+        NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[target.network],
+        PHONE_PLAN: planPath,
       },
-      ...(phones && { phones: () => phoneCounts }),
-      hosts(): HostUsage {
-        const seconds = (room.window.end - sampledFrom) / 1000;
-        let cpuSeconds = 0;
-        let rssKb = 0;
-        let ghostsInSample = 0;
-        processes.forEach(({ ghosts }, index) => {
-          const start = atWindowStart[index];
-          const end = atWindowEnd[index];
-          if (!start || !end) return;
-          cpuSeconds += end.cpuSeconds - start.cpuSeconds;
-          rssKb += end.rssKb;
-          ghostsInSample += ghosts;
-        });
-        return {
-          processes: processes.length,
-          ghosts: ownedGhosts,
-          failures,
-          ...(chainGame && { unseated }),
-          cpuPercentPerGhost: ghostsInSample > 0 ? (cpuSeconds / seconds / ghostsInSample) * 100 : 0,
-          rssMbPerGhost: ghostsInSample > 0 ? rssKb / 1024 / ghostsInSample : 0,
-        };
-      },
-    };
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    // Both streams share one file, so neither may end it: stderr can still write after stdout ended.
+    child.stdout!.pipe(log, { end: false });
+    child.stderr!.pipe(log, { end: false });
+    child.once("close", () => log.end());
+    const exit = new Promise<string | null>((done) => {
+      child.once("error", (error) => done(`spawn: ${error.message}`));
+      child.once("exit", (code, signal) => done(code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`));
+    });
+    processes.push({ child, exit });
   };
+  const launches = Promise.all(owned.map(launch));
+
+  const sample = async () => {
+    const table = await readProcessTable();
+    return processes.map(({ child }) => (child.pid !== undefined && table.has(child.pid) ? treeUsage(table, child.pid) : undefined));
+  };
+  // The hosts run from their alarm, after the window opened.
+  const sampledFrom = Math.max(window.start, alarmAt + 1_000);
+  await sleepUntil(sampledFrom);
+  const atWindowStart = await sample();
+  const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+  loopDelay.enable();
+  const metricsStart = shard.index === 0 ? await scrapeAll(target.metrics) : undefined;
+  await sleepUntil(window.end);
+  loopDelay.disable();
+  const metricsEnd = shard.index === 0 ? await scrapeAll(target.metrics) : undefined;
+  const atWindowEnd = await sample();
+
+  await launches;
+  const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, leaveAt + EXIT_GRACE_MS - Date.now()));
+  const failures: Record<string, number> = {};
+  for (const failure of await Promise.all(processes.map(({ exit }) => exit))) if (failure) bump(failures, failure);
+  clearTimeout(timer);
+
+  const stats = new SignallingStats();
+  const videoGroups = video && new VideoGroups();
+  const phones = new PhoneStats();
+  const payoff = emptyPayoffStats();
+  for (const path of resultPaths) {
+    const result = await readFile(path, "utf8").then((text) => JSON.parse(text) as PhoneResult, () => undefined);
+    if (!result) continue;
+    stats.add(result.stats);
+    if (result.video) videoGroups?.add(result.video);
+    phones.add(result.phones);
+    if (result.payoff) addCounts(payoff, result.payoff);
+  }
+
+  let cpuSeconds = 0;
+  let rssKb = 0;
+  let botsInSample = 0;
+  atWindowEnd.forEach((end, position) => {
+    const start = atWindowStart[position];
+    if (!start || !end) return;
+    cpuSeconds += end.cpuSeconds - start.cpuSeconds;
+    rssKb += end.rssKb;
+    botsInSample++;
+  });
+  const seconds = (window.end - sampledFrom) / 1000;
+  const result: PhonesShardResult = {
+    layer: "host",
+    runId: run.runId,
+    players: run.players,
+    shard,
+    target: target.label,
+    profile,
+    window,
+    lateMs,
+    stats,
+    clientLoopDelayMs: { p50: loopDelay.percentile(50) / 1e6, p99: loopDelay.percentile(99) / 1e6, max: loopDelay.max / 1e6 },
+    ...(metricsStart && metricsEnd && { metrics: { start: metricsStart, end: metricsEnd } }),
+    hosts: {
+      processes: processes.length,
+      failures,
+      cpuPercentPerBot: botsInSample > 0 ? (cpuSeconds / seconds / botsInSample) * 100 : 0,
+      rssMbPerBot: botsInSample > 0 ? rssKb / 1024 / botsInSample : 0,
+    },
+    ...(videoGroups && { video: videoGroups }),
+    phones,
+    payoff,
+  };
+  const file = join(run.outDir, `host.n${run.players}.shard${shard.index}.json`);
+  await writeFile(file, JSON.stringify(result, null, 2));
+  console.log(
+    `[host] n=${run.players} shard ${shard.index}/${shard.count}: subscribed ${stats.subscribed}, accepted ${stats.acceptedInWindow}, delivered ${stats.deliveredInWindow}, latency p95 ${stats.latency.quantile(0.95)} ms -> ${file}`,
+  );
+  return result;
 }

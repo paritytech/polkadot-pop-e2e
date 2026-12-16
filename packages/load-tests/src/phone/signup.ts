@@ -8,8 +8,7 @@ import { join, resolve } from "node:path";
 import { Histogram } from "../histogram.js";
 import { waitForGame } from "../join.js";
 import { hostMnemonic } from "../keys.js";
-import { shardHosts } from "../host.js";
-import type { Shard } from "../signalling.js";
+import { shardBots, type Shard } from "../host.js";
 import { bump } from "../stats.js";
 import { APP_NETWORKS, connectPeople, type Target } from "../target.js";
 import { iso, sleepUntil, withTimeout } from "../time.js";
@@ -79,6 +78,9 @@ const EXIT_GRACE_MS = 30_000;
 const LATE_START_MS = 5_000;
 /** The earliest a tap goes out after the plan: a host's start and the app's first reads. */
 const START_LEAD_MS = 10_000;
+
+/** The time a machine's sign-ups take once the game is in registration: the tap window `windowMs`, ending `marginMs` before the registration's end. */
+export const signUpLeadMs = ({ windowMs, marginMs }: { windowMs: number; marginMs: number }) => START_LEAD_MS + windowMs + marginMs;
 /**
  * The tap window `windowMs` long, ending `marginMs` before `registrationEnds` (ms). Fails when it starts
  * before `now`: a game is in Registration from its creation on, which can be as late as the pallet's
@@ -147,7 +149,7 @@ export function signUpMarkdown(run: SignUpRun): string {
 export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   const { target, shard } = options;
   if (!existsSync(join(APP_ROOT, "apps/jollity-app/lib/game-source.ts"))) throw new Error(`no app checkout at ${APP_ROOT}: run packages/load-tests/app/prepare.sh`);
-  const offsets = shardHosts(options.players, 1, shard).flatMap(({ players }) => players);
+  const offsets = shardBots(options.players, shard);
   if (offsets.length === 0) throw new Error(`machine ${shard.index} has no bots: ${options.players} bots for ${shard.count} machines`);
 
   const { client, engine } = connectPeople(target);

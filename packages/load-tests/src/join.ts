@@ -1,154 +1,9 @@
-import type { Transaction } from "polkadot-api";
-import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
-import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import type { GameEngine, PalletGame } from "@jollity/protocol/src/engine";
-import { hostSigner, signEntry } from "./burst.js";
-import { communicationIdentifier, type Keypair, type Player } from "./keys.js";
-import { submitToBestBlock } from "./root.js";
-import type { BindOutcome, SigningPool, SignUpOutcome } from "./signing-pool.js";
-import { bump } from "./stats.js";
+import type { Player } from "./keys.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
 import { iso, readAll, sleep, withTimeout } from "./time.js";
 
-/** Balance per player, its play deposit included: the default 2 UNIT deposit, existential deposit and fees. */
-export const PLAYER_FUNDS = 30_000_000_000n;
-
-/** One sign-up's time on one signing thread: its register reads and its signature. */
-export const SIGN_UP_MS = 320;
-
-/** One lite bot's bind, the binds going out in block-sized waves: 971 s for 1,000 bots on paseo-next-v2. */
-export const BIND_MS = 1_000;
-
-/** A sign-up burst's time beyond signing: sending every sign-up and waiting for its blocks. */
-const SIGN_UP_BURST_MS = 120_000;
-
-/** Time from opening registration until `players` sign-ups, signed on `threads` threads, are in blocks. */
-export const signUpLeadMs = (players: number, threads: number) => Math.ceil(players / threads) * SIGN_UP_MS + SIGN_UP_BURST_MS;
-
-/** The refusal of a player already signed up to the game, which a rerun meets for every earlier sign-up. */
-export const ALREADY_REGISTERED = "AlreadyRegistered";
-
-/** What a player brings to a sign-up beyond its account: a lite bot's personhood keys, and the VRF signer of a bot that enters the draws. */
-export type SignUpKeys = Pick<GameRegistrationCapabilities, "personhood" | "signVrf">;
-
-/**
- * `player`'s sign-up as the app makes it, signed but not sent: the app engine's `register`, with a
- * `submit` that only signs, so a burst can send every player's at once. It enters the draws the
- * app's draw rule lets it, and reports why it entered none.
- */
-export async function signSignUp(engine: GameEngine, player: Player, keys: SignUpKeys): Promise<SignUpOutcome> {
-  let extrinsic: string | undefined;
-  let draws: { entered: number; kind?: string } = { entered: 0 };
-  const capabilities = {
-    account: { address: player.address, publicKey: player.publicKey },
-    signer: hostSigner(player),
-    submit: async (tx: unknown, creator: CommonSignerTxCreator) => {
-      extrinsic = await signEntry({ creator, tx: tx as Transaction });
-      return { ok: true as const };
-    },
-    ...keys,
-  };
-  try {
-    const result = await engine.register(capabilities, communicationIdentifier(player.publicKey), { onDraws: (outcome) => (draws = outcome) });
-    if (!result.ok) return { refusal: result.error };
-  } catch (error) {
-    return { refusal: (error as Error).message };
-  }
-  if (extrinsic === undefined) return { refusal: "no sign-up to sign" };
-  return { extrinsic, drawsEntered: draws.entered, ...(draws.entered === 0 && draws.kind ? { drawSkip: draws.kind } : {}) };
-}
-
-/** What the app's draw rule leaves out: a player this game cannot make a member signs up without a ticket. */
-export const NOT_MEMBER_YET = "not-member-yet";
-
-export interface SignedSignUps {
-  extrinsics: string[];
-  /** Players the app's sign-up left out, by reason. */
-  refusals: Record<string, number>;
-  /** Sign-ups that enter the game's draws. */
-  drawEntries: number;
-  /** Draw tickets the sign-ups carry: one per sign-up and draw it enters. */
-  drawTickets: number;
-  /** Sign-ups that enter none, by the SDK's or the app's reason, such as `not-member-yet`. */
-  drawSkips: Record<string, number>;
-}
-
-/** Every player's `signSignUp`, spread over the pool's threads. */
-export async function signSignUps(pool: SigningPool, players: Player[], drawTicket: boolean): Promise<SignedSignUps> {
-  const started = Date.now();
-  const signed: SignedSignUps = { extrinsics: [], refusals: {}, drawEntries: 0, drawTickets: 0, drawSkips: {} };
-  for (const outcome of await Promise.all(players.map((player) => pool.signUp(player, drawTicket)))) {
-    if ("refusal" in outcome) {
-      bump(signed.refusals, outcome.refusal);
-      continue;
-    }
-    signed.extrinsics.push(outcome.extrinsic);
-    if (outcome.drawsEntered > 0) signed.drawEntries++;
-    signed.drawTickets += outcome.drawsEntered;
-    if (outcome.drawSkip) bump(signed.drawSkips, outcome.drawSkip);
-  }
-  const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  console.log(
-    `[sign-up] ${signed.extrinsics.length} of ${players.length} sign-ups signed in ${seconds} s on ${pool.size} threads ${JSON.stringify(signed.refusals)}; ${signed.drawEntries} enter the draws ${JSON.stringify(signed.drawSkips)}`,
-  );
-  return signed;
-}
-
-/**
- * A lite bot's game account bound to its lite person through the app engine's `bind`, which
- * submits the unsigned bind itself and completes at the best block. Only a seat on the free route
- * that isn't bound takes a bind, as in the app's flow: a returning player signs up as one, and a
- * stale binding is revised by the sign-up itself.
- */
-export async function bindSeat(engine: GameEngine, player: Player, personhood: GameRegistrationCapabilities["personhood"]): Promise<BindOutcome> {
-  const capabilities = {
-    account: { address: player.address, publicKey: player.publicKey },
-    signer: hostSigner(player),
-    submit: async () => ({ ok: false as const, code: "InvalidSignUp" as const, message: "a bind signs nothing" }),
-    personhood,
-  };
-  try {
-    const seat = await engine.seat(player.address, { litePerson: true });
-    if (seat.path !== "free") return { route: seat.path };
-    if (seat.ready) return { binding: "existing" };
-    const result = await engine.bind(capabilities);
-    if (result.kind === "refused") return { refusal: `${result.refusal}: ${result.code}` };
-    return { binding: result.kind === "bound" ? "new" : "existing" };
-  } catch (error) {
-    return { refusal: (error as Error).message };
-  }
-}
-
-/** A bind's ring proof check weighs 29.3 ms, so a 2 s block's 85% normal class takes 58 binds. */
-const BINDS_PER_WAVE = 50;
-
-/** The lite bots of `players` whose game account has no binding to a lite person yet. */
-export async function unboundBots(api: PeopleApi, players: Player[]): Promise<Player[]> {
-  const aliases = await withTimeout(api.query.PeopleLite.AccountToAlias.getValues(players.map((player) => [player.address]), { at: "best" }), 60_000, "binding read");
-  return players.filter((_, position) => aliases[position] === undefined);
-}
-
-/**
- * Binds every lite bot of `players` whose seat takes a bind: `BINDS_PER_WAVE` at once, the next
- * wave once the last one is in a block, so no block takes more binds than fit. `outcomes` counts
- * the binds made and the seats that took none, `refusals` the binds refused, by reason.
- */
-export async function bindLiteBots(pool: SigningPool, players: Player[]): Promise<{ outcomes: Record<string, number>; refusals: Record<string, number>; durationMs: number }> {
-  const startTime = Date.now();
-  const outcomes: Record<string, number> = {};
-  const refusals: Record<string, number> = {};
-  for (let start = 0; start < players.length; start += BINDS_PER_WAVE) {
-    for (const outcome of await Promise.all(players.slice(start, start + BINDS_PER_WAVE).map((player) => pool.bind(player)))) {
-      if ("refusal" in outcome) bump(refusals, outcome.refusal);
-      else bump(outcomes, "binding" in outcome ? `${outcome.binding} binding` : `${outcome.route} route`);
-    }
-  }
-  const durationMs = Date.now() - startTime;
-  console.log(`[bind] done ${new Date().toISOString()}: ${players.length} lite bots in ${(durationMs / 1000).toFixed(1)} s ${JSON.stringify(outcomes)}, refused ${JSON.stringify(refusals)}`);
-  return { outcomes, refusals, durationMs };
-}
-
-/** The game a run signs up to, with the time the run needs before its registration ends. */
+/** The game a run signs up to, with the time the run's sign-ups need before its registration ends. */
 export interface GamePlan {
   /** Undefined for a scheduled game while no game has an index to count from. */
   index: number | undefined;
@@ -166,12 +21,11 @@ export interface GameCalendar {
 }
 
 /**
- * What a run spends before its game's registration ends: `startMs` before it can do anything,
- * `bindMs` on binds that don't wait for the game to open, then `signUpMs` once it is open.
+ * What a run spends before its game's registration ends: `startMs` before its sign-up machines
+ * can do anything, then `signUpMs` of taps once the game is in registration.
  */
 export interface SignUpLead {
-  startMs?: number;
-  bindMs: number;
+  startMs: number;
   signUpMs: number;
 }
 
@@ -191,8 +45,7 @@ export function pickGame(calendar: GameCalendar, gameAt: number | undefined, lea
       registrationEnds: playsAt - phases.shuffle - phases.post_shuffle_margin,
     })),
   ];
-  const startMs = lead.startMs ?? 0;
-  const readyAt = (candidate: (typeof candidates)[number]) => Math.max(now * 1000 + startMs + lead.bindMs, candidate.opensAt * 1000) + lead.signUpMs;
+  const readyAt = (candidate: (typeof candidates)[number]) => Math.max(now * 1000 + lead.startMs, candidate.opensAt * 1000) + lead.signUpMs;
   const plan = (candidate: (typeof candidates)[number]): GamePlan => ({
     index: candidate.index,
     playsAt: candidate.playsAt,
@@ -209,7 +62,7 @@ export function pickGame(calendar: GameCalendar, gameAt: number | undefined, lea
   const label = (candidate: (typeof candidates)[number]) => `game ${candidate.index ?? "next"} at ${iso(candidate.playsAt)}`;
   throw new Error(
     `${label(target)}: registration ends ${iso(target.registrationEnds)}, ${target.registrationEnds - now} s from now, and the run needs ${Math.round(plan(target).neededMs / 1000)} s` +
-      ` (start-up ${Math.round(startMs / 1000)} s, binds ${Math.round(lead.bindMs / 1000)} s, sign-ups ${Math.round(lead.signUpMs / 1000)} s); ` +
+      ` (start-up ${Math.round(lead.startMs / 1000)} s, sign-ups ${Math.round(lead.signUpMs / 1000)} s); ` +
       (next ? `the next game that fits is ${label(next)}, --game-at ${next.playsAt}` : "no scheduled game fits"),
   );
 }
@@ -272,43 +125,8 @@ export async function waitForGame(engine: GameEngine, gameAt: number | undefined
   }
 }
 
-export function requireFunder(target: Target): Keypair {
-  if (!target.funder) throw new Error(`${target.label}: no funded account to pay the players; set TEST_MNEMONIC`);
-  return target.funder;
-}
-
 /**
- * Tops every player up to `PLAYER_FUNDS` from the target's funder, counting a deposit it already
- * has reserved from an earlier game. Fails before transferring anything when the funder can't
- * cover it, saying how much to send where.
- */
-export async function topUpPlayers(target: Target, api: PeopleApi, players: Player[]): Promise<void> {
-  const funder = requireFunder(target);
-  const accounts = await api.query.System.Account.getValues(players.map((player) => [player.address]), { at: "best" });
-  const shortfalls = players
-    .map((player, position) => ({ player, planck: PLAYER_FUNDS - accounts[position].data.free - accounts[position].data.reserved }))
-    .filter(({ planck }) => planck > 0n);
-  const needed = shortfalls.reduce((sum, { planck }) => sum + planck, 0n);
-  const available = (await api.query.System.Account.getValue(funder.address, { at: "best" })).data.free;
-  // Fees of the transfer batches, with room to spare.
-  const margin = 10_000_000_000n;
-  console.log(`[fund] ${shortfalls.length} of ${players.length} players need ${Number(needed) / 1e10} UNIT from ${funder.address}`);
-  if (needed + margin > available) {
-    throw new Error(
-      `${funder.address} has ${Number(available) / 1e10} UNIT on ${target.label}'s People chain; send it at least ${Math.ceil(Number(needed + margin - available) / 1e10)} UNIT more`,
-    );
-  }
-  for (let start = 0; start < shortfalls.length; start += 500) {
-    const calls = shortfalls
-      .slice(start, start + 500)
-      .map(({ player, planck }) => api.tx.Balances.transfer_keep_alive({ dest: { type: "Id", value: player.address }, value: planck }).decodedCall);
-    const included = await submitToBestBlock(api.tx.Utility.batch_all({ calls }), funder);
-    console.log(`[fund] ${Math.min(start + 500, shortfalls.length)}/${shortfalls.length} in #${included.block.number}`);
-  }
-}
-
-/**
- * Whether a message machine plays `game` now: some of its bots are signed up, the game hasn't
+ * Whether a phone machine plays `game` now: some of its bots are signed up, the game hasn't
  * started, and it is the run's game, the one playing at `gameAt` (chain seconds) when given. A
  * sign-up goes only into a game in registration, so without `gameAt` the game in registration or
  * its shuffle is the one the bots signed up to; with it, bots another run signed up to an earlier
@@ -320,7 +138,7 @@ export function isFollowedGame(game: PalletGame, signedUp: boolean, now: number,
 }
 
 /**
- * The game a separate chain run signs `players` up to, once one of them is signed up and the
+ * The game the sign-up job signs `players` up to, once one of them is signed up and the
  * game hasn't started, by `isFollowedGame`. Fails after `timeoutMs`, also when the chain stops
  * answering, with the last failed check's error.
  */

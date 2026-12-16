@@ -46,8 +46,8 @@ export function creditedDeliveries(stats: Pick<SignallingStats, "acceptedExpirie
 }
 
 /**
- * One player's share of a step's delivery counts: the statements it sent, each due to the
- * co-players that listen on its topics, and the ones it received, so every kind of ghost measures loss alike.
+ * One player's share of the game's delivery counts: the statements it sent, each due to the
+ * co-players that listen on its topics, and the ones it received.
  */
 export class DeliveryCounter {
   private readonly seen = new Set<string>();
@@ -101,13 +101,9 @@ export class DeliveryCounter {
   }
 }
 
-/** What the ghosts of one shard observed during one step. */
+/** What the phones of one machine observed of the game's statements and links. */
 export class SignallingStats {
-  connections = 0;
-  connectFailures: Record<string, number> = {};
-  connectionsLost: Record<string, number> = {};
   subscribed = 0;
-  subscribeFailures: Record<string, number> = {};
   subscriptionsEnded: Record<string, number> = {};
   /** Time from subscribing to the end of each subscription in `subscriptionsEnded`. */
   subscriptionLifetimeMs = new Histogram();
@@ -122,14 +118,7 @@ export class SignallingStats {
   stalledSubscriptions = 0;
   /** `statement_submit` answers by status, or the error the proof or submit failed with. */
   submits: Record<string, number> = {};
-  /** Accepted statements under a topic no co-player of the bot listens on, which owe no delivery. */
-  uncountedStatements = 0;
-  /** What the statement transport reported of its submits: retries, waits for a slot, frames
-   *  replaced while queued, and submits it gave up on. */
-  submitEvents: Record<string, number> = {};
-  /** The waiting room's store clock calibrations, by outcome. */
-  calibrations: Record<string, number> = {};
-  /** Links the ghosts' rooms negotiate, and those up when the game ended. */
+  /** Links the bots' rooms negotiate, and those up when the game ended. */
   links = 0;
   linksUp = 0;
   /** Links to real players in the app's room, and those up when the game ended: reported, not judged. */
@@ -137,18 +126,11 @@ export class SignallingStats {
   playerLinksUp = 0;
   /** What the links' recovery did, as the app's supervisor would: rebuilds, ICE restarts, yields. */
   recoveries: Record<string, number> = {};
-  /** Updates and failures of the app's per-block chain watches, by watch, read through the bots' hosts. */
-  chainEvents: Record<string, number> = {};
-  /** Co-players' communication identifiers read from the chain, by outcome. */
-  identifierReads: Record<string, number> = {};
-  /** The app's health probes, transaction builds through the host, by outcome; and how long each took, up to its bound. */
-  healthProbes: Record<string, number> = {};
-  healthProbeMs = new Histogram();
   /** Statements the node accepted whose stamp time falls in the measurement window. */
   acceptedInWindow = 0;
-  /** Deliveries those statements owe: for each, the ghosts that listen on its topics. */
+  /** Deliveries those statements owe: for each, the bots that listen on its topics. */
   expectedDeliveries = 0;
-  /** Statements of other ghosts stamped in the window that reached this shard's ghosts themselves, not replaced first. */
+  /** Statements of other bots stamped in the window that reached this machine's bots themselves, not replaced first. */
   deliveredInWindow = 0;
   /** Per channel, the expiries of the statements accepted in the window, as decimal strings. */
   acceptedExpiries: Record<string, string[]> = {};

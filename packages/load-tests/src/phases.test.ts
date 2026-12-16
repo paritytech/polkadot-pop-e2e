@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { BlockLoad } from "./block-load.js";
-import type { BurstSummary } from "./burst.js";
 import { findBlockLimits, summarizeGameProcessing, summarizePhases } from "./phases.js";
 
 const GAME = 7;
@@ -41,27 +40,11 @@ function gameBlocks(changes: Record<number, Partial<BlockLoad>> = {}): BlockLoad
   return states.map((state, position) => block(100 + position, state, changes[100 + position]));
 }
 
-function burst(firstBlock: number, lastBlock: number): BurstSummary {
-  return {
-    submitted: 1,
-    ok: 1,
-    failures: {},
-    connectFailures: {},
-    inTime: 1,
-    firstBlock,
-    lastBlock,
-    durationMs: 0,
-    inclusionMs: { count: 1, p50: 1, p95: 1, max: 1, p99: 1 },
-  };
-}
-
 function limits(blocks: BlockLoad[], reportEnds = 10_000) {
   return findBlockLimits({
     blocks,
     game: { index: GAME, gamePlayTime: 0, registrationEnds: 0, reportEnds },
     phases: { registration: 0, shuffle: 0, post_shuffle_margin: 0, reporting: 0, player_process: 60 },
-    signUp: burst(103, 105),
-    report: burst(110, 113),
   });
 }
 
@@ -117,21 +100,6 @@ describe("summarizeGameProcessing", () => {
 describe("findBlockLimits", () => {
   it("finds nothing when blocks stay within limits", () => {
     expect(limits(gameBlocks({ 116: { gameEvents: { GameEnded: 1 } } }))).toEqual({ findings: [], capacity: [] });
-  });
-
-  // A block that takes twice the usual time while a burst is in the pool shows where the chain
-  // falls behind; it fails the run only through its effects, such as reports not in time.
-  it("notes a burst block over twice the median block time without failing, not one just under", () => {
-    const blocks = gameBlocks();
-    for (const load of blocks.filter((load) => load.number >= 112)) load.arrivalTime! += 12_001;
-    expect(limits(blocks)).toEqual({
-      findings: [],
-      capacity: [expect.stringMatching(/^report burst: 1 blocks took over twice the median block time of 6\.0 s, the longest 18\.0 s \(#112\)/)],
-    });
-
-    const justUnder = gameBlocks();
-    for (const load of justUnder.filter((load) => load.number >= 112)) load.arrivalTime! += 6_000;
-    expect(limits(justUnder).capacity).toEqual([]);
   });
 
   // A full block is the chain's capacity at work, not a failure: the transactions still get in.

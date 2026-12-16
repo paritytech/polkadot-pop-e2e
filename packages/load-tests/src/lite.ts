@@ -1,20 +1,16 @@
 import { signupAccountIndex } from "@jollity/protocol/src/config";
 import { Binary, type PolkadotClient } from "polkadot-api";
 import { mnemonicToEntropy } from "@polkadot-labs/hdkd-helpers";
-import { productContext, type PersonhoodProver } from "@parity/product-sdk-individuality";
-import { fetchRingMembers, LITE_PEOPLE_IDENTIFIER, ringExponent, takeRingSnapshot, type RingSnapshot } from "@pop-e2e/chain-tests/src/lib/ring.js";
+import { fetchRingMembers, LITE_PEOPLE_IDENTIFIER } from "@pop-e2e/chain-tests/src/lib/ring.js";
 import { identityKey, liteRingEntropy, type IdentityKey } from "@pop-e2e/chain-tests/src/lib/truapi-identity.js";
 import { verifiableFor } from "@pop-e2e/chain-tests/src/lib/verifiable-loader.js";
 import { Histogram, type QuantileSummary } from "./histogram.js";
-import { hostGhostPlayer, hostMnemonic, type Player } from "./keys.js";
+import { hostMnemonic, hostPlayer, type Player } from "./keys.js";
 import { bump, total } from "./stats.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
 import { readAll, sleep, withTimeout } from "./time.js";
 
-/**
- * The first bot index of the lite bots: far above the deposit-backed bots, whose hosts number
- * at most a few hundred, so a lite bot never shares a wallet with one of them.
- */
+/** The first bot index of the lite bots, which the lite people made so far start from. */
 export const LITE_FIRST_INDEX = 100_000;
 
 /** A bot with a wallet of its own, as a phone has one person: the lite person and the game account it plays with. */
@@ -28,7 +24,7 @@ export interface LiteBot {
 }
 
 /**
- * Bot `index` of `seed`: the wallet of host `index` with one ghost, the app's sign-up account.
+ * Bot `index` of `seed`: the wallet of host `index`, playing as the app's sign-up account.
  * Every key follows from the seed and index alone, so a later run finds the same lite people on chain.
  */
 export function deriveLiteBot(seed: string, gameProduct: string, tld: string, index: number): LiteBot {
@@ -36,7 +32,7 @@ export function deriveLiteBot(seed: string, gameProduct: string, tld: string, in
   const entropy = mnemonicToEntropy(mnemonic);
   return {
     mnemonic,
-    player: { ...hostGhostPlayer(seed, gameProduct, 1, signupAccountIndex(), index), liteEntropy: liteRingEntropy(entropy, tld) },
+    player: { ...hostPlayer(seed, gameProduct, index, signupAccountIndex()), liteEntropy: liteRingEntropy(entropy, tld) },
     candidate: identityKey(entropy, tld),
   };
 }
@@ -45,57 +41,6 @@ const LITE_COLLECTION = Binary.toHex(LITE_PEOPLE_IDENTIFIER);
 
 /** How long one People read of `load people` may take before it counts as unanswered. */
 const PEOPLE_READ_MS = 60_000;
-
-/**
- * Lite ring members and revision at the latest finalized block, read once per block and ring
- * however many bots of one process prove, and each bot's lite key as a host's personhood keys.
- */
-export class RingSnapshots {
-  private readonly cache = new Map<number, Promise<RingSnapshot>>();
-  private exponentRead: Promise<number> | undefined;
-
-  constructor(
-    private readonly api: PeopleApi,
-    private readonly client: PolkadotClient,
-  ) {}
-
-  /** The lite key of `liteEntropy`: whether the lite ring contains it, and proofs with it over that ring at the finalized block. */
-  prover(liteEntropy: Uint8Array): PersonhoodProver {
-    const verifiable = verifiableFor();
-    const memberKey = Binary.toHex(verifiable.member_from_entropy(liteEntropy)) as `0x${string}`;
-    return {
-      holds: async (ring) => ring.key === "lite" && (await this.readLiteRing(memberKey)) !== undefined,
-      prove: async (ring, context, message) => {
-        if (ring.key !== "lite" || !("productId" in context) || context.suffix.tag !== "Index") {
-          throw new Error(`a lite bot proves with its lite key in a product's indexed context, not ${ring.key} in ${JSON.stringify(context)}`);
-        }
-        const ringIndex = await this.readLiteRing(memberKey);
-        if (ringIndex === undefined) throw new Error(`lite key ${memberKey} is in no ring at the finalized block`);
-        const [snapshot, exponent] = await Promise.all([this.read(ringIndex), (this.exponentRead ??= ringExponent(this.api, "LitePeople"))]);
-        const contextBytes = productContext(context.productId, context.suffix);
-        const { proof, alias } = verifiable.one_shot(exponent, liteEntropy, snapshot.encodedMembers, contextBytes, message);
-        return { proof, contextualAlias: { context: contextBytes, alias }, ringIndex, ringRevision: snapshot.revisionIndex };
-      },
-    };
-  }
-
-  /** The ring a lite key is included in at the finalized block, if any. */
-  private async readLiteRing(memberKey: `0x${string}`): Promise<number | undefined> {
-    const at = (await this.client.getFinalizedBlock()).hash;
-    const status = await this.api.query.Members.Members.getValue(LITE_COLLECTION, memberKey, { at });
-    return status?.type === "Included" ? status.value.ring_index : undefined;
-  }
-
-  private async read(ringIndex: number): Promise<RingSnapshot> {
-    const finalized = (await this.client.getFinalizedBlock()).hash;
-    const cached = this.cache.get(ringIndex);
-    if (cached && (await cached).at === finalized) return cached;
-    const fresh = takeRingSnapshot(this.api, this.client, ringIndex);
-    this.cache.set(ringIndex, fresh);
-    fresh.catch(() => this.cache.delete(ringIndex));
-    return fresh;
-  }
-}
 
 export interface ProvisionResult {
   /** Lite people already, from an earlier run. */

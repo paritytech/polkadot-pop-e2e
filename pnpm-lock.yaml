@@ -151,12 +151,6 @@ importers:
       '@individuality/people-chain':
         specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/individuality-people-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))
-      '@individuality/prize':
-        specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/individuality-prize
-        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.11.4(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))
-      '@jollity/collectables':
-        specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/jollity-collectables
-        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-collectables(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.11.4(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)
       '@jollity/game-chain':
         specifier: github:paritytech/individuality-apps#53e702c871c1aa295bf142c06267be5b4284cefd&path:/packages/jollity-game-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-game-chain(esbuild@0.28.2)(rxjs@7.8.2)
@@ -169,9 +163,6 @@ importers:
       '@noble/curves':
         specifier: ^2.4.0
         version: 2.4.0
-      '@noble/hashes':
-        specifier: ^2.4.0
-        version: 2.4.0
       '@parity/product-sdk-host':
         specifier: 0.35.0
         version: 0.35.0(esbuild@0.28.2)(rxjs@7.8.2)
@@ -181,15 +172,9 @@ importers:
       '@parity/product-sdk-nfts':
         specifier: 0.4.1
         version: 0.4.1
-      '@polkadot-api/signers-common':
-        specifier: ^0.4.0
-        version: 0.4.0(rxjs@7.8.2)
       '@polkadot-api/substrate-bindings':
         specifier: ^0.21.2
         version: 0.21.2
-      '@polkadot-api/utils':
-        specifier: ^0.4.0
-        version: 0.4.0
       '@polkadot-labs/hdkd':
         specifier: ^0.0.32
         version: 0.0.32
@@ -214,16 +199,10 @@ importers:
       werift:
         specifier: 0.28.0
         version: 0.28.0
-      ws:
-        specifier: ^8.23.1
-        version: 8.23.1
     devDependencies:
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.4
-      '@types/ws':
-        specifier: ^8.18.1
-        version: 8.18.2
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -462,10 +441,6 @@ packages:
   '@ipld/dag-pb@4.2.0':
     resolution: {integrity: sha512-T2hsy18NNAUkIiQgvtrhKJXIkTjKcGHPJzp6mYp/tx4x0X9wedUTrCNADEP4hAS7Vy4/bJtc37eX4GSDFiKLhw==}
     engines: {node: '>=16.0.0', npm: '>=7.0.0'}
-
-  '@jollity/collectables@https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-collectables':
-    resolution: {path: /packages/jollity-collectables, tarball: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd}
-    version: 0.1.0
 
   '@jollity/game-chain@https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-game-chain':
     resolution: {path: /packages/jollity-game-chain, tarball: https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd}
@@ -1521,9 +1496,6 @@ packages:
   '@types/normalize-package-data@2.4.4':
     resolution: {integrity: sha512-37i+OaWTh9qeK4LSHPsyRC7NahnGotNuZvjLSgcPzblpHB3rrCJxAOgI5gCdKm7coonsaX1Of0ILiTcnZjbfxA==}
 
-  '@types/ws@8.18.2':
-    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
-
   '@typescript/typescript-aix-ppc64@7.0.2':
     resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
     engines: {node: '>=16.20.0'}
@@ -2544,20 +2516,6 @@ snapshots:
   '@ipld/dag-pb@4.2.0':
     dependencies:
       multiformats: 14.0.8
-
-  '@jollity/collectables@https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-collectables(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.11.4(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)':
-    dependencies:
-      '@jollity/protocol': https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.14.0(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.11.4(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.0(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)
-      '@parity/product-sdk-nfts': 0.4.1
-    transitivePeerDependencies:
-      - '@parity/product-sdk-descriptors'
-      - '@parity/product-sdk-individuality'
-      - bufferutil
-      - esbuild
-      - polkadot-api
-      - rxjs
-      - supports-color
-      - utf-8-validate
 
   '@jollity/game-chain@https://codeload.github.com/paritytech/individuality-apps/tar.gz/53e702c871c1aa295bf142c06267be5b4284cefd#path:/packages/jollity-game-chain(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
@@ -4107,10 +4065,6 @@ snapshots:
       undici-types: 8.9.0
 
   '@types/normalize-package-data@2.4.4': {}
-
-  '@types/ws@8.18.2':
-    dependencies:
-      '@types/node': 24.19.4
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     optional: true

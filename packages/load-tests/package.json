@@ -15,19 +15,14 @@
   "dependencies": {
     "@individuality/game-outcome": "*",
     "@individuality/people-chain": "*",
-    "@individuality/prize": "*",
-    "@jollity/collectables": "*",
     "@jollity/game-chain": "*",
     "@jollity/protocol": "*",
     "@jollity/statement-core": "*",
     "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
     "@parity/product-sdk-host": "0.35.0",
     "@parity/product-sdk-individuality": "0.11.4",
     "@parity/product-sdk-nfts": "0.4.1",
-    "@polkadot-api/signers-common": "^0.4.0",
     "@polkadot-api/substrate-bindings": "^0.21.2",
-    "@polkadot-api/utils": "^0.4.0",
     "@polkadot-labs/hdkd": "^0.0.32",
     "@polkadot-labs/hdkd-helpers": "^0.0.34",
     "@pop-e2e/chain-tests": "workspace:*",
@@ -35,12 +30,10 @@
     "@scure/sr25519": "^2.4.0",
     "polkadot-api": "^3.3.0",
     "smoldot": "3.9.0",
-    "werift": "0.28.0",
-    "ws": "^8.23.1"
+    "werift": "0.28.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
-    "@types/ws": "^8.18.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

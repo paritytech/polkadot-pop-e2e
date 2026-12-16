@@ -39,37 +39,3 @@ export function playMs(profile: SignallingProfile): number {
 export function gameMs(profile: SignallingProfile): number {
   return profile.preconnectMs + playMs(profile);
 }
-
-/**
- * How a room's statements line up in time. `phone` opens each player's room once its phone
- * would: the app's room waits for the camera and its TURN credentials, side by side, before it
- * subscribes and says hello. `sync` opens every room at the same instant, the pre-connect's
- * start; `random` up to one heartbeat later.
- */
-export type Phase = "phone" | "sync" | "random";
-export const PHASES: Phase[] = ["phone", "sync", "random"];
-
-/** The statement transport's heartbeat period. */
-const HEARTBEAT_MS = 8_000;
-
-/** A phone's camera start, from one already live to a cold start. */
-const CAMERA_START_MS = 1_500;
-
-/** The app's mesh waits this long for TURN credentials before it starts on STUN only
- *  (`FIRST_START_MS`, jollity-app `lib/webrtc/ice.ts`). A lite bot's phone runs the app's own. */
-const FIRST_START_MS = 8_000;
-
-/** When a player opens the room that opens at `openAt` for everyone in `sync`. */
-export function roomOpensAt(phase: Phase, openAt: number): number {
-  if (phase === "sync") return openAt;
-  if (phase === "random") return openAt + Math.random() * HEARTBEAT_MS;
-  return openAt + Math.max(Math.random() * CAMERA_START_MS, Math.random() * FIRST_START_MS);
-}
-
-/** How the bots behave like phones beyond the app's statement transport. */
-export interface PhoneModel {
-  /** Share of co-player pairs whose stand-in links never connect. */
-  linkFailureShare: number;
-  /** Host bots read the chain through their hosts as the app does: watches, identifiers and health probes. */
-  chainReads: boolean;
-}

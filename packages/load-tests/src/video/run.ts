@@ -13,9 +13,6 @@ export interface BotSplit {
   relayBots: number;
 }
 
-/** The split of a run whose bots all use STUN only. */
-export const STUN_ONLY: BotSplit = { turnBots: 0, relayBots: 0 };
-
 /** How a run's bots play video. */
 export interface VideoRun {
   ice: RunIce;

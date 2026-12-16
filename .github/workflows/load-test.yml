@@ -1,10 +1,9 @@
 name: Load test
-run-name: "${{ inputs.people_only && 'Lite people' || inputs.claim_game != '' && format('Load claims of game {0}', inputs.claim_game) || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.lite && ' · lite' || '' }}${{ inputs.video && ' · video' || '' }}${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.replay_at != '' && format(' · replay {0}', inputs.replay_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
+run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inputs.network }} · ${{ inputs.players }} bots${{ inputs.video && ' · video' || '' }}${{ inputs.chain_backend == 'light-client' && ' · light client' || '' }}${{ inputs.game_at != '' && format(' · game {0}', inputs.game_at) || '' }}${{ inputs.start_at != '' && format(' · starts {0}', inputs.start_at) || '' }}${{ inputs.args != '' && format(' · {0}', inputs.args) || '' }}"
 
-# Plays the closest scheduled Jollity game on a live network with N bots as regular players: they
-# sign up, exchange the app's pre-game messages through truapi-host, report and claim their NFTs.
-# With `replay_at`, the bots of an earlier game exchange the same messages without a game.
-# See packages/load-tests/README.md.
+# Plays the closest scheduled Jollity game on a live network with N lite bots as phones: each bot's
+# truapi-host runs the deployed app, which signs the bot up at a tap time in the registration, then
+# plays the game, reports and claims from the game's alarm on. See packages/load-tests/README.md.
 
 on:
   workflow_dispatch:
@@ -19,34 +18,21 @@ on:
         type: string
         default: "300"
       bots_per_machine:
-        description: "Bots one machine sends messages for; empty for the mode's default per parity-large: 1000 bots, 400 lite bots, 400 video bots, 150 lite video bots, at most 350 with light-client and 150 with light-client and video"
+        description: "Bots one machine runs; empty for the default per parity-large: 400 bots, 150 with video, at most 350 with light-client"
         type: string
         default: ""
-      lite:
-        description: The bots are lite people (made once with `load people`) that sign up free; each runs in its own truapi-host
-        type: boolean
-        default: false
       video:
-        description: "Bots play H.264 video to their group over real WebRTC links, as phones do; lite bots through TURN credentials from the network's issuer"
+        description: "Bots play H.264 video to their group over real WebRTC links, as phones do, through TURN credentials from the network's issuer"
         type: boolean
         default: false
-      timing:
-        description: "phone: each bot opens its room after a camera start and its TURN credentials (up to the app's 8 s wait, at once with a cached pass), as phones do. sync: every bot at the same instant. random: each up to one heartbeat later"
-        type: choice
-        default: phone
-        options: [phone, sync, random]
-      claim:
-        description: Claim deposit-backed bots' NFT credits on Asset Hub after the reports; lite bots claim from their own hosts
-        type: boolean
-        default: true
       game_at:
         description: Play time (ISO or unix seconds) of the scheduled game to join; empty joins the closest one
         type: string
         default: ""
-      replay_at:
-        description: "Start time (ISO) of a replay without a game: the bots of an earlier game exchange the same messages, without sign-up, reports or claims; empty plays a game"
+      signup_window:
+        description: "Minutes before the registration's end (less a 30 s margin) over which the bots tap Register"
         type: string
-        default: ""
+        default: "4"
       chain_backend:
         description: "How truapi-host connects to People: rpc (WebSocket JSON-RPC) or light-client (embedded smoldot, statements over peer-to-peer gossip)"
         type: choice
@@ -58,7 +44,7 @@ on:
         default: info
         options: [info, debug]
       args:
-        description: More load CLI options, such as "--connections 16". Changing --ghosts-per-host or --seed plays new, unfunded bots
+        description: More load CLI options, such as "--stay 600". Changing --seed or --lite-from plays other lite bots
         type: string
         default: ""
       people_only:
@@ -69,25 +55,13 @@ on:
         description: "UTC time (ISO, e.g. 2026-11-25T12:15:00Z) at which the run starts its work; empty starts now. Small runners wait until then, at most about 23 hours; the target game is checked against the chain's schedule right away"
         type: string
         default: ""
-      claim_game:
-        description: "Index of an ended game, such as 429. The run only claims that game's credits for its deposit-backed bots (`load claim`) and doesn't play a game; lite bots' credits are claimed in their own hosts. Set players as in that game's run"
-        type: string
-        default: ""
-      phone_signup:
-        description: "With lite: every bot signs up from the deployed app in its own truapi-host, tapping Register at a time spread over signup_window before the registration ends, as phones do (`load signup`)"
-        type: boolean
-        default: false
-      signup_window:
-        description: "With phone_signup: minutes before the registration's end (less a 30 s margin) over which the bots tap Register"
-        type: string
-        default: "4"
 
 permissions:
   contents: read
 
 # Only one run makes a network's lite people at a time. Game runs don't queue: a run's chain job
-# stays on after its game for reports, claims and the summary, which would hold back the next
-# game's sign-ups, and a later game's run signs its bots up after the earlier game has closed.
+# stays on after its game for the outcomes and the summary, which would hold back the next game's
+# sign-ups.
 concurrency:
   group: load-test-${{ inputs.network }}-${{ inputs.people_only && 'people' || github.run_id }}
   cancel-in-progress: false
@@ -100,7 +74,7 @@ env:
   PLAYERS: ${{ inputs.players }}
   ARGS: ${{ inputs.args }}
   GAME_AT: ${{ inputs.game_at }}
-  LITE: ${{ inputs.lite }}
+  SIGNUP_WINDOW: ${{ inputs.signup_window }}
   RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
   RESULTS: ${{ github.workspace }}/load-results
   TRUAPI_HOST_NO_UPDATE: "1"
@@ -111,7 +85,7 @@ jobs:
   # 6 hours at most, so the wait runs as up to 4 legs one after another, about 23 hours in all.
   wait:
     name: wait for start_at (leg ${{ matrix.leg }})
-    if: ${{ !inputs.people_only && inputs.claim_game == '' }}
+    if: ${{ !inputs.people_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -120,26 +94,25 @@ jobs:
         leg: [1, 2, 3, 4]
     steps:
       # A run dispatched ahead for a game that isn't scheduled fails now, while someone can still fix it.
-      - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
+      - if: ${{ inputs.start_at != '' && matrix.leg == 1 }}
         uses: actions/checkout@v7
-      - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
+      - if: ${{ inputs.start_at != '' && matrix.leg == 1 }}
         uses: pnpm/action-setup@v6
-      - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
+      - if: ${{ inputs.start_at != '' && matrix.leg == 1 }}
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: "pnpm"
-      - if: ${{ inputs.start_at != '' && matrix.leg == 1 && inputs.replay_at == '' }}
+      - if: ${{ inputs.start_at != '' && matrix.leg == 1 }}
         # Only whether the game is scheduled counts here: hours ahead, the timing check underrates a
         # game the chain hasn't created yet, and the plan job checks the timing at start_at.
         run: |
           set +e -uo pipefail
           pnpm install --frozen-lockfile
           read -ra extra <<< "$ARGS"
-          game=()
+          game=(--signup-window "$SIGNUP_WINDOW")
           if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          if [ "$LITE" = true ]; then game+=(--lite); fi
-          out=$(pnpm --silent --filter @pop-e2e/load-tests load target --players "$PLAYERS" "${game[@]}" "${extra[@]}" 2>&1); status=$?
+          out=$(pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1); status=$?
           echo "$out"
           if grep -q "no game is scheduled" <<< "$out"; then echo "::error::$(grep -o 'no game is scheduled.*' <<< "$out" | head -1)"; exit 1; fi
           if (( status != 0 )); then echo "::warning::the timing is checked again at start_at"; fi
@@ -157,9 +130,8 @@ jobs:
   plan:
     name: plan
     needs: wait
-    if: ${{ !inputs.people_only && inputs.claim_game == '' }}
-    # The chain job's machine size: the plan estimates its signing lead per core.
-    runs-on: ${{ inputs.replay_at == '' && 'parity-large' || 'ubuntu-latest' }}
+    if: ${{ !inputs.people_only }}
+    runs-on: ubuntu-latest
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -177,60 +149,37 @@ jobs:
             exit 1
           fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
-          case "$LITE/$VIDEO" in
-            true/true) default=150 ;;
-            false/true) default=400 ;;
-            true/false) default=400 ;;
-            *) default=1000 ;;
-          esac
-          if [ "$CHAIN_BACKEND" = light-client ]; then
-            cap=$([ "$VIDEO" = true ] && echo 150 || echo 350)
-            [ "$default" -gt "$cap" ] && default=$cap
-          fi
+          default=$([ "$VIDEO" = true ] && echo 150 || echo 400)
+          if [ "$CHAIN_BACKEND" = light-client ] && [ "$default" -gt 350 ]; then default=350; fi
           per=${PER_MACHINE:-$default}
           machines=$(( (PLAYERS + per - 1) / per ))
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
           echo "shards=[$(seq -s, 0 $((machines - 1)))]" >> "$GITHUB_OUTPUT"
-          echo "$PLAYERS bots, $per per machine on $machines parity-large machine(s), lite $LITE, video $VIDEO, timing ${{ inputs.timing }}, claims ${{ inputs.claim }}" >> "$GITHUB_STEP_SUMMARY"
-      # The run's game, picked once: the chain job signs up to it and every message machine plays
-      # it, whatever game another run has the same bots signed up to.
-      - if: ${{ inputs.replay_at == '' }}
-        uses: actions/checkout@v7
-      - if: ${{ inputs.replay_at == '' }}
-        uses: pnpm/action-setup@v6
-      - if: ${{ inputs.replay_at == '' }}
-        uses: actions/setup-node@v7
+          echo "$PLAYERS bots, $per per machine on $machines parity-large machine(s), video $VIDEO" >> "$GITHUB_STEP_SUMMARY"
+      # The run's game, picked once: every sign-up and phone machine plays it, whatever game
+      # another run has the same bots signed up to.
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: "pnpm"
-      - if: ${{ inputs.replay_at == '' }}
-        run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - id: target
-        if: ${{ inputs.replay_at == '' }}
         run: |
           set -euo pipefail
           read -ra extra <<< "$ARGS"
-          game=()
+          game=(--signup-window "$SIGNUP_WINDOW")
           if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          if [ "$LITE" = true ]; then game+=(--lite); fi
-          pnpm --silent --filter @pop-e2e/load-tests load target --players "$PLAYERS" "${game[@]}" "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # With deposit-backed bots, signs every bot up as soon as the game takes sign-ups, then reports
-  # and claims for all of them; the TEST_MNEMONIC account pays their play deposits and fees. Lite
-  # bots sign up, report and claim from their own hosts, so for them this job signs nothing: it
-  # follows the game's blocks and reads what the bots did from the chain.
+  # Signs nothing: follows the game's blocks and reads what the bots did from the chain.
   chain:
-    name: ${{ inputs.lite && 'chain · block load, outcomes' || 'chain · sign-up, reports, NFT claims' }}
+    name: chain · block load, outcomes
     needs: plan
-    if: ${{ !inputs.people_only && inputs.replay_at == '' }}
-    # Signing for deposit-backed bots runs one thread per core.
-    runs-on: ${{ inputs.lite && 'ubuntu-latest' || 'parity-large' }}
-    # Up to 4 h until the game, then its reporting and the claims.
+    runs-on: ubuntu-latest
+    # Up to 4 h until the game, then its reporting and the bots' claims.
     timeout-minutes: 360
-    permissions:
-      contents: read
-    env:
-      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -239,18 +188,13 @@ jobs:
           node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
-      - name: Play the game on chain
+      - name: Follow the game on chain
         env:
-          CLAIM: ${{ inputs.claim }}
           GAME_AT: ${{ needs.plan.outputs.game_at }}
         run: |
           set -euo pipefail
           read -ra extra <<< "$ARGS"
-          game=(--registration-wait 240)
-          if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          if [ "$CLAIM" != true ]; then game+=(--skip-claim); fi
-          if [ "$LITE" = true ]; then game+=(--lite); fi
-          pnpm --silent --filter @pop-e2e/load-tests load chain --players "$PLAYERS" "${game[@]}" \
+          pnpm --silent --filter @pop-e2e/load-tests load chain --players "$PLAYERS" --game-at "$GAME_AT" --registration-wait 240 \
             --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
       - name: Upload the chain result
         if: always()
@@ -261,7 +205,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # A run whose chain job stops early has no game for its message machines: stop them too.
+  # A run whose chain job stops early has no game for its machines: stop them too.
   cancel:
     name: cancel the run when the chain job fails
     needs: chain
@@ -274,12 +218,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} -R ${{ github.repository }}
 
-  # Each machine opens the deployed app in one truapi-host per lite bot at the bot's tap time in the
+  # Each machine opens the deployed app in one truapi-host per bot at the bot's tap time in the
   # game's registration, and the app signs the bot up.
   signup:
     name: signup · machine ${{ matrix.shard }}
     needs: plan
-    if: ${{ inputs.phone_signup && inputs.replay_at == '' }}
     runs-on: parity-large
     timeout-minutes: 360
     strategy:
@@ -303,17 +246,13 @@ jobs:
           MACHINES: ${{ needs.plan.outputs.machines }}
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
           GAME_AT: ${{ needs.plan.outputs.game_at }}
-          SIGNUP_WINDOW: ${{ inputs.signup_window }}
           TRUAPI_CHAIN_BACKEND: ${{ inputs.chain_backend }}
           TRUAPI_HOST_LOG: ${{ inputs.host_log }}
         run: |
           set -euo pipefail
-          if [ "$LITE" != true ]; then echo "::error::phone_signup signs up lite bots: set lite"; exit 1; fi
           read -ra extra <<< "$ARGS"
-          game=(--registration-wait 240)
-          if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          pnpm --silent --filter @pop-e2e/load-tests load signup --players "$PLAYERS" "${game[@]}" --signup-window "$SIGNUP_WINDOW" \
-            --shard "$SHARD/$MACHINES" --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
+          pnpm --silent --filter @pop-e2e/load-tests load signup --players "$PLAYERS" --game-at "$GAME_AT" --registration-wait 240 \
+            --signup-window "$SIGNUP_WINDOW" --shard "$SHARD/$MACHINES" --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
       - name: Upload the sign-up results
         if: always()
         uses: actions/upload-artifact@v7
@@ -323,11 +262,11 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Each machine waits until the chain job has signed its bots up, or until `replay_at`, then runs
-  # them inside truapi-host from 40 s before the game's room opens until the game ends. With
-  # video, each bot also connects to its co-players and sends them about 1.5 Mbit/s of video each way.
-  messages:
-    name: messages · machine ${{ matrix.shard }}
+  # Each machine waits until its bots are signed up to the run's game, then starts each bot's host
+  # at the game's alarm, 60 s before it, through the game, its report and payoff. With video, each
+  # bot also connects to its co-players and sends them about 1.5 Mbit/s of video each way.
+  phones:
+    name: phones · machine ${{ matrix.shard }}
     needs: plan
     runs-on: parity-large
     timeout-minutes: 360
@@ -343,17 +282,14 @@ jobs:
           node-version-file: .nvmrc
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
-      # The deployed app's lib, which each lite bot's host runs as a phone does.
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
       - uses: oven-sh/setup-bun@v2
-      - name: Send and receive the game's messages
+      - name: Play the game as phones
         env:
           SHARD: ${{ matrix.shard }}
           MACHINES: ${{ needs.plan.outputs.machines }}
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
-          PHASE: ${{ inputs.timing }}
-          REPLAY_AT: ${{ inputs.replay_at }}
           GAME_AT: ${{ needs.plan.outputs.game_at }}
           TRUAPI_CHAIN_BACKEND: ${{ inputs.chain_backend }}
           TRUAPI_HOST_LOG: ${{ inputs.host_log }}
@@ -361,24 +297,23 @@ jobs:
         run: |
           set -euo pipefail
           read -ra extra <<< "$ARGS"
-          if [ -n "$REPLAY_AT" ]; then start=(--start-at "$REPLAY_AT"); else start=(--follow-game --game-at "$GAME_AT" --registration-wait 240); fi
-          if [ "$VIDEO" = true ]; then start+=(--video); fi
-          if [ "$LITE" = true ]; then start+=(--lite); fi
-          pnpm --silent --filter @pop-e2e/load-tests load host "${start[@]}" --steps "$PLAYERS" --phase "$PHASE" \
+          game=(--game-at "$GAME_AT" --registration-wait 240)
+          if [ "$VIDEO" = true ]; then game+=(--video); fi
+          pnpm --silent --filter @pop-e2e/load-tests load host --players "$PLAYERS" "${game[@]}" \
             --shard "$SHARD/$MACHINES" --run-id "$RUN_ID" --out "$RESULTS" "${extra[@]}"
-      - name: Upload the message results
+      - name: Upload the phone results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: load-messages-${{ matrix.shard }}
+          name: load-phones-${{ matrix.shard }}
           path: load-results/
           retention-days: 14
           if-no-files-found: ignore
 
   summary:
     name: summary
-    needs: [chain, signup, messages]
-    if: ${{ always() && !inputs.people_only && inputs.claim_game == '' }}
+    needs: [chain, signup, phones]
+    if: ${{ always() && !inputs.people_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -393,14 +328,12 @@ jobs:
           pattern: load-*
           path: load-results
           merge-multiple: true
-      # Lite bots' sign-up taps, their phones' game and payoff, and the chain's read of the same game in one section.
+      # The bots' sign-up taps, their phones' game and payoff, and the chain's read of the same game in one section.
       - name: Merge the results
-        env:
-          REPLAY_AT: ${{ inputs.replay_at }}
         run: |
           set -euo pipefail
-          if [ -z "$REPLAY_AT" ] && ! compgen -G "load-results/chain.n*.md" >/dev/null; then echo "No chain result" >> "$GITHUB_STEP_SUMMARY"; fi
-          if ! compgen -G "load-results/host.n*.shard*.json" >/dev/null; then echo "No message results" >> "$GITHUB_STEP_SUMMARY"; fi
+          if ! compgen -G "load-results/chain.n*.md" >/dev/null; then echo "No chain result" >> "$GITHUB_STEP_SUMMARY"; fi
+          if ! compgen -G "load-results/host.n*.shard*.json" >/dev/null; then echo "No phone results" >> "$GITHUB_STEP_SUMMARY"; fi
           if compgen -G "load-results/*.json" >/dev/null; then
             pnpm --silent --filter @pop-e2e/load-tests load summary --out "$RESULTS"
           fi
@@ -434,28 +367,3 @@ jobs:
           pnpm --silent --filter @pop-e2e/load-tests load people --players "$PLAYERS" "${extra[@]}" 2>&1 | tee people.log || status=$?
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-
-  claims:
-    name: claims · game ${{ inputs.claim_game }}
-    if: ${{ inputs.claim_game != '' }}
-    # Signing runs one thread per core.
-    runs-on: parity-large
-    timeout-minutes: 120
-    env:
-      TEST_MNEMONIC: ${{ secrets.TEST_MNEMONIC }}
-      CLAIM_GAME: ${{ inputs.claim_game }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile
-      - name: Claim the game's credits
-        run: |
-          set -euo pipefail
-          read -ra extra <<< "$ARGS"
-          claim=(--game "$CLAIM_GAME" --players "$PLAYERS")
-          if [ "$LITE" = true ]; then claim+=(--lite); fi
-          pnpm --silent --filter @pop-e2e/load-tests load claim "${claim[@]}" "${extra[@]}"

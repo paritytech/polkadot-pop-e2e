@@ -1,8 +1,15 @@
-// The app's statements as the bot's host carries them, counted as the run's own transport counts
-// its store's (measured-store.ts), without touching what the app's transport sees.
-import { errMessage } from "@jollity/statement-core";
-import { stampTime } from "../measured-store.js";
+// The app's statements as the bot's host carries them, counted without touching what the app's
+// transport sees.
+import { errMessage, TTL_S } from "@jollity/statement-core";
 import { bump, type DeliveryCounter, type SignallingStats } from "../stats.js";
+
+/** The time a statement was stamped: `nextSlotExpiry` packs its milliseconds, modulo 2^32,
+ *  beside the deadline `TTL_S` seconds later. */
+export function stampTime(expiry: bigint): number {
+  const low = Number(expiry & 0xffff_ffffn);
+  const approximate = (Number(expiry >> 32n) - TTL_S) * 1000;
+  return low + Math.round((approximate - low) / 2 ** 32) * 2 ** 32;
+}
 
 /** A result of the host's API: awaiting it gives a `Result`. */
 type HostResult = PromiseLike<{ isOk(): boolean; isErr(): boolean; error?: unknown }>;

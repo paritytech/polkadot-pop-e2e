@@ -5,12 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { Histogram } from "./histogram.js";
 import { PROFILES } from "./profile.js";
 import { DEFAULT_THRESHOLDS, summarizeStep, writeSummary, type PhonesSummary } from "./report.js";
-import type { SignallingShardResult } from "./signalling.js";
+import type { PhonesShardResult } from "./host.js";
 import { DeliveryCounter, STALL_MS, SignallingStats, countDeliveryGap, creditedDeliveries } from "./stats.js";
 import { summarizeVideoGroups, videoMarkdown } from "./video/report.js";
 import { VideoGroups, VideoStats } from "./video/stats.js";
 
-function shard(index: number, accepted: number, delivered: number, lagMs = 10, record?: (stats: SignallingStats) => void): SignallingShardResult {
+function shard(index: number, accepted: number, delivered: number, lagMs = 10, record?: (stats: SignallingStats) => void): PhonesShardResult {
   const stats = new SignallingStats();
   record?.(stats);
   stats.subscribed += 50;
@@ -28,7 +28,7 @@ function shard(index: number, accepted: number, delivered: number, lagMs = 10, r
   // Shard results arrive at the summary as JSON, histograms included.
   return JSON.parse(
     JSON.stringify({
-      layer: "signalling",
+      layer: "host",
       runId: "test",
       players: 100,
       shard: { index, count: 2 },
@@ -38,6 +38,9 @@ function shard(index: number, accepted: number, delivered: number, lagMs = 10, r
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: lagMs, p99: lagMs, max: lagMs },
+      hosts: { processes: 50, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0 },
+      phones: {},
+      payoff: {},
     }),
   );
 }

@@ -18,12 +18,6 @@ describe("deriveLiteBot", () => {
     const bot = deriveLiteBot("lite-test", "dim2.testnet", "testnet", LITE_FIRST_INDEX);
     expect(bot.player.address).not.toBe(bot.candidate.address);
   });
-
-  // Deposit-backed bots share hosts of 10 from index 0; a lite bot must never share their wallet.
-  it("uses no wallet of the deposit-backed bots", () => {
-    const deposit = new Set(Array.from({ length: 5000 }, (_, index) => hostMnemonic("lite-test", Math.floor(index / 10))));
-    expect(deposit.has(hostMnemonic("lite-test", LITE_FIRST_INDEX))).toBe(false);
-  });
 });
 
 // A provisioning run counts failures by key, so DUB's rate limits have to show as their status.

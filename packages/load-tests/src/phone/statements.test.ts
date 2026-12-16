@@ -1,7 +1,7 @@
-import { TTL_S } from "@jollity/statement-core";
+import { packExpiry, TTL_S } from "@jollity/statement-core";
 import { describe, expect, it } from "vitest";
 import { DeliveryCounter, SignallingStats } from "../stats.js";
-import { meterHostStatements, type HostStatementStore } from "./statements.js";
+import { meterHostStatements, stampTime, type HostStatementStore } from "./statements.js";
 
 const ok = { isOk: () => true, isErr: () => false };
 const ROOM = "0x01";
@@ -38,6 +38,14 @@ function meteredStore() {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   return { store, stats, observers, settle };
 }
+
+// A receiver measures a statement's latency from the time its expiry was stamped at, which is
+// the only send time the statement contains.
+describe("stampTime", () => {
+  it("reads the stamp time back from a packed expiry", () => {
+    for (const ms of [1_790_000_000_123, 1_790_000_029_999, 4_294_967_296 * 417 + 5]) expect(stampTime(packExpiry(ms))).toBe(ms);
+  });
+});
 
 // The app's transport sends through the host's store, so a lite bot's deliveries are counted there:
 // the room's statements alone, never the store calibration's, nor the bot's own coming back.

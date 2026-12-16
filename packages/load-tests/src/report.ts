@@ -3,20 +3,18 @@ import { join } from "node:path";
 import { Histogram, type QuantileSummary } from "./histogram.js";
 import type { Sample } from "./prometheus.js";
 import type { ChainResult, GameOutcomes } from "./chain.js";
-import type { ClaimResult } from "./claim.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
-import type { HostUsage, SignallingShardResult } from "./signalling.js";
+import type { HostUsage, PhonesShardResult } from "./host.js";
 import { STALL_MS, SignallingStats, bump, creditedDeliveries, sumSections, total, type CountSection, type SummedSection } from "./stats.js";
 import { summarizeVideoGroups, videoFindings, videoMarkdown, type VideoGroupSummaries } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
-import { iso } from "./time.js";
 
-/** Limits a step stays within to pass. */
+/** Limits a game's messages stay within to pass. */
 export interface Thresholds {
   maxLoss: number;
   maxP95Ms: number;
   maxSubmitFailureRate: number;
-  /** Above this client event-loop delay the ghosts, not the target, may be the limit. */
+  /** Above this client event-loop delay the load machines, not the target, may be the limit. */
   maxClientLagMs: number;
 }
 
@@ -30,7 +28,6 @@ interface NodeSummary {
 }
 
 export interface StepSummary {
-  layer: SignallingShardResult["layer"];
   players: number;
   shards: number;
   verdict: "pass" | "fail" | "inconclusive";
@@ -38,7 +35,7 @@ export interface StepSummary {
   findings: string[];
   /** What the counts show without failing the step. */
   notes: string[];
-  stats: Omit<SignallingStats, "latency" | "submitRtt" | "subscriptionLifetimeMs" | "healthProbeMs" | "acceptedExpiries" | "deliveredUpTo" | "add">;
+  stats: Omit<SignallingStats, "latency" | "submitRtt" | "subscriptionLifetimeMs" | "acceptedExpiries" | "deliveredUpTo" | "add">;
   expectedDeliveries: number;
   /** Deliveries of statements accepted in the window, a statement replaced before it arrived counted with the one that replaced it. */
   deliveries: number;
@@ -46,11 +43,10 @@ export interface StepSummary {
   latencyMs: QuantileSummary;
   submitRttMs: QuantileSummary;
   subscriptionLifetimeMs: QuantileSummary;
-  healthProbeMs: QuantileSummary;
   clientLagP99Ms: number;
   /** Per People node over the window: statement-store submit time, CPU cores used, RSS. */
   nodes: Record<string, NodeSummary>;
-  hosts: HostUsage | null;
+  hosts: HostUsage;
   video: VideoGroupSummaries | null;
 }
 
@@ -67,30 +63,17 @@ function nodeSummary(start: Sample, end: Sample, seconds: number): NodeSummary {
   };
 }
 
-function mergeHosts(results: SignallingShardResult[]): HostUsage | null {
-  const usages = results.flatMap((result) => (result.hosts ? [result.hosts] : []));
-  if (usages.length === 0) return null;
-  const ghosts = usages.reduce((sum, usage) => sum + usage.ghosts, 0);
+function mergeHosts(usages: HostUsage[]): HostUsage {
+  const processes = usages.reduce((sum, usage) => sum + usage.processes, 0);
   const failures: Record<string, number> = {};
-  const unseated: Record<string, number> = {};
-  for (const usage of usages) {
-    for (const [key, count] of Object.entries(usage.failures)) bump(failures, key, count);
-    for (const [key, count] of Object.entries(usage.unseated ?? {})) bump(unseated, key, count);
-  }
-  const weighted = (pick: (usage: HostUsage) => number) => usages.reduce((sum, usage) => sum + pick(usage) * usage.ghosts, 0) / ghosts;
-  return {
-    processes: usages.reduce((sum, usage) => sum + usage.processes, 0),
-    ghosts,
-    failures,
-    unseated,
-    cpuPercentPerGhost: weighted((usage) => usage.cpuPercentPerGhost),
-    rssMbPerGhost: weighted((usage) => usage.rssMbPerGhost),
-  };
+  for (const usage of usages) for (const [key, count] of Object.entries(usage.failures)) bump(failures, key, count);
+  const weighted = (pick: (usage: HostUsage) => number) => (processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage) * usage.processes, 0) / processes : 0);
+  return { processes, failures, cpuPercentPerBot: weighted((usage) => usage.cpuPercentPerBot), rssMbPerBot: weighted((usage) => usage.rssMbPerBot) };
 }
 
-/** One step's shard results combined, with a verdict against `thresholds`. */
-export function summarizeStep(results: SignallingShardResult[], thresholds: Thresholds): StepSummary {
-  const { players, layer } = results[0];
+/** One game's machine results combined, with a verdict against `thresholds`. */
+export function summarizeStep(results: PhonesShardResult[], thresholds: Thresholds): StepSummary {
+  const { players } = results[0];
   const stats = new SignallingStats();
   for (const result of results) stats.add(result.stats);
   const clientLagP99Ms = Math.max(...results.map((result) => result.clientLoopDelayMs.p99));
@@ -106,7 +89,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
       if (!("error" in end) && start && !("error" in start)) nodes[url] = nodeSummary(start as Sample, end as Sample, seconds);
     }
   }
-  const hosts = mergeHosts(results);
+  const hosts = mergeHosts(results.map((result) => result.hosts));
   const videoResults = results.flatMap((result) => (result.video ? [result.video] : []));
   let video: VideoGroupSummaries | null = null;
   if (videoResults.length > 0) {
@@ -119,9 +102,6 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
   const submitTotal = total(stats.submits);
   const submitFailures = submitTotal - (stats.submits.new ?? 0) - (stats.submits.known ?? 0);
   const latency = stats.latency.summary();
-  if (total(stats.connectFailures) > 0) findings.push(`RPC: ${total(stats.connectFailures)} connections rejected`);
-  if (total(stats.connectionsLost) > 0) findings.push(`RPC: ${total(stats.connectionsLost)} connections dropped`);
-  if (total(stats.subscribeFailures) > 0) findings.push(`RPC: ${total(stats.subscribeFailures)} subscriptions not opened`);
   if (total(stats.subscriptionsEnded) > 0) {
     const lifetime = stats.subscriptionLifetimeMs.summary();
     const formatSeconds = (ms: number | null) => (ms === null ? "–" : `${Math.round(ms / 1000)} s`);
@@ -130,7 +110,6 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     );
   }
   if (stats.silentSubscriptions > 0) findings.push(`statement store: ${stats.silentSubscriptions} of ${stats.subscribed} subscriptions delivered nothing`);
-  if (stats.uncountedStatements > 0) findings.push(`delivery: ${stats.uncountedStatements} statements under a topic no bot co-player listens on, counted as due to nobody`);
   if (stats.stalledSubscriptions > 0) {
     findings.push(`statement store: ${stats.stalledSubscriptions} of ${stats.subscribed} subscriptions stopped delivering ${STALL_MS / 1000} s or more before the game ended`);
   }
@@ -142,14 +121,7 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
       .join(", ");
   if (stats.playerLinks > 0) notes.push(`links to real players: ${stats.playerLinksUp} of ${stats.playerLinks} up when the game ended`);
   if (total(stats.recoveries) > 0) notes.push(`link recovery: ${countsText(stats.recoveries)}`);
-  if (total(stats.chainEvents) > 0) notes.push(`chain watches through the hosts: ${countsText(stats.chainEvents)}`);
-  if (total(stats.identifierReads) > 0) notes.push(`co-players' identifiers read: ${countsText(stats.identifierReads)}`);
-  if (total(stats.healthProbes) > 0) {
-    const probeMs = stats.healthProbeMs.summary();
-    notes.push(`health probes: ${countsText(stats.healthProbes)}, p50 / p95 ${probeMs.p50 ?? "–"} / ${probeMs.p95 ?? "–"} ms`);
-  }
-  if (hosts && total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
-  if (hosts?.unseated && total(hosts.unseated) > 0) findings.push(`seats: ${total(hosts.unseated)} of ${hosts.ghosts} bots without seats from the chain ${JSON.stringify(hosts.unseated)}`);
+  if (total(hosts.failures) > 0) findings.push(`host: ${total(hosts.failures)} of ${hosts.processes} truapi-host processes failed`);
   if (stats.linksUp < stats.links) findings.push(`signalling: ${stats.links - stats.linksUp} of ${stats.links} links not up when the game ended`);
   if (submitTotal > 0 && submitFailures / submitTotal > thresholds.maxSubmitFailureRate) {
     findings.push(`submit: ${submitFailures}/${submitTotal} not accepted`);
@@ -168,9 +140,8 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
   if (lateShards > 0) findings.push(`client: ${lateShards} of ${shardCount} machines started over 1 s late`);
   const inconclusive = clientBound || missingShards > 0 || lateShards > 0;
 
-  const { latency: _latency, submitRtt, subscriptionLifetimeMs, healthProbeMs, acceptedExpiries: _accepted, deliveredUpTo: _deliveredUpTo, ...counts } = stats;
+  const { latency: _latency, submitRtt, subscriptionLifetimeMs, acceptedExpiries: _accepted, deliveredUpTo: _deliveredUpTo, ...counts } = stats;
   return {
-    layer,
     players,
     shards: results.length,
     verdict: findings.length === 0 ? "pass" : inconclusive ? "inconclusive" : "fail",
@@ -183,7 +154,6 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
     latencyMs: latency,
     submitRttMs: submitRtt.summary(),
     subscriptionLifetimeMs: subscriptionLifetimeMs.summary(),
-    healthProbeMs: healthProbeMs.summary(),
     clientLagP99Ms,
     nodes,
     hosts,
@@ -193,7 +163,6 @@ export function summarizeStep(results: SignallingShardResult[], thresholds: Thre
 
 function stepsMarkdown(target: string, steps: StepSummary[]): string {
   const cell = (value: number | null | undefined, digits = 0) => (value === null || value === undefined ? "–" : value.toFixed(digits));
-  const withHosts = steps.some((step) => step.hosts);
   const rows = steps.map((step) => {
     const node = Object.values(step.nodes)[0];
     return [
@@ -204,7 +173,7 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
       cell(step.submitRttMs.p95),
       cell(node?.submitAvgMs, 2),
       cell(node?.cpuCores, 2),
-      ...(withHosts ? [`${cell(step.hosts?.cpuPercentPerGhost, 1)}% / ${cell(step.hosts?.rssMbPerGhost)} MB`] : []),
+      `${cell(step.hosts.cpuPercentPerBot, 1)}% / ${cell(step.hosts.rssMbPerBot)} MB`,
       cell(step.clientLagP99Ms),
       step.findings.join("; ") || "–",
     ].join(" | ");
@@ -218,12 +187,12 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
     "Submit p95 ms",
     "Node submit avg ms",
     "Node CPU cores",
-    ...(withHosts ? ["Host CPU / RSS per ghost"] : []),
+    "Host CPU / RSS per bot",
     "Client lag p99 ms",
     "Findings",
   ];
   return [
-    `### ${steps[0].layer === "host" ? "Host" : "Signalling"} load on ${target}`,
+    `### Phone messages on ${target}`,
     "",
     `Highest passing player count: **${passing.length > 0 ? Math.max(...passing) : "none"}**`,
     "",
@@ -296,50 +265,6 @@ function processingMarkdown({ shuffle, playerProcess, heaviestStep }: GameProces
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const BURST_HEADER = ["| Burst | Succeeded | In time | Inclusion p50 / p95 / max ms | Burst length | Blocks |", "|---|---|---|---|---|---|"];
-const phaseRow = (name: string, phase: ChainResult["signUp"] | null) =>
-  phase
-    ? `| ${name} | ${phase.ok}/${phase.submitted} | ${phase.inTime} | ${phase.inclusionMs.p50 ?? "–"} / ${phase.inclusionMs.p95 ?? "–"} / ${phase.inclusionMs.max ?? "–"} | ${seconds(phase.durationMs)} | ${phase.firstBlock ?? "–"}–${phase.lastBlock ?? "–"} |`
-    : `| ${name} | skipped | | | | |`;
-
-function claimLines(claim: ClaimResult): string[] {
-  return [
-    `Credits: ${claim.claimable} of ${claim.awarded} claimable on Asset Hub ${seconds(claim.claimableAfterMs)} after the reports, into collections ${claim.collections.join(", ") || "–"}; ${claim.claimed} claimed on chain once every player was done.`,
-    ...(claim.playerMs
-      ? [`A player's claims, one at a time: all done in ${[claim.playerMs.p50, claim.playerMs.p95, claim.playerMs.max].map((ms) => (ms === null ? "–" : seconds(ms))).join(" / ")} (p50 / p95 / max).`]
-      : []),
-    "",
-  ];
-}
-
-/** What a claim step left undone. */
-export function claimFindings(claim: ClaimResult): string[] {
-  const findings: string[] = [];
-  if (claim.awarded === 0) findings.push("claim: the players have no unclaimed credits of the game");
-  if (claim.claimable < claim.awarded) {
-    findings.push(`claim: ${claim.awarded - claim.claimable} of ${claim.awarded} credits not claimable after ${Math.round(claim.claimableAfterMs / 1000)} s`);
-  }
-  if (claim.collections.length === 0) findings.push("claim: no claimable collection on Asset Hub");
-  if (claim.burst && claim.claimed < claim.claimable) findings.push(`claim: ${claim.claimable - claim.claimed} of ${claim.claimable} credits not claimed on chain`);
-  for (const [failure, count] of Object.entries(claim.burst?.failures ?? {})) findings.push(`claim ${failure}: ${count}`);
-  return findings;
-}
-
-/** The `load claim` report as Markdown: its findings, the NFT claim burst row and the credits lines. */
-export function claimMarkdown(claim: ClaimResult, players: number, gameIndex: number, target: string): string {
-  const findings = claimFindings(claim);
-  return [
-    `### NFT claims of game ${gameIndex} for ${players} players on ${target}`,
-    "",
-    findings.length > 0 ? findings.map((finding) => `- ${finding}`).join("\n") : "- every claim was in",
-    "",
-    ...BURST_HEADER,
-    phaseRow("NFT claim", claim.burst),
-    "",
-    ...claimLines(claim),
-  ].join("\n");
-}
-
 /** What the chain shows of the lite bots' game, as Markdown lines. */
 function outcomeLines(outcomes: GameOutcomes, players: number): string[] {
   const count = (value: number | null) => value ?? "–";
@@ -354,38 +279,16 @@ function outcomeLines(outcomes: GameOutcomes, players: number): string[] {
   ];
 }
 
-/** One chain game's result: the timeline of its phases, the transaction bursts or what the lite bots did, the People blocks of each phase. */
+/** One chain game's result: the timeline of its phases, what the bots did, the People blocks of each phase. */
 export function chainMarkdown(result: ChainResult): string {
   const durations = result.timeline.slice(1).map((entry, i) => `${result.timeline[i].state} ${seconds(entry.at - result.timeline[i].at)}`);
   return [
     `### Chain game with ${result.players} players on ${result.target}: ${result.verdict}`,
     "",
-    ...(result.plan
-      ? [
-          `Target: game ${result.plan.index ?? "next"}, plays at ${iso(result.plan.playsAt)}, registration ends ${iso(result.plan.registrationEnds)}; the run needed ${Math.round(result.plan.neededMs / 1000)} s before it.`,
-          "",
-        ]
-      : []),
     result.findings.length > 0 ? result.findings.map((finding) => `- ${finding}`).join("\n") : "- every sign-up, report and claim was in",
     "",
     ...(result.capacity.length > 0 ? [`**Capacity:** ${result.capacity.join("; ")}.`, ""] : []),
-    ...(result.signUp || result.report
-      ? [...BURST_HEADER, phaseRow("sign-up", result.signUp), phaseRow("report", result.report), ...(result.claim ? [phaseRow("NFT claim", result.claim.burst)] : []), ""]
-      : []),
-    ...(result.claim ? claimLines(result.claim) : []),
-    ...(result.outcomes ? outcomeLines(result.outcomes, result.players) : []),
-    ...(result.draw
-      ? [
-          `Prize draw entries: ${result.draw.entries} sign-ups entered, the others didn't ${JSON.stringify(result.draw.skips)} (\`not-member-yet\`: the game can't make the player a member, so the app leaves the ticket out).`,
-          ...(result.draw.outcome
-            ? [
-                `Prize draw: ${result.draw.outcome.draws} draws, ${result.draw.outcome.tickets} bot tickets, ${result.draw.outcome.winners.length} bot wins, ${result.draw.outcome.claimCount} prizes claimed (claim p50 / p95 / max ${result.draw.outcome.claimMs.p50 ?? "–"} / ${result.draw.outcome.claimMs.p95 ?? "–"} / ${result.draw.outcome.claimMs.max ?? "–"} ms, failures ${JSON.stringify(result.draw.outcome.claimFailures)}); the winners own ${result.draw.outcome.prizeBalance} of the prize assets.`,
-                `Winners: ${result.draw.outcome.winners.join(", ") || "–"}`,
-              ]
-            : []),
-          "",
-        ]
-      : []),
+    ...outcomeLines(result.outcomes, result.players),
     `Phases: ${durations.join(" → ") || "–"}`,
     "",
     ...phasesMarkdown(summarizePhases(result)),
@@ -395,11 +298,8 @@ export function chainMarkdown(result: ChainResult): string {
   ].join("\n");
 }
 
-/** The sections a host shard result carries for lite bots: src/phone/stats.ts `PhoneStats` and src/phone/payoff.ts's per-bot results summed. */
-interface PhoneSections {
-  phones?: CountSection;
-  payoff?: CountSection;
-}
+/** A phone machine's result as JSON: its `PhoneStats` and payoff sections sum field by field. */
+type PhonesShardJson = Omit<PhonesShardResult, "phones" | "payoff"> & { phones: CountSection; payoff: CountSection };
 
 /** A `load signup` machine's result: its bots' Register taps, summed. */
 interface SignUpShardResult {
@@ -447,38 +347,32 @@ export function phonesMarkdown(target: string, summary: PhonesSummary): string {
 
 /**
  * Merges every result file in `dir` into `summary.json` and `summary.md`; returns the markdown.
- * Signalling and host shard results make a step each; lite bots' sign-up and phone sections are
+ * The phone machines' messages are judged against `thresholds`; the sign-up and phone sections are
  * summed over machines and shown with the chain's read of the same game.
  */
 export async function writeSummary(dir: string, thresholds: Thresholds): Promise<string> {
   const files = await readdir(dir);
   const readJson = async <T>(file: string) => JSON.parse(await readFile(join(dir, file), "utf8")) as T;
-  const byStep = new Map<string, Array<SignallingShardResult & PhoneSections>>();
-  for (const file of files.filter((name) => /^(signalling|host)\.n\d+\.shard\d+\.json$/.test(name))) {
-    const result = await readJson<SignallingShardResult & PhoneSections>(file);
-    const key = `${result.layer}/${result.players}`;
-    byStep.set(key, [...(byStep.get(key) ?? []), result]);
+  const byPlayers = new Map<number, PhonesShardJson[]>();
+  for (const file of files.filter((name) => /^host\.n\d+\.shard\d+\.json$/.test(name))) {
+    const result = await readJson<PhonesShardJson>(file);
+    byPlayers.set(result.players, [...(byPlayers.get(result.players) ?? []), result]);
   }
   const signUps = await Promise.all(files.filter((name) => /^signup\.n\d+\.shard\d+\.json$/.test(name)).map((file) => readJson<SignUpShardResult>(file)));
   const chains = await Promise.all(files.filter((name) => /^chain\.n\d+\.json$/.test(name)).map((file) => readJson<ChainResult>(file)));
-  const target = byStep.values().next().value?.[0].target ?? signUps[0]?.target ?? chains[0]?.target;
-  if (target === undefined) throw new Error(`no signalling, host, sign-up or chain results in ${dir}`);
+  const target = byPlayers.values().next().value?.[0].target ?? signUps[0]?.target ?? chains[0]?.target;
+  if (target === undefined) throw new Error(`no phone, sign-up or chain results in ${dir}`);
 
-  const steps = [...byStep.values()].sort((a, b) => a[0].players - b[0].players).map((results) => summarizeStep(results, thresholds));
-  const stepsText = (["signalling", "host"] as const)
-    .map((layer) => steps.filter((step) => step.layer === layer))
-    .filter((layerSteps) => layerSteps.length > 0)
-    .map((layerSteps) => {
-      const withVideo = layerSteps.flatMap((step) => (step.video ? [{ players: step.players, video: step.video }] : []));
-      return [stepsMarkdown(target, layerSteps), ...(withVideo.length > 0 ? [videoMarkdown(target, withVideo)] : [])].join("\n");
-    });
+  const steps = [...byPlayers.values()].sort((a, b) => a[0].players - b[0].players).map((results) => summarizeStep(results as unknown as PhonesShardResult[], thresholds));
+  const withVideo = steps.flatMap((step) => (step.video ? [{ players: step.players, video: step.video }] : []));
+  const stepsText = steps.length > 0 ? [stepsMarkdown(target, steps), ...(withVideo.length > 0 ? [videoMarkdown(target, withVideo)] : [])] : [];
 
-  const hostResults = [...byStep.values()].flat().filter((result) => result.phones || result.payoff);
-  const phoneCounts = [...new Set([...signUps.map((result) => result.players), ...hostResults.map((result) => result.players), ...chains.filter((chain) => chain.outcomes).map((chain) => chain.players)])];
+  const hostResults = [...byPlayers.values()].flat();
+  const phoneCounts = [...new Set([...signUps.map((result) => result.players), ...hostResults.map((result) => result.players), ...chains.map((chain) => chain.players)])];
   const phones = phoneCounts.sort((a, b) => a - b).map((players): PhonesSummary => {
     const machineSignUps = signUps.filter((result) => result.players === players);
     const hosts = hostResults.filter((result) => result.players === players);
-    const sum = (sections: Array<CountSection | undefined>) => (sections.some(Boolean) ? sumSections(sections.filter((section) => section !== undefined)) : null);
+    const sum = (sections: CountSection[]) => (sections.length > 0 ? sumSections(sections) : null);
     return {
       players,
       signUpMachines: machineSignUps.length,
