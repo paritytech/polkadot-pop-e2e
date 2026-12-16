@@ -22,13 +22,13 @@ import { assertChainHealthy } from "../lib/chain-cascade.js";
 import { createTestAccount } from "../lib/signer.js";
 import { createFreshSr25519Account, fundAccount, type FreshAccount } from "../lib/fork-account.js";
 import {
-  assertSudoKey,
   prepareGameWithDraw,
   readPhases,
   restorePhases,
   type GameInfo,
   type GamePhases,
 } from "../lib/game-fork.js";
+import { assertSudoKey } from "../lib/sudo.js";
 import { getNetworkConfig } from "../config/networks.js";
 
 /**
