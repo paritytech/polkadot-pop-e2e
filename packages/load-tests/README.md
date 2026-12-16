@@ -27,7 +27,7 @@ A game run has five parts:
 - **`signup · machine N`**, one per `bots_per_machine` bots, starts each bot's truapi-host at a tap time spread uniformly over the `signup_window` before the registration ends; the app binds the bot's game account to its lite person, links its name and signs it up, as a phone does (`load signup`).
 - **`phones · machine N`** waits until its bots are signed up to the plan's game, so bots another run signed up to an earlier game don't take it there, then starts each bot's truapi-host at the game's alarm, 60 s before it, and runs the game, its report and the payoff (`load host`, see [Phones](#phones)).
 - **`chain`** signs nothing: it follows the game's blocks and reads from the chain what the bots did (`load chain`, see [Reading the results](#reading-the-results)). When it fails, it cancels the rest of the run; a run that `plan` or `wait` refused stays failed.
-- **`summary`** merges every machine's result: the messages table, and one section with the bots' sign-up taps, what their apps saw in the game and after it, and the chain's read of the same game. When individuality-apps' latest successful `Deploy main` ran another commit than the pin, it notes that the bots ran an app other than the deployed one.
+- **`summary`** merges every machine's result: the messages table, and one section with the bots' sign-up taps, what their apps saw in the game and after it, and the chain's read of the same game. It notes when the network serves an app commit other than the pin: previewnet serves individuality-apps' latest `Deploy main`, paseo-next-v2's `dim2.paseo` its latest daily `Release`.
 
 Two limits outside the test decide what a run can show:
 

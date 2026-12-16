@@ -339,17 +339,20 @@ jobs:
           if compgen -G "load-results/*.json" >/dev/null; then
             pnpm --silent --filter @pop-e2e/load-tests load summary --out "$RESULTS"
           fi
-      # The bots run the app at the workspace's pin; a deploy of another commit plays a different app.
-      - name: Note when deployed main differs from the pin
+      # The bots run the app at the workspace's pin. Previewnet serves each main deploy; paseo-next-v2's
+      # dim2.paseo serves the daily release, which promotes what main deployed.
+      - name: Note when the network serves another app commit than the pin
         env:
           GH_TOKEN: ${{ github.token }}
+          NETWORK: ${{ inputs.network }}
         run: |
           pinned=$(node -e 'console.log(require("./package.json").pnpm.overrides["@jollity/protocol"].match(/#([0-9a-f]{40})/)[1])')
-          deployed=$(gh api "repos/paritytech/individuality-apps/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" \
-            --jq '.workflow_runs[0] | select(.name == "Deploy main") | "\(.head_sha) \(.html_url)"' 2>/dev/null) || exit 0
-          read -r sha url <<< "$deployed"
-          if [ -n "${sha:-}" ] && [ "$sha" != "$pinned" ]; then
-            echo "> **Note:** deployed main is individuality-apps ${sha:0:8} ([Deploy main]($url)); the bots used the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$NETWORK" = "previewnet" ]; then workflow=deploy.yml; title="Deploy main"; else workflow=release.yml; title="Release"; fi
+          served=$(gh api "repos/paritytech/individuality-apps/actions/workflows/$workflow/runs?branch=main&status=success&per_page=20" \
+            --jq "[.workflow_runs[] | select(.display_title | startswith(\"$title\"))][0] | \"\(.head_sha) \(.html_url)\"" 2>/dev/null) || exit 0
+          read -r sha url <<< "$served"
+          if [ -n "${sha:-}" ] && [ "$sha" != "null" ] && [ "$sha" != "$pinned" ]; then
+            echo "> **Note:** $NETWORK serves individuality-apps ${sha:0:8} ([$title]($url)); the bots used the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7
         with:
