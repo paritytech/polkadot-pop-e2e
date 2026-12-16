@@ -57,6 +57,9 @@ let card: CardState = { lost: false };
 let consecutiveLost = 0;
 const wakers = new Set<() => void>();
 const wake = () => wakers.forEach((waker) => waker());
+// The app opens the waiting room only for a registered player, and that status carries no `registered`
+// (lib/game-source.ts `waiting`).
+const registered = () => status.registered === true || status.kind === "waiting";
 
 /** True once `ready()` returns true, checked on every status and chain card change; false at `until`. */
 function waitFor(ready: () => boolean, until: number): Promise<boolean> {
@@ -109,14 +112,14 @@ const screen = () =>
 if (!(await waitFor(() => status.kind !== "loading", startTime + OPEN_MS))) finish("failed", new Error(`status still loading after ${OPEN_MS / 1000} s`));
 result.durations.open = Date.now() - startTime;
 // A registration seen at the best block shows as scheduled until a finalized read has it (lib/game-source.ts `pendingRegistration`).
-await waitFor(() => status.kind === "registration" || status.registered === true, startTime + OPEN_MS);
-if (status.registered) finish("already-registered");
+await waitFor(() => status.kind === "registration" || registered(), startTime + OPEN_MS);
+if (registered()) finish("already-registered");
 if (status.kind !== "registration") finish("not-open", new Error(`home shows ${status.kind} after ${OPEN_MS / 1000} s`));
 
 // The person taps the Register button once app/page.tsx:309-385 draws it: `homeScreen` returns "register"
 // and `registerButton` shows it, whatever the seat; the app's attempt loop binds a seat not yet ready
 // (lib/home-screen.ts:128, lib/registration/register-button.ts).
-const signUpOver = () => status.kind !== "registration" || status.registered === true;
+const signUpOver = () => status.kind !== "registration" || registered();
 const tapReady = () => {
   const shown = screen();
   if (shown.kind === "unfunded") return true;
@@ -124,7 +127,7 @@ const tapReady = () => {
 };
 await waitFor(() => tapReady() || signUpOver(), plan.endAt);
 result.seatPath = status.seat?.path ?? "unread";
-if (status.registered) finish("already-registered");
+if (registered()) finish("already-registered");
 if (status.kind !== "registration") finish(card.lost ? "chain-lost" : "closed");
 if (!tapReady()) finish(card.lost ? "chain-lost" : "timeout", new Error(`no Register button by the end: screen ${screen().kind}, signup ${status.signup ?? "idle"}`));
 // The unfunded screen draws no Register button: the person sees "Top up to play" (app/page.tsx:309-340).
@@ -142,7 +145,7 @@ source.register!().catch((error: unknown) => {
 // (individuality-sign-up signup-retry.ts `done`).
 const attemptOver = () => {
   const phase = status.signup ?? "idle";
-  return status.kind !== "registration" || (status.registered === true && phase === "idle") || outcomeOfPhase(phase) !== undefined;
+  return status.kind !== "registration" || (registered() && phase === "idle") || outcomeOfPhase(phase) !== undefined;
 };
 const over = await waitFor(() => rejection !== undefined || attemptOver(), plan.endAt);
 result.durations.signUp = Date.now() - tapTime;
@@ -152,7 +155,7 @@ if (!over) {
   source.cancelRegister?.();
   finish("timeout", new Error(`sign-up unfinished at the end: signup ${status.signup ?? "idle"}`));
 }
-if (status.registered) {
+if (registered()) {
   await sleep(Math.min(AFTER_REGISTRATION_MS, Math.max(0, plan.endAt - Date.now())));
   finish("registered");
 }
