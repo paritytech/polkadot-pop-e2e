@@ -3,8 +3,6 @@
 /** What one bot's host runs: written by the runner, read by `signup-ghost.ts`. */
 export interface SignUpGhostPlan {
   bot: number;
-  /** The longest the person looks at a seat still being prepared before tapping all the same. */
-  seatWaitMs: number;
   /** Wall-clock end of the sign-up, after which the phone records what it has and closes. */
   endAt: number;
   resultPath: string;
@@ -34,7 +32,8 @@ export interface SignUpGhostResult {
   outcome: SignUpOutcome;
   /** The app's seat path at the tap, or "unread". */
   seatPath: string;
-  durations: { open?: number; seat?: number; signUp?: number };
+  /** From the first status to the tap: the wait for the Register button. */
+  durations: { open?: number; tap?: number; signUp?: number };
   errorClass?: string;
   error?: string;
 }

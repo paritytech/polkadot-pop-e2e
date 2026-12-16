@@ -29,7 +29,7 @@ describe("planTaps", () => {
 describe("tallySignUps", () => {
   it("counts a bot without a result as failed, with its exit", () => {
     const counts = tallySignUps([
-      { outcome: "registered", seatPath: "free", durations: { open: 900, seat: 3_000, signUp: 12_000 } },
+      { outcome: "registered", seatPath: "free", durations: { open: 900, tap: 3_000, signUp: 12_000 } },
       { outcome: "unfunded", seatPath: "unfunded", durations: { open: 800 } },
       { exit: "signal SIGKILL" },
     ]);

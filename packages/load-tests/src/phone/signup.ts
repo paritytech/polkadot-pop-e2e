@@ -1,7 +1,7 @@
 // The sign-up job: each bot of this machine opens the app in its own truapi-host at a tap time in the
 // game's registration and taps Register as a person would (signup-ghost.ts).
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,6 +12,7 @@ import { shardBots, type Shard } from "../host.js";
 import { bump } from "../stats.js";
 import { APP_NETWORKS, connectPeople, type Target } from "../target.js";
 import { iso, sleepUntil, withTimeout } from "../time.js";
+import { APP_ROOT, requireAppCheckout } from "./app.js";
 import type { SignUpGhostPlan, SignUpGhostResult } from "./signup-outcome.js";
 
 export interface SignUpOptions {
@@ -68,12 +69,8 @@ export interface SignUpRun {
 }
 
 const SCRIPT = resolve(import.meta.dirname, "signup-ghost.ts");
-/** The app checkout `app/prepare.sh` makes, as `appModule` reads it. */
-const APP_ROOT = process.env.APP_ROOT ?? resolve(import.meta.dirname, "../../.app");
 /** How long a sign-up may go on past the registration's end: the app's 45 s after the wire, then finality. */
 const AFTER_CLOSE_MS = 90_000;
-/** The bind's 120 s deadline (individuality-sign-up free-seat.ts) and a margin. */
-const SEAT_WAIT_MS = 150_000;
 const EXIT_GRACE_MS = 30_000;
 const LATE_START_MS = 5_000;
 /** The earliest a tap goes out after the plan: a host's start and the app's first reads. */
@@ -148,7 +145,7 @@ export function signUpMarkdown(run: SignUpRun): string {
 /** Signs this machine's bots up to the run's game, each from its own host at its tap time, and writes the shard result. */
 export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   const { target, shard } = options;
-  if (!existsSync(join(APP_ROOT, "apps/jollity-app/lib/game-source.ts"))) throw new Error(`no app checkout at ${APP_ROOT}: run packages/load-tests/app/prepare.sh`);
+  requireAppCheckout();
   const offsets = shardBots(options.players, shard);
   if (offsets.length === 0) throw new Error(`machine ${shard.index} has no bots: ${options.players} bots for ${shard.count} machines`);
 
@@ -176,7 +173,7 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
     await sleepUntil(tapAt);
     while (running.size >= options.concurrency) await Promise.race(running);
     if (Date.now() - tapAt > LATE_START_MS) lateStarts += 1;
-    const outcome = startBot(options, bot, { seatWaitMs: SEAT_WAIT_MS, endAt, workDir, planDir });
+    const outcome = startBot(options, bot, { endAt, workDir, planDir });
     const slot = outcome.then(() => void running.delete(slot));
     running.add(slot);
     outcomes.push(outcome);
@@ -184,8 +181,8 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   const results = await Promise.all(outcomes);
   const openToTapMs = new Histogram();
   for (const result of results) {
-    if ("exit" in result || result.durations.seat === undefined) continue;
-    openToTapMs.add((result.durations.open ?? 0) + result.durations.seat);
+    if ("exit" in result || result.durations.tap === undefined) continue;
+    openToTapMs.add((result.durations.open ?? 0) + result.durations.tap);
   }
   const result: SignUpShardResult = { layer: "signup", target: target.label, players: options.players, shard, signUp: tallySignUps(results) };
   await writeFile(join(options.outDir, `signup.n${options.players}.shard${shard.index}.json`), JSON.stringify(result));
@@ -196,12 +193,12 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
 async function startBot(
   options: SignUpOptions,
   bot: number,
-  run: { seatWaitMs: number; endAt: number; workDir: string; planDir: string },
+  run: { endAt: number; workDir: string; planDir: string },
 ): Promise<SignUpGhostResult | { exit: string }> {
   const name = `bot${bot}`;
   const resultPath = join(run.workDir, `${name}.result.json`);
   const planPath = join(run.planDir, `${name}.plan.json`);
-  await writeFile(planPath, JSON.stringify({ bot, seatWaitMs: run.seatWaitMs, endAt: run.endAt, resultPath } satisfies SignUpGhostPlan));
+  await writeFile(planPath, JSON.stringify({ bot, endAt: run.endAt, resultPath } satisfies SignUpGhostPlan));
   const log = createWriteStream(join(run.workDir, `${name}.log`));
   const child = spawn(options.binary, ["signing-host", ...options.stackArgs, "--product-id", options.productId, "--auto-accept", "--script", SCRIPT], {
     env: {

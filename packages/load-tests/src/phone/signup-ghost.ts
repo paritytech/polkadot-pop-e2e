@@ -129,26 +129,25 @@ await waitFor(() => status.kind === "registration" || status.registered === true
 if (status.registered) finish("already-registered");
 if (status.kind !== "registration") finish("not-open", new Error(`home shows ${status.kind} after ${OPEN_MS / 1000} s`));
 
-// The person taps the Register button as app/page.tsx:309-385 draws it, once the seat the app prepares in the
-// background is ready or its route known; a seat still unready at `seatWaitMs` gets the tap all the same.
+// The person taps the Register button once app/page.tsx:309-385 draws it: `homeScreen` says "register"
+// and `registerButton` shows it, whatever the seat; the app's attempt loop binds a seat not yet ready
+// (lib/home-screen.ts:128, lib/registration/register-button.ts).
 const signUpOver = () => status.kind !== "registration" || status.registered === true;
-const seatKnown = () => status.seat !== undefined && (status.seat.ready || status.seat.path !== "free");
-const tapReady = (seatWait: boolean) => {
+const tapReady = () => {
   const shown = screen();
   if (shown.kind === "unfunded") return true;
-  return shown.kind === "register" && registerButton(shown.signup).shown && (!seatWait || seatKnown());
+  return shown.kind === "register" && registerButton(shown.signup).shown;
 };
-await waitFor(() => tapReady(true) || signUpOver(), Math.min(startTime + plan.seatWaitMs, plan.endAt));
-await waitFor(() => tapReady(false) || signUpOver(), plan.endAt);
+await waitFor(() => tapReady() || signUpOver(), plan.endAt);
 result.seatPath = status.seat?.path ?? "unread";
 if (status.registered) finish("already-registered");
 if (status.kind !== "registration") finish(card.lost ? "chain-lost" : "closed");
-if (!tapReady(false)) finish(card.lost ? "chain-lost" : "timeout", new Error(`no Register button by the end: screen ${screen().kind}, signup ${status.signup ?? "idle"}`));
+if (!tapReady()) finish(card.lost ? "chain-lost" : "timeout", new Error(`no Register button by the end: screen ${screen().kind}, signup ${status.signup ?? "idle"}`));
 // The unfunded screen draws no Register button: the person sees "Top up to play" (app/page.tsx:309-340).
 if (screen().kind === "unfunded") finish("unfunded");
 
 const tapTime = Date.now();
-result.durations.seat = tapTime - startTime - result.durations.open;
+result.durations.tap = tapTime - startTime - result.durations.open;
 // The tap as app/page.tsx:246-260 handles it; the source's own retries run inside `register`.
 let rejection: { error: unknown } | undefined;
 source.register!().catch((error: unknown) => {
