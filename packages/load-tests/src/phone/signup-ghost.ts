@@ -58,7 +58,7 @@ let consecutiveLost = 0;
 const wakers = new Set<() => void>();
 const wake = () => wakers.forEach((waker) => waker());
 
-/** True once `ready()` holds, checked on every status and chain card change; false at `until`. */
+/** True once `ready()` returns true, checked on every status and chain card change; false at `until`. */
 function waitFor(ready: () => boolean, until: number): Promise<boolean> {
   if (ready()) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -113,7 +113,7 @@ await waitFor(() => status.kind === "registration" || status.registered === true
 if (status.registered) finish("already-registered");
 if (status.kind !== "registration") finish("not-open", new Error(`home shows ${status.kind} after ${OPEN_MS / 1000} s`));
 
-// The person taps the Register button once app/page.tsx:309-385 draws it: `homeScreen` says "register"
+// The person taps the Register button once app/page.tsx:309-385 draws it: `homeScreen` returns "register"
 // and `registerButton` shows it, whatever the seat; the app's attempt loop binds a seat not yet ready
 // (lib/home-screen.ts:128, lib/registration/register-button.ts).
 const signUpOver = () => status.kind !== "registration" || status.registered === true;

@@ -5,13 +5,13 @@ import { loadClip } from "./clip.js";
 import { linkPath, VideoMesh } from "./mesh.js";
 import { VideoStats } from "./stats.js";
 
-/** Once `condition` holds, polled on the real clock: the links are real werift connections, which fake timers don't drive. */
+/** Once `condition` returns true, polled on the real clock: the links are real werift connections, which fake timers don't drive. */
 async function waitUntil(condition: () => boolean, ms: number): Promise<void> {
   for (const until = Date.now() + ms; !condition() && Date.now() < until; ) await sleep(100);
 }
 
 // When a link stalls, the app starts over from a fresh connection with a new offer. A bot that
-// rejected it left that co-player, a real phone included, without a link for the rest of the game.
+// rejects it leaves that co-player, a real phone included, without a link for the rest of the game.
 describe("VideoMesh", () => {
   it("answers an offer from a co-player's fresh connection and links again", { timeout: 30_000 }, async () => {
     const meshes = new Map<string, VideoMesh>();

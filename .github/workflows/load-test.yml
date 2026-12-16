@@ -56,7 +56,7 @@ permissions:
   contents: read
 
 # Only one run makes a network's lite people at a time. Game runs don't queue: a run's chain job
-# stays on after its game for the outcomes and the summary, which would hold back the next game's
+# stays on after its game for the outcomes and the summary, which would delay the next game's
 # sign-ups.
 concurrency:
   group: load-test-${{ inputs.network }}-${{ inputs.people_only && 'people' || github.run_id }}
@@ -201,7 +201,7 @@ jobs:
           if-no-files-found: ignore
 
   # A run whose chain job stops early has no game for its machines: stop them too. Only the chain
-  # job's own failure: a run the plan or the wait refused stays failed, not cancelled.
+  # job's own failure: a run that failed in plan or wait stays failed, not cancelled.
   cancel:
     name: cancel the run when the chain job fails
     needs: chain
@@ -349,7 +349,7 @@ jobs:
             --jq '.workflow_runs[0] | select(.name == "Deploy main") | "\(.head_sha) \(.html_url)"' 2>/dev/null) || exit 0
           read -r sha url <<< "$deployed"
           if [ -n "${sha:-}" ] && [ "$sha" != "$pinned" ]; then
-            echo "> **Note:** deployed main is individuality-apps ${sha:0:8} ([Deploy main]($url)); the bots ran the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
+            echo "> **Note:** deployed main is individuality-apps ${sha:0:8} ([Deploy main]($url)); the bots used the pinned ${pinned:0:8}." >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7
         with:

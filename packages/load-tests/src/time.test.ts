@@ -7,7 +7,7 @@ describe("retryUntil", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("reads again after failures, backing off, until a read is answered", async () => {
+  it("reads again after failures, backing off, until a read succeeds", async () => {
     let reads = 0;
     const retries: Array<[number, number]> = [];
     const value = retryUntil(
@@ -47,7 +47,7 @@ async function yieldTurns(turns: number): Promise<void> {
 }
 
 // Reads that share one client slow each other down, so each lane is one client: a lane must never
-// run two reads at once, and a run that already failed must not keep loading the node.
+// run two reads at once, and a run that already failed must stop loading the node.
 describe("readInLanes", () => {
   it("reads every item in item order with at most one read per lane at a time", async () => {
     const running = new Map<string, number>();

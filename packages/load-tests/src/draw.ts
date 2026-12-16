@@ -20,7 +20,7 @@ export interface DrawOutcome {
   draws: number;
   /** Bots' tickets over every draw. */
   tickets: number;
-  /** Winning tickets the bots hold. */
+  /** Winning tickets the bots own. */
   wins: number;
   /** Of those, the prizes claimed, by whoever claimed them, when the wait ended. */
   claimed: number;

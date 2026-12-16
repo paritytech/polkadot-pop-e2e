@@ -37,7 +37,7 @@ describe("attestFailure", () => {
     expect(attestFailure("[truapi-host] attest failed: Error: ring member not found\nbacktrace")).toBe("Error: ring member not found");
   });
 
-  // truapi-host opens every run on paseo-next-v2 with this notice, so it can't name the failure.
+  // truapi-host opens every run on paseo-next-v2 with this notice, so it can't identify the failure.
   it("reports the error behind truapi-host's descriptor notice", () => {
     const message = withoutDescriptorNotice(
       "[truapi-host] attest failed: the published paseo-next-v2 stack descriptor (sequence 1794930301) changes the copy this truapi-host ships (sequence 1793615287) and is in use; a later truapi-host release ships it\nError: ring member not found",

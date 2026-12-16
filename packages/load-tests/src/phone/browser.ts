@@ -1,5 +1,5 @@
 // What the phone's WebView gives the app beside the host, which a host script lacks: page
-// storage, the page's location and media queries, held in memory for the one page a bot's app runs.
+// storage, the page's location and media queries, kept in memory for the one page a bot's app runs.
 
 class MemoryStorage {
   private readonly entries = new Map<string, string>();

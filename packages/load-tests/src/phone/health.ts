@@ -78,8 +78,8 @@ const noVisibility = () => () => {};
 /**
  * One page's health card over `source` (lib/use-chain-health-card.ts `useChainHealthCard`): one
  * probe at a time, its result accepted in order, the card's re-check while it is up, and TURN
- * outcomes taken as evidence. A phone page is never hidden. `record` hears every probe this card
- * ran, not the ones it shared.
+ * outcomes taken as evidence. A phone page is never hidden. `record` receives every probe this card
+ * started, not the ones it shared.
  */
 export class PhoneHealth {
   private card: CardState = { lost: false };

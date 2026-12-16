@@ -154,7 +154,7 @@ describe("collectablesPerson", () => {
     person.stop();
   });
 
-  it("presses Continue on a screen with nothing to collect, and says why", async () => {
+  it("presses Continue on a screen with nothing to collect, and records the reason", async () => {
     const { host, sent, show } = collectablesHost(CHEST);
     const person = collectablesPerson(host);
     show({ notice: { nothing: "no-identity" }, action: "continue" });
@@ -165,7 +165,7 @@ describe("collectablesPerson", () => {
   });
 });
 
-/** A draw screen host that shows `views` in turn as the test asks, and keeps the deps it was built with. */
+/** A draw screen host that shows `views` in turn as the test requests, and stores the deps it was built with. */
 function drawHost() {
   const sent: string[] = [];
   const listeners = new Set<() => void>();

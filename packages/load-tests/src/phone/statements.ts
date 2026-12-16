@@ -35,7 +35,7 @@ export interface HostStatementStore {
   subscribe(request: { request: { tag: string; value: string[] } }): { subscribe(observer: HostObserver): unknown };
 }
 
-/** What the counts need of a bot's room: its delivery counter, and whom its topics reach. */
+/** What the counts need of a bot's room: its delivery counter, and whom its topics address. */
 export interface StatementMeter {
   stats: SignallingStats;
   counter: DeliveryCounter;

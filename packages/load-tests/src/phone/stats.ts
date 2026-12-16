@@ -32,7 +32,7 @@ export class PhoneStats {
   taps: Record<string, number> = {};
   /** The verdicts filed, by verdict and what the bot's mesh saw of the co-player. */
   votes: Record<string, number> = {};
-  /** Phones whose app opened but whose meter on the app's statement store recorded no subscription. */
+  /** Phones whose room opened links but whose meter on the app's statement store recorded no subscription. */
   unmetered = 0;
   /** Phones that ended on an error, by message, or were cut off at the leave before they finished. */
   errors: Record<string, number> = {};

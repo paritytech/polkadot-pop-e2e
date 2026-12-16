@@ -42,7 +42,7 @@ export function parseBotSplit(options: { turnBots?: string; relayBots?: string; 
   const relayBots = options.relay ? Infinity : options.relayBots === undefined ? 0 : nonNegativeInteger("relay-bots", options.relayBots);
   if (relayBots > turnBots) {
     const relayOnly = options.relay ? "--relay makes every bot relay-only" : `--relay-bots ${relayBots} makes ${relayBots} bots relay-only`;
-    throw new Error(`${relayOnly}, but --turn-bots ${turnBots} gives TURN to fewer: a relay-only bot without TURN can't connect`);
+    throw new Error(`${relayOnly}, but --turn-bots ${turnBots} enables TURN for fewer: a relay-only bot without TURN can't connect`);
   }
   return { turnBots, relayBots };
 }

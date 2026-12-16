@@ -64,8 +64,8 @@ export interface PhoneRoom {
 
 /**
  * The room as a phone opens it: a `SignallingBot` whose statements are counted where the app's
- * transport puts them, on the statement store of the truapi client the app's own copy of
- * `@parity/product-sdk-host` holds (a second copy would hold a client the app never uses).
+ * transport puts them, on the statement store of the truapi client in the app's own copy of
+ * `@parity/product-sdk-host` (a second copy would create a client the app never uses).
  */
 export async function openSignallingRoom(options: BotOptions): Promise<PhoneRoom> {
   const bot = new SignallingBot(options);
@@ -137,7 +137,7 @@ interface ConfirmInput {
 /** `WaitingNetworkCheckResult` of lib/webrtc/waiting-network-check.ts. */
 type WaitingCheckResult = "pass" | "blocked" | "runtime-stalled" | "inconclusive" | "unsupported" | "cancelled";
 
-/** The `RTCIceServer`s the app's ICE list holds. */
+/** The `RTCIceServer`s in the app's ICE list. */
 type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
 /** The app's modules a phone's game runs on. */
@@ -277,7 +277,7 @@ const MESH_SWITCH_STEP_MS = 250;
 
 const isGhost = (id: PlayerId) => id.startsWith("ghost:");
 
-/** A TURN outcome as a count key: how it came or why it failed, and what asked for it. */
+/** A TURN outcome as a count key: how it came or why it failed, and what requested it. */
 function turnOutcomeKey(outcome: TurnOutcome): string {
   const source = outcome.source ? ` (${outcome.source})` : "";
   if (outcome.received !== "false") return `${outcome.received}${source}`;
@@ -296,10 +296,10 @@ interface GameEnd {
 }
 
 /**
- * The bot's phone from the alarm's open until `leaveAt`: the home screen opens, probes its host's
- * chain, warms TURN and, once the host answers and the waiting room's network check is done,
- * hands over to the game; the game screen plays the game with the bot's mesh and the person's
- * taps, and files the report; then the payoff runs. Returns the payoff's counts, if it ran.
+ * Plays the bot's phone from the alarm's open until `leaveAt` and returns the payoff's counts, or
+ * undefined when the payoff didn't start: the home screen opens, probes its host's chain, warms TURN
+ * and, once the host answers and the waiting room's network check is done, hands over to the game;
+ * the game screen plays the game with the bot's mesh and the person's taps and files the report.
  */
 export async function playPhone(setup: PhoneSetup): Promise<PayoffResult | undefined> {
   const { phones, leaveAt } = setup;
@@ -560,7 +560,7 @@ export class PhoneGame {
   }
 
   /**
-   * The stored books' read once the view names the game (game-session.ts:735-810): released after
+   * The stored books' read once the live view resolves (game-session.ts:735-810): released after
    * 3 s; each attempt has 3 s before the next starts on a doubling wait, and the first that answers wins.
    */
   private restoreVotes(view: LiveGameView): void {
@@ -829,7 +829,7 @@ export class PhoneGame {
     }
     const voted = app.roundVote.voteForRound(this.books, this.evidence.intakeClosed, { turn: turnKey, round: snapshot.round, id, verdict: "person" }, this.world(view));
     if (!voted.accepted) {
-      bump(setup.phones.taps, "refused");
+      bump(setup.phones.taps, "rejected");
       return;
     }
     this.books = voted.books;

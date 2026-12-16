@@ -20,7 +20,7 @@ function rowsApi(games: Record<string, string>, rows: Record<string, unknown[]>)
 }
 
 describe("readSignUps", () => {
-  // previewnet's runtime keeps `registration`, paseo-next-v2's `registered`.
+  // previewnet's runtime stores `registration`, paseo-next-v2's `registered`.
   it("counts the bots signed up on either runtime's row", async () => {
     const rows = [{ registered: true }, { registration: { type: "Registered" } }, { registration: { type: "Unregistered" } }, { registered: false }, undefined];
     expect(await readSignUps(rowsApi({}, { best: rows }), [player, otherPlayer, player, otherPlayer, player])).toBe(2);

@@ -75,7 +75,7 @@ export interface ReportDesk {
   view: LiveGameView;
   /** The app's report decisions. */
   app: Pick<AppLib, "outbox" | "retry" | "roster" | "missed" | "chainClock" | "bridge" | "votes">;
-  /** The outbox the session shares, holding the handover probe's lost host and the saved votes. */
+  /** The outbox the session shares, containing the handover probe's lost host and the saved votes. */
   outbox: { state: OutboxState };
   /** The verdict per co-player the confirm tiles show, which the report files. */
   verdictOf: (id: PlayerId) => Vote | undefined;
@@ -91,7 +91,7 @@ export interface ReportDesk {
  * Files the report of a confirm stage that is open and settled, as a phone nobody touches does:
  * the auto-confirm fires 7 s after every verdict is in, or by the last call 3 s before
  * `report_ends`, and each failed attempt is retried while the window is open. Once the window
- * closed without the report, `reportStatus` says where the phone goes.
+ * closed without the report, `reportStatus` decides where the phone goes.
  */
 export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
   const { source, view, app, stats, signal } = desk;
@@ -210,7 +210,7 @@ export async function fileReport(desk: ReportDesk): Promise<ReportEnd> {
     if (submitted === "sent") return finish("sent");
     // The chain closed the report window: the app's window reads closed and its handover polls at once (game-session.ts:2145-2151,2173,2189).
     if (submitted === "chain-closed") return handover();
-    // A failure, or no way to submit, leaves the confirm stage up until the window closes; then the chain says where to go.
+    // A failure, or no way to submit, leaves the confirm stage up until the window closes; then the report status decides where to go.
     while (!signal.aborted && windowOpen()) await sleep(Math.max(0, (timing.reportEnds - source.nowSeconds()) * 1000) + 100);
     return handover();
   };

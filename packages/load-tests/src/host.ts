@@ -89,7 +89,7 @@ export interface PhoneRun {
   firstBot: number;
   players: number;
   shard: Shard;
-  /** The game the bots are signed up to, as the chain holds it. */
+  /** The game the bots are signed up to, as read from the chain. */
   game: PalletGame;
   /** How long each phone stays after the game's play for its report and payoff. */
   stayMs: number;

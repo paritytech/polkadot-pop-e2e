@@ -60,7 +60,7 @@ export interface ChainResult {
   outcomes: GameOutcomes;
 }
 
-/** How long the run reads chain time again, reconnecting, before it gives up on the node. */
+/** How long the run reads chain time again, reconnecting, before the read fails the run. */
 const CHAIN_TIME_WAIT_MS = 600_000;
 
 /** How long one read of every bot's row may take. */
@@ -74,7 +74,7 @@ export interface GameOutcomes {
   signedUp: number | null;
   /** Bots whose report counted at the last block read while the game took reports; null when not read. */
   reported: number | null;
-  /** Bots whose `Score.Participants` names the game as their last attended one after it ended; null when not read. */
+  /** Bots whose `Score.Participants` entry lists the game as their last attended one after it ended; null when not read. */
   attended: number | null;
   /** Null for a game without a prize draw, or when not read. */
   draw: DrawOutcome | null;
@@ -215,8 +215,8 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
     const untilGame = game.game_date * 1000 - (await chainNow());
     await waitFor((state) => state.startsWith("Reporting") || state === "None" || state.startsWith("Cancelling"), Math.max(0, untilGame) + 600_000, "Reporting");
     const lastState = timeline.at(-1)!.state;
-    const reachedReporting = lastState.startsWith("Reporting");
-    if (!reachedReporting) {
+    const inReporting = lastState.startsWith("Reporting");
+    if (!inReporting) {
       findings.push(`shuffle: the game went to ${lastState} instead of Reporting`);
     } else {
       const untilReportEnd = Math.max(0, game.report_ends * 1000 - (await chainNow()));
@@ -234,7 +234,7 @@ export async function runChain(run: ChainRun): Promise<ChainResult> {
         findings.push(`player processing: ${(error as Error).message}`);
       }
     }
-    if (reachedReporting && timeline.at(-1)!.state === "None") {
+    if (inReporting && timeline.at(-1)!.state === "None") {
       // The bots claim their prizes and NFTs after the game, so these reads wait for them to.
       const [attended, drawOutcome, credits] = await Promise.allSettled([
         readAttended(api, players, game.index),

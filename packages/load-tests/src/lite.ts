@@ -105,7 +105,7 @@ const ATTESTS_PER_MINUTE = 4.5;
  * stack's identity backend (DUB), which attests the identity account, registers its lite
  * username and waits until the lite key is a ring member. Bots that are lite people already are
  * skipped, so a rerun, also of an interrupted run, attests only the rest. `concurrency` attests
- * run at once; then the chain is read until every bot not refused is in a ring root.
+ * run at once; then the chain is read until every bot not rejected is in a ring root.
  */
 export async function provisionLitePeople(
   target: Target,

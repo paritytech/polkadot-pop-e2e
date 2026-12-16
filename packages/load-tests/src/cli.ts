@@ -173,7 +173,7 @@ async function printSummary(text: string): Promise<void> {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 }
 
-/** A command that stops says why on the run's page. */
+/** Appends a failed section, `title` and `error`'s message, to the run's step summary when `GITHUB_STEP_SUMMARY` is set. */
 async function summarizeFailure(title: string, error: Error): Promise<void> {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `### ${title}: fail\n\n- ${error.message}\n`);
 }

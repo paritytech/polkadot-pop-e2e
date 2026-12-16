@@ -60,7 +60,7 @@ describe("LinkRecovery", () => {
     ]);
   });
 
-  it("gives an unanswered offer 30 s before it offers again", () => {
+  it("waits 30 s on an unanswered offer before it offers again", () => {
     const { recovery, actions } = supervise(true);
     recovery.heard("peer");
     recovery.offerSent("peer");
@@ -71,7 +71,7 @@ describe("LinkRecovery", () => {
     expect(actions).toEqual([["offer", 30]]);
   });
 
-  it("leaves a link whose offer it answered to the offering side", () => {
+  it("leaves a link to the offering side once it accepted that side's offer", () => {
     const { recovery, actions } = supervise(false);
     recovery.heard("peer");
     recovery.descriptionApplied("peer");

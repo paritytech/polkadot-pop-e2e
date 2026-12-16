@@ -1,5 +1,5 @@
 // Loads every app module and package export the harness uses (phone/app-exports.ts) from the
-// checkout `app/prepare.sh` made, and fails naming each missing one. Run with Bun, as truapi-host
+// checkout `app/prepare.sh` made, and fails listing each missing one. Run with Bun, as truapi-host
 // runs the phones: `bun src/app-check.ts`.
 import { appModule, appPackage } from "./phone/app.js";
 import { APP_EXPORTS, APP_PACKAGE_EXPORTS, missingExports, type AppModulePath, type AppPackage } from "./phone/app-exports.js";

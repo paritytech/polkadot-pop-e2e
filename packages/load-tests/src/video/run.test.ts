@@ -17,9 +17,9 @@ describe("bot split", () => {
 
   it("rejects relay-only bots without TURN, --relay with --relay-bots, and counts that aren't whole numbers", () => {
     expect(() => parseBotSplit({ turnBots: "2", relayBots: "3", relay: false })).toThrow(
-      "--relay-bots 3 makes 3 bots relay-only, but --turn-bots 2 gives TURN to fewer: a relay-only bot without TURN can't connect",
+      "--relay-bots 3 makes 3 bots relay-only, but --turn-bots 2 enables TURN for fewer: a relay-only bot without TURN can't connect",
     );
-    expect(() => parseBotSplit({ turnBots: "2", relay: true })).toThrow("--relay makes every bot relay-only, but --turn-bots 2 gives TURN to fewer");
+    expect(() => parseBotSplit({ turnBots: "2", relay: true })).toThrow("--relay makes every bot relay-only, but --turn-bots 2 enables TURN for fewer");
     expect(() => parseBotSplit({ relayBots: "1", relay: true })).toThrow("pass --relay or --relay-bots, not both");
     expect(() => parseBotSplit({ relayBots: "-1", relay: false })).toThrow("--relay-bots must be a non-negative integer, not '-1'");
     expect(() => parseBotSplit({ turnBots: "1.5", relay: false })).toThrow("--turn-bots must be a non-negative integer, not '1.5'");

@@ -1,5 +1,5 @@
 // The deployed Jollity app's own lib, run inside a bot's truapi-host as on a phone. `app/prepare.sh`
-// checks it out at the commit the workspace pins the app packages to; `APP_ROOT` names that checkout.
+// checks it out at the commit the workspace pins the app packages to; `APP_ROOT` points to that checkout.
 // The types below are the subset of the app's that the bots use, from apps/jollity-app/lib.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

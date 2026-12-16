@@ -117,7 +117,7 @@ export class SignallingBot {
     links.open(roster);
   }
 
-  /** The room's co-players from now on: the wire hears a co-player named after it opened. */
+  /** The room's co-players from now on: the wire receives a co-player added after it opened. */
   setPeers(peers: string[]): void {
     this.transport?.setPeers?.(peers);
   }

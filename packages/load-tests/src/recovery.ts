@@ -25,7 +25,7 @@ export type ConnectionState = "connecting" | "connected" | "disconnected" | "fai
 /** What a sweep reads of a link's current connection. */
 export interface LinkSnapshot {
   state: ConnectionState;
-  /** The connection holds this side's offer, unanswered. */
+  /** The connection has this side's offer, unanswered. */
   haveLocalOffer: boolean;
   localDescription: boolean;
   remoteDescription: boolean;
@@ -47,7 +47,7 @@ export interface LinkSnapshot {
  */
 export type RecoveryAction = "rebuild" | "restart-ice" | "yield" | "reinitiate" | "channel-never-opened" | "gathering-stalled";
 
-/** One co-player's recovery clock, as the app's peer actor keeps it (`lib/state-machines/peer-actor.ts`). */
+/** One co-player's recovery clock, as the app's peer actor tracks it (`lib/state-machines/peer-actor.ts`). */
 export interface PeerRecovery {
   initiator: boolean;
   link: "connecting" | "connected" | "link-down" | "yielded";
