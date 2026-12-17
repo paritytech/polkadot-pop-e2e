@@ -20,7 +20,7 @@
     "compile-pop-counter": "tsx scripts/compile-pop-counter.ts"
   },
   "dependencies": {
-    "@noble/hashes": "^2.4.0",
+    "@noble/hashes": "^2.5.0",
     "@novasamatech/statement-store": "^0.13.0",
     "@parity/bulletin-sdk": "0.5.0",
     "@parity/product-sdk": "0.50.0",
@@ -30,27 +30,27 @@
     "@parity/product-sdk-statement-store": "0.7.15",
     "@parity/product-sdk-tx": "0.5.15",
     "@parity/trinity-stack": "^0.4.0",
-    "@polkadot-api/metadata-builders": "^0.15.2",
-    "@polkadot-api/signers-common": "^0.4.0",
-    "@polkadot-api/substrate-bindings": "^0.21.2",
+    "@polkadot-api/metadata-builders": "^0.15.4",
+    "@polkadot-api/signers-common": "^0.4.2",
+    "@polkadot-api/substrate-bindings": "^0.21.4",
     "@polkadot-api/utils": "^0.4.0",
-    "@polkadot-labs/hdkd-helpers": "^0.0.34",
+    "@polkadot-labs/hdkd-helpers": "^0.0.36",
     "@polkadot/api": "^17.0.2",
     "@polkadot/keyring": "^14.0.3",
     "@polkadot/util-crypto": "^14.0.3",
     "@pop-e2e/papi": "workspace:*",
-    "@scure/sr25519": "^2.4.0",
+    "@scure/sr25519": "^2.5.0",
     "dotenv": "^18.0.10",
     "hop-sdk": "^0.2.1",
     "multiformats": "^14.0.8",
-    "polkadot-api": "^3.3.0",
+    "polkadot-api": "^3.3.2",
     "verifiablejs": "1.6.0",
-    "viem": "^2.58.10"
+    "viem": "^2.58.13"
   },
   "devDependencies": {
     "@parity/truapi": "0.33.0",
-    "solc": "^0.8.39",
-    "tsx": "^4.23.15",
+    "solc": "^0.9.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
