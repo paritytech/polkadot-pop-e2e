@@ -59,7 +59,10 @@ async function readLog(): Promise<void> {
     if (!evidence) return bump(stats.errors, "worker log unread");
     if (evidence.log.length >= WORKER_LOG_MAX) stats.logFull = 1;
     const fresh = evidence.log.filter(({ time, text }) => !seen.has(`${time} ${text}`));
-    for (const { time, text } of fresh) seen.add(`${time} ${text}`);
+    for (const { time, kind, text } of fresh) {
+      seen.add(`${time} ${text}`);
+      console.log(`[worker log] ${new Date(time).toISOString()} ${kind} ${text}`);
+    }
     countWorkerLog(stats, fresh);
     stats.notifications = evidence.notifications?.idCount ?? 0;
   } catch (error) {
