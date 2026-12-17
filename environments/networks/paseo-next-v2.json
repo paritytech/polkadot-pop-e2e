@@ -3,17 +3,17 @@
   "base": "fork",
   "binaries": {
     "polkadot": "paritytech/polkadot-sdk@polkadot-stable2611",
-    "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2611"
+    "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2612-rc1"
   },
   "chains": {
     "relay": {
       "runtime": "paseo-network/runtimes@v2.5.5"
     },
     "asset-hub": {
-      "runtime": "paritytech/individuality-community@v0.3.6"
+      "runtime": "paritytech/individuality-community@v0.3.7"
     },
     "people": {
-      "runtime": "paritytech/individuality-community@v0.3.6"
+      "runtime": "paritytech/individuality-community@v0.3.7"
     },
     "bulletin": {
       "runtime": "paritytech/polkadot-bulletin-chain@v0.0.30-paseo"
