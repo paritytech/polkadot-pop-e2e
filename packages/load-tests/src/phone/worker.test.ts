@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countChatTranscript, countWorkerConsole, countWorkerLog, WorkerStats } from "./worker.js";
+import { countChatTranscript, countWorkerConsole, countWorkerLog, freshLogLines, WorkerStats } from "./worker.js";
 
 const entry = (text: string, kind: "info" | "success" | "error" = "info") => ({ time: 0, kind, text });
 
@@ -24,14 +24,15 @@ describe("countWorkerLog", () => {
     expect(stats.errors).toEqual({});
   });
 
-  it("tells a prize claimed from the chat from one the poll claimed and from a failed claim", () => {
+  it("counts only the chat's claims as the worker's, apart from prizes it saw claimed on chain", () => {
     const stats = new WorkerStats();
     countWorkerLog(stats, [
       entry("The prize of game 7 was claimed from the chat."),
       entry("The prize of game 7 was claimed.", "success"),
       entry("The claim of the prize of game 7 ended failed: no chain", "error"),
     ]);
-    expect(stats.prizeClaims).toEqual({ "claimed from the chat": 1, "claimed by the poll": 1, failed: 1 });
+    expect(stats.prizeClaims).toEqual({ "claimed from the chat": 1, failed: 1 });
+    expect(stats.seenClaimedOnChain).toBe(1);
   });
 
   it("counts TURN passes and heartbeats, and other errors by message", () => {
@@ -46,6 +47,24 @@ describe("countWorkerLog", () => {
     expect(stats.turnPass).toEqual({ stored: 1 });
     expect(stats.poll).toEqual({ heartbeat: 2 });
     expect(stats.errors).toEqual({ "The collectibles of game N could not be counted: timeout.": 1 });
+  });
+});
+
+describe("freshLogLines", () => {
+  const line = (time: number) => ({ time, kind: "info" as const, text: `heartbeat #${time}` });
+  const log = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, offset) => line(from + offset));
+
+  it("returns each line once across reads, and no gap while the oldest line was read before", () => {
+    const seen = new Set<string>();
+    expect(freshLogLines(seen, log(1, 60))).toEqual({ fresh: log(1, 60), gap: false });
+    expect(freshLogLines(seen, log(1, 100))).toEqual({ fresh: log(61, 100), gap: false });
+  });
+
+  it("flags a gap when the oldest line is new, or a first read finds the log full", () => {
+    const seen = new Set<string>();
+    freshLogLines(seen, log(1, 60));
+    expect(freshLogLines(seen, log(71, 170))).toEqual({ fresh: log(71, 170), gap: true });
+    expect(freshLogLines(new Set(), log(1, 100)).gap).toBe(true);
   });
 });
 
