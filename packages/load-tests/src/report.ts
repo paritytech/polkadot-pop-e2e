@@ -4,7 +4,7 @@ import { Histogram, type QuantileSummary } from "./histogram.js";
 import type { Sample } from "./prometheus.js";
 import type { ChainResult, GameOutcomes } from "./chain.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
-import { PHONE_PARTS, type HostUsage, type PhonesShardResult } from "./host.js";
+import { PHONE_PARTS, type BotUsage, type HostUsage, type PhaseUsage, type PhonesShardResult } from "./host.js";
 import type { SignUpShardResult } from "./phone/signup.js";
 import { STALL_MS, SignallingStats, bump, creditedDeliveries, sumSections, total, type CountSection, type SummedSection } from "./stats.js";
 import { summarizeVideoGroups, videoFindings, videoMarkdown, type VideoGroupSummaries } from "./video/report.js";
@@ -68,12 +68,13 @@ function mergeHosts(usages: HostUsage[]): HostUsage {
   const processes = usages.reduce((sum, usage) => sum + usage.processes, 0);
   const failures: Record<string, number> = {};
   for (const usage of usages) for (const [key, count] of Object.entries(usage.failures)) bump(failures, key, count);
-  const weighted = (pick: (usage: HostUsage) => { cpuPercentPerBot: number; rssMbPerBot: number }) => ({
-    cpuPercentPerBot: processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage).cpuPercentPerBot * usage.processes, 0) / processes : 0,
-    rssMbPerBot: processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage).rssMbPerBot * usage.processes, 0) / processes : 0,
+  const mean = (pick: (usage: HostUsage) => number) => (processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage) * usage.processes, 0) / processes : 0);
+  const weighted = (pick: (usage: HostUsage) => BotUsage): BotUsage => ({ cpuPercentPerBot: mean((usage) => pick(usage).cpuPercentPerBot), rssMbPerBot: mean((usage) => pick(usage).rssMbPerBot) });
+  const phase = (pick: (usage: HostUsage) => PhaseUsage): PhaseUsage => ({
+    ...weighted(pick),
+    parts: Object.fromEntries(PHONE_PARTS.map((part) => [part, weighted((usage) => pick(usage).parts[part])])) as PhaseUsage["parts"],
   });
-  const parts = Object.fromEntries(PHONE_PARTS.map((part) => [part, weighted((usage) => usage.parts[part])])) as HostUsage["parts"];
-  return { processes, failures, ...weighted((usage) => usage), parts };
+  return { processes, failures, ...phase((usage) => usage), afterGame: phase((usage) => usage.afterGame) };
 }
 
 /** One game's machine results combined, with a verdict against `thresholds`. */
@@ -170,6 +171,8 @@ export function summarizeStep(results: PhonesShardResult[], thresholds: Threshol
 
 function stepsMarkdown(target: string, steps: StepSummary[]): string {
   const cell = (value: number | null | undefined, digits = 0) => (value === null || value === undefined ? "–" : value.toFixed(digits));
+  const usage = ({ cpuPercentPerBot, rssMbPerBot }: BotUsage) => `${cell(cpuPercentPerBot, 1)}% / ${cell(rssMbPerBot)} MB`;
+  const phaseCells = (phase: PhaseUsage) => [usage(phase), PHONE_PARTS.map((part) => usage(phase.parts[part])).join(" · ")];
   const rows = steps.map((step) => {
     const node = Object.values(step.nodes)[0];
     return [
@@ -180,8 +183,8 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
       cell(step.submitRttMs.p95),
       cell(node?.submitAvgMs, 2),
       cell(node?.cpuCores, 2),
-      `${cell(step.hosts.cpuPercentPerBot, 1)}% / ${cell(step.hosts.rssMbPerBot)} MB`,
-      PHONE_PARTS.map((part) => `${cell(step.hosts.parts[part].cpuPercentPerBot, 1)}% / ${cell(step.hosts.parts[part].rssMbPerBot)} MB`).join(" · "),
+      ...phaseCells(step.hosts),
+      ...phaseCells(step.hosts.afterGame),
       cell(step.clientLagP99Ms),
       step.findings.join("; ") || "–",
     ].join(" | ");
@@ -196,6 +199,8 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
     "Node submit avg ms",
     "Node CPU cores",
     "Host CPU / RSS per bot",
+    "Of it: host · app · worker",
+    "After the game: CPU / peak RSS per bot",
     "Of it: host · app · worker",
     "Client lag p99 ms",
     "Findings",
@@ -339,7 +344,7 @@ function sectionLines(section: SummedSection): string[] {
 }
 
 /** The worker's NFT claims next to the credits the apps marked pocketed for it to claim. */
-export function workerClaimsLine(payoff: SummedSection, worker: SummedSection): string {
+function workerClaimsLine(payoff: SummedSection, worker: SummedSection): string {
   const mints = (worker.mints ?? {}) as Record<string, number>;
   const pocketed = typeof payoff.pocketedCredits === "number" ? payoff.pocketedCredits : 0;
   return `Worker NFT claims: ${mints.landed ?? 0} landed, ${mints["already claimed"] ?? 0} found claimed already, of ${pocketed} credits the apps pocketed.`;
