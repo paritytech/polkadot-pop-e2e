@@ -1,6 +1,9 @@
 import { Histogram } from "../histogram.js";
 import { addCounts } from "../stats.js";
 
+/** The candidate error counted for a TURN server that gave a link no relay candidate. */
+export const RELAY_MISSING = "TURN server without a relay candidate";
+
 /** What the video bots of one shard observed during one step; sums across shards like `SignallingStats`. */
 export class VideoStats {
   /** Links the bots opened to their co-players, and those up until they closed, each side counted. */

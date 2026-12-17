@@ -16,7 +16,7 @@ import { Camera } from "./camera.js";
 import type { Clip } from "./clip.js";
 import { peerConfig, type IceSetup } from "./ice.js";
 import { ReceiveStream } from "./receive.js";
-import type { VideoStats } from "./stats.js";
+import { RELAY_MISSING, type VideoStats } from "./stats.js";
 
 /** The app's keyframe request frame on the "data" channel. */
 const { USE_CASE_KEYFRAME_REQUEST } = await appModule<{ USE_CASE_KEYFRAME_REQUEST: string }>("lib/webrtc/keyframe-frame");
@@ -531,7 +531,7 @@ export class VideoMesh {
     // A link closed while still gathering, as at a round switch, may have its relay still on the way.
     const turnUrls = this.options.ice.turn.filter((server) => /^turns?:/.test(String(server.urls))).length;
     const relaysMissing = link.pc.iceGatheringState === "complete" ? turnUrls - (link.localCandidates.relay ?? 0) : 0;
-    if (relaysMissing > 0) bump(stats.candidateErrors, "TURN server without a relay candidate", relaysMissing);
+    if (relaysMissing > 0) bump(stats.candidateErrors, RELAY_MISSING, relaysMissing);
     if (link.up && when !== "rebuild") {
       // A co-player with no round left closes its side at the same moment, so a link closed by
       // the round switch may already read closed here: only a failed connection counts as down.

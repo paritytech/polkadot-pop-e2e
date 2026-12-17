@@ -1,11 +1,13 @@
 import type { QuantileSummary } from "../histogram.js";
 import { total } from "../stats.js";
-import { VideoStats, type VideoGroups } from "./stats.js";
+import { RELAY_MISSING, VideoStats, type VideoGroups } from "./stats.js";
 
 /** Below this share of the expected frames a step's video fails. */
 const MIN_FRAME_SHARE = 0.95;
 /** Above this share of camera frames skipped, the bots' machines, not the network, may be the limit. */
 const MAX_SKIPPED_SHARE = 0.01;
+/** Above this share of the relay candidates the TURN servers owed the links missing, TURN fails the step. */
+const MAX_RELAY_MISSING_SHARE = 0.05;
 
 export interface VideoSummary {
   bots: number;
@@ -104,7 +106,10 @@ export function videoFindings(video: VideoSummary): { findings: string[]; client
   if (video.streamsWithFrames < video.streams) findings.push(`video: ${video.streams - video.streamsWithFrames} of ${video.streams} streams showed no frame`);
   if (video.frameShare < MIN_FRAME_SHARE) findings.push(`video: ${(video.frameShare * 100).toFixed(1)}% of the expected frames arrived`);
   if (total(video.failures) > 0) findings.push(`video: ${JSON.stringify(video.failures)}`);
-  if (total(video.candidateErrors) > 0) findings.push(`ICE: candidate errors ${JSON.stringify(video.candidateErrors)}`);
+  const { [RELAY_MISSING]: relaysMissing = 0, ...otherErrors } = video.candidateErrors;
+  if (total(otherErrors) > 0) findings.push(`ICE: candidate errors ${JSON.stringify(otherErrors)}`);
+  const relaysOwed = relaysMissing + (video.localCandidates.relay ?? 0);
+  if (relaysMissing > relaysOwed * MAX_RELAY_MISSING_SHARE) findings.push(`TURN: ${relaysMissing} of ${relaysOwed} relay candidates missing`);
   const clientBound = video.skippedShare > MAX_SKIPPED_SHARE;
   if (clientBound) findings.push(`client: cameras skipped ${(video.skippedShare * 100).toFixed(1)}% of frames, add machines`);
   return { findings, clientBound };
