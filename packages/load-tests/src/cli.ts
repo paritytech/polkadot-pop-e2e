@@ -212,9 +212,6 @@ switch (values.help ? undefined : command) {
     const stackArgs = await truapiHostStackArgs("host");
     const target = await resolveTarget(targetOptions);
     try {
-      if (stackArgs[0] === "--stack" && process.env.TRUAPI_CHAIN_BACKEND === "light-client") {
-        throw new Error("truapi-host runs on a light client only on a built-in network: unset STACK or TRUAPI_CHAIN_BACKEND");
-      }
       // The phones run the app checkout: missing, the run stops now, not after the sign-up wait.
       requireAppCheckout();
       const shard = parseShard(values.shard);
