@@ -235,7 +235,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
-      - uses: oven-sh/setup-bun@v2
       - name: Check the app exports what the harness loads
         env:
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
@@ -284,7 +283,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
-      - uses: oven-sh/setup-bun@v2
       - name: Check the app exports what the harness loads
         env:
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
