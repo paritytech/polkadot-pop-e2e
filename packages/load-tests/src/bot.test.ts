@@ -152,11 +152,12 @@ describe("SignallingBot", () => {
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: 0, p99: 0, max: 0 },
-      hosts: { processes: players.length, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0 },
+      hosts: { processes: players.length, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0, parts: { host: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, app: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, worker: { cpuPercentPerBot: 0, rssMbPerBot: 0 } } },
       missingResults: 0,
       video: groups,
       phones: new PhoneStats(),
       payoff: {},
+      worker: {},
     };
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as PhonesShardResult], DEFAULT_THRESHOLDS);
     console.log(videoMarkdown("memory", [{ players: players.length, video: summary.video! }]));
