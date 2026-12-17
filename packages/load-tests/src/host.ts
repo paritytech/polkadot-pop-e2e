@@ -164,8 +164,10 @@ export function startHost(
       TRUAPI_HOST_NO_UPDATE: "1",
       TRUAPI_HOST_BASE_PATH: options.basePath,
       HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(host.seed, bot),
-      // The app's network, from which its chain reads take the genesis fallback and TLD.
+      // The app's network, from which its chain reads take the genesis fallback and TLD, and its
+      // product name, which its logs carry as the deploy sets it.
       NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[host.network],
+      NEXT_PUBLIC_PRODUCT_DOTNS: host.productId,
       ...options.env,
     },
     stdio: ["ignore", "pipe", "pipe"],
