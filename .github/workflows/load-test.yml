@@ -3,7 +3,8 @@ run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inpu
 
 # Plays the closest scheduled Jollity game on a live network with N lite bots as phones: each bot's
 # truapi-host runs the deployed app, which signs the bot up at a tap time in the registration, then
-# plays the game, reports and claims from the game's alarm on. See packages/load-tests/README.md.
+# plays the game, reports and claims from the game's alarm on, with the Jollity worker beside it.
+# See packages/load-tests/README.md.
 
 on:
   workflow_dispatch:
@@ -263,8 +264,9 @@ jobs:
           if-no-files-found: ignore
 
   # Each machine waits until its bots are signed up to the run's game, then starts each bot's host
-  # at the game's alarm, 60 s before it, through the game, its report and payoff. Each bot connects
-  # to its co-players and sends them about 1.5 Mbit/s of video each way.
+  # at the game's alarm, 60 s before it, through the game, its report and payoff, with the worker
+  # beside the app until 5 min after it. Each bot connects to its co-players and sends them about
+  # 1.5 Mbit/s of video each way.
   phones:
     name: phones · machine ${{ matrix.shard }}
     needs: plan
