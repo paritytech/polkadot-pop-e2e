@@ -2,7 +2,7 @@
 
 Plays a real scheduled Jollity game on previewnet or paseo-next-v2 with N bots that act as phones, to find how many players a game carries and which part fails first: the People chain, its statement store, the RPC path or light-client peers in front of it, or Asset Hub.
 
-Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-host signing-host` runs the deployed Jollity app's lib (`apps/jollity-app/lib`). The harness stands in for the person, who taps Register and, in the game, Person on each co-player whose video they see, and for the browser (WebRTC through werift, no DOM). The runner signs nothing for the bots.
+Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-host signing-host` runs the deployed Jollity app's lib (`apps/jollity-app/lib`) and, from the game's alarm on, the deployed Jollity worker (`apps/jollity-worker`) beside it. The harness stands in for the person, who taps Register and, in the game, Person on each co-player whose video they see, and for the browser (WebRTC through werift, no DOM). The runner signs nothing for the bots.
 
 ## Running it in CI
 
@@ -41,6 +41,7 @@ The bots run the Jollity app's own code from [individuality-apps](https://github
 - **Lite people**: `truapi-host attest`, the host's own attestation through the stack's identity backend (DUB), as chain-tests runs it; it also registers the bot's lite username.
 - **Sign-up**: the app's `getGameSource()` in the bot's host, its background bind and name link, and `register()`, the Register tap (`src/phone/signup-ghost.ts`).
 - **Game, report and payoff**: the app's game screen, report outbox, prize draw and collectables, as below under [Phones](#phones).
+- **Worker**: the app's chat worker, the product's second executable, as the bundle the app's deploy publishes: `load host` builds it for the run's network before its bots start (`npm run build:chat` with the deploy's `NEXT_PUBLIC_NETWORK_NAME` and `PRODUCT_DOTNS`, without its Sentry DSNs), see [Phones](#phones).
 - **Chain reads**: which game to join, its schedule, the bots' rows, draws and eligibility come from the app's chain engine (`@jollity/game-chain`); the bots' NFT credits from `getClaims` of the nfts SDK, counted with `gameCredits` of `@individuality/game-outcome`.
 
 ## How a bot signals
@@ -98,7 +99,7 @@ The **Phone messages** table has one row per run:
 
 - **Delivery p50 / p95 / p99** and **Lost** are what the players see; the run fails above 2 s at p95 or 1% lost.
 - **Submit p95** is the statement submit round trip through truapi-host.
-- **Host CPU / RSS per bot** is what a bot's truapi-host costs its machine over the game.
+- **Host CPU / RSS per bot** is what a phone costs its machine over the game: its truapi-host, the app's script and the worker's together; **Of it: host · app · worker** splits it by process.
 - **Client lag p99** is a machine's runner event-loop delay. Above 250 ms, or when a machine sent no result or started after the alarm, the verdict is `inconclusive`: the load, not the target, fell behind.
 - **Node submit avg** and **Node CPU cores** need `--metrics` with the People nodes' Prometheus endpoints, which a live network doesn't expose; they show `–` in CI.
 - **Findings** list what failed: subscriptions the node ended (a subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when the game ended, truapi-host processes that exited with an error.
@@ -120,7 +121,13 @@ Each bot's truapi-host starts when the app's alarm would open it, 60 s before th
 - the person: when a co-player's video decodes in the bot's open turn, the person taps Person on that tile after `PERSON_TAP_DELAY_MS` (1 to 4 s, uniform), through the app's tap (`lib/round-vote.ts`, only on a tile the app takes a tap on) and the Accept gesture over the link (`lib/webrtc/gesture.ts`);
 - the report: the app's verdicts (`lib/evidence-projection.ts`), auto-confirmed 7 s after every verdict is in, at the latest 3 s before `report_ends` (`lib/report-outbox.ts`), sent and retried as the app does (`lib/report-retry.ts`); then the payoff (`src/phone/payoff.ts`): the prize draw with its name reads and automatic claim, and the collectables' Continue, until `--stay` (default 480 s) after the game's play.
 
-The room's window, the phones' leave and the alarm come from the chain's timing of the game (`gameDuration`) and the app's connection stage (`CONNECTION_STAGE_DURATION`). Each machine's result has `phones` (opens, the handover and the waiting room's checks, probes by where and outcome, TURN outcomes, the live view, calibrations, the person's taps, the report's end, latency and attempts, the verdicts filed, and phones that counted no subscription or ended on an error), `payoff`, and `missingResults`: phones that wrote no result. A phone writes its result even when it is cut off 30 s after its leave.
+**The worker.** Each bot's host runs as `--execution-kind worker` with the worker's bundle as its script (`src/phone/worker-ghost.ts`), which starts the app as a second script on the same host (`src/phone/game-ghost.ts`): each has its own connection, and both reach the host's one storage, as a phone's app and worker do. The CLI host keeps a product's storage in memory per process, so the app and the worker in two hosts on one base path would neither see each other's writes nor keep them: the worker would never read the credits the app's Continue marks pocketed. The worker posts its cards in the CLI host's in-memory chat, books its notifications, keeps a TURN pass for the app around the registered game, polls the chain, and claims as NFTs the credits the app pocketed, one a minute.
+
+When a phone runs its worker is up to its host, which starts one on demand; the run assumes the worker runs from the app's open at the alarm until `--worker-stay` (default 300 s) after the app is put away, long enough for its claims to land.
+
+The room's window, the phones' leave and the alarm come from the chain's timing of the game (`gameDuration`) and the app's connection stage (`CONNECTION_STAGE_DURATION`). Each machine's result has `phones` (opens, the handover and the waiting room's checks, probes by where and outcome, TURN outcomes, the live view, calibrations, the person's taps, the report's end, latency and attempts, the verdicts filed, and phones that counted no subscription or ended on an error), `payoff`, `worker` and `missingResults`: phones that wrote no result. A phone writes its result even when it is cut off 30 s after its leave.
+
+`worker` counts, from the worker's log in host storage (read with the app's `lib/debug/worker-evidence.ts`), its console and the CLI host's chat transcript: the bundle's load, its NFT claims (`landed`, `already claimed`, each failed send by error, and why minting waited), the prize claims it sent, the chat messages it posted by type, the TURN passes it stored, its chain poll's heartbeats and failures, the notifications it had booked, its other errors, and workers that wrote no result (`missing`). The summary sets the claims that landed against the credits the apps pocketed; the chain's **NFT credits** line counts every claim of the bots' credits.
 
 ## Known differences from the app
 
@@ -131,11 +138,11 @@ What the bots still do differently from a phone running the Jollity app and its 
 - **Waiting room**: the camera counts as live at once, and the bot's werift connection gathers in place of the browser's for the network check; the check doesn't re-run on network changes or a return to the foreground.
 - **Claim outcome**: the automatic claim's outcome is read from the app's debug log line (`lib/draw/auto-claim.ts`), the only place the app reports it.
 - **Link recovery**: the app's media-stall heals and away marks aren't modelled, and a bot's links keep the ICE servers they opened with (the app hands late TURN credentials to its links).
-- **Worker**: the Jollity worker bundle doesn't run in the bots' hosts, so NFT credits are claimed only by whoever else claims them.
+- **Worker**: the worker runs in the CLI host's bun runner, not a phone's worker context, and its chat is the CLI host's in-memory one, which renders nothing and takes no taps. Its host serves the app as a worker execution too, which only adds the chat and Pocket calls the app doesn't make. The sign-up's hosts run no worker.
 
 ## Running it locally
 
-Set `NETWORK` (or `STACK`) as for the chain-tests. `signup` and `host` need the app checkout (`pnpm app`), `truapi-host` at the version `chain-tests` pins (or `TRUAPI_HOST_BIN`) and `bun` on `PATH`; `TRUAPI_CHAIN_BACKEND=light-client` runs the hosts on their light client, on a built-in network only, without `STACK`:
+Set `NETWORK` (or `STACK`) as for the chain-tests. `signup` and `host` need the app checkout (`pnpm app`), `truapi-host` at the version `chain-tests` pins (or `TRUAPI_HOST_BIN`) and `bun` on `PATH`, and `host` builds the worker in the checkout with `npm`; `TRUAPI_CHAIN_BACKEND=light-client` runs the hosts on their light client, on a built-in network only, without `STACK`:
 
 ```bash
 cd packages/load-tests
