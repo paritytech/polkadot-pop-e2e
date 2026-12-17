@@ -12,10 +12,12 @@ export class WorkerStats {
   /** How the worker bundle loaded: `loaded`, or the error; and how long the import took. */
   loads: Record<string, number> = {};
   loadMs = new Histogram();
-  /** NFT credit claims (src/mint.ts): `landed`, `already claimed`, `failed: <error>` per failed send, `gave up`, and `waits: <why>`. */
+  /** NFT credit claims (src/mint.ts): `landed`, `already claimed`, `failed: <error>` per failed send, `gave up`, `allowance: <answer>` and `waits: <why>`. */
   mints: Record<string, number> = {};
-  /** Prize claims the worker sent (src/claim.ts, and the poll's fallback to the app's automatic claim), by how they ended. */
+  /** Prize claims the worker sent from the chat (src/claim.ts): `claimed from the chat`, or how they failed. */
   prizeClaims: Record<string, number> = {};
+  /** Won prizes the worker's poll saw claimed on chain, by whoever claimed them, the app's automatic claim included. */
+  seenClaimedOnChain = 0;
   /** Chat messages the worker posted, by type (`jollity.gamecard`, `jollity.intro`) or `text`, and the bots and rooms it registered. */
   chat: Record<string, number> = {};
   /** TURN passes the worker stored for the app (`stored`), and bots whose worker stored none (`none`): the app's own pass was still fresh, or the fetch failed, which the worker reports to its telemetry alone. */
@@ -26,8 +28,8 @@ export class WorkerStats {
   notifications = 0;
   /** Other errors the worker logged, by message with numbers masked. */
   errors: Record<string, number> = {};
-  /** Bots whose worker log was full when read, so its oldest lines may be missing. */
-  logFull = 0;
+  /** Bots whose worker log may have lost lines before they were read: it keeps only its last lines. */
+  logGap = 0;
   /** Phones whose worker wrote no result: counted by the runner. */
   missing = 0;
 
@@ -37,11 +39,17 @@ export class WorkerStats {
   }
 }
 
-/** The worker keeps its last 100 log lines (state.ts `LOG_MAX`). */
-export const WORKER_LOG_MAX = 100;
+/** `LogEntry` of apps/jollity-worker/src/state.ts. */
+export type WorkerLogEntry = WorkerEvidence["log"][number];
 
-/** A message as a count key: numbers masked, so lines differing only in a game or block fall together. */
-const masked = (text: string) => text.replace(/\d+/g, "N").slice(0, 100);
+/** The worker keeps its last 100 log lines (state.ts `LOG_MAX`). */
+const WORKER_LOG_MAX = 100;
+
+/** How long a read of the worker's log may take. */
+export const WORKER_LOG_READ_MS = 30_000;
+
+/** A message as a count key: numbers masked, so lines differing only in a game, block or path fall together. */
+export const masked = (text: string) => text.replace(/\d+/g, "N").slice(0, 100);
 
 const LOG_LINES: Array<[RegExp, (stats: WorkerStats, match: RegExpMatchArray) => void]> = [
   [/^Minted the collectible of game \d+/, (stats) => bump(stats.mints, "landed")],
@@ -51,19 +59,33 @@ const LOG_LINES: Array<[RegExp, (stats: WorkerStats, match: RegExpMatchArray) =>
   [/^Minting waits: (.*?)\.?$/s, (stats, [, why]) => bump(stats.mints, `waits: ${why}`)],
   [/^Minting asked the host for the PGAS allowance: (.*)/s, (stats, [, answer]) => bump(stats.mints, `allowance: ${masked(answer)}`)],
   [/^The prize of game \d+ was claimed from the chat\./, (stats) => bump(stats.prizeClaims, "claimed from the chat")],
-  [/^The prize of game \d+ was claimed\./, (stats) => bump(stats.prizeClaims, "claimed by the poll")],
+  [/^The prize of game \d+ was claimed\./, (stats) => stats.seenClaimedOnChain++],
   [/^The claim of the prize of game \d+ ended (\S+)/, (stats, [, failure]) => bump(stats.prizeClaims, failure.replace(/:$/, ""))],
   [/^TURN pass kept for/, (stats) => bump(stats.turnPass, "stored")],
   [/^heartbeat #/, (stats) => bump(stats.poll, "heartbeat")],
 ];
 
 /** Counts the worker's log lines into `stats`: the ones above by what they say, other errors by message. */
-export function countWorkerLog(stats: WorkerStats, entries: WorkerEvidence["log"]): void {
+export function countWorkerLog(stats: WorkerStats, entries: readonly WorkerLogEntry[]): void {
   for (const { kind, text } of entries) {
     const line = LOG_LINES.find(([pattern]) => pattern.test(text));
     if (line) line[1](stats, text.match(line[0])!);
     else if (kind === "error") bump(stats.errors, masked(text));
   }
+}
+
+const logKey = ({ time, text }: WorkerLogEntry) => `${time} ${text}`;
+
+/**
+ * The lines of `log` not in `seen`, which it adds them to, and whether lines may be lost before
+ * this read: the log keeps only its last lines, so a first read finding it full, or a later read
+ * whose oldest line is new, may have missed some.
+ */
+export function freshLogLines(seen: Set<string>, log: readonly WorkerLogEntry[]): { fresh: WorkerLogEntry[]; gap: boolean } {
+  const gap = seen.size === 0 ? log.length >= WORKER_LOG_MAX : log.length > 0 && !seen.has(logKey(log[0]));
+  const fresh = log.filter((entry) => !seen.has(logKey(entry)));
+  for (const entry of fresh) seen.add(logKey(entry));
+  return { fresh, gap };
 }
 
 /** The worker's console tag (src/index.ts `TAG`), which its sub-tags extend, as `[jollity-chat:daily-dollar]`. */
