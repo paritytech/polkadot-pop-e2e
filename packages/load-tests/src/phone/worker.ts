@@ -18,7 +18,7 @@ export class WorkerStats {
   prizeClaims: Record<string, number> = {};
   /** Chat messages the worker posted, by type (`jollity.gamecard`, `jollity.intro`) or `text`, and the bots and rooms it registered. */
   chat: Record<string, number> = {};
-  /** TURN passes the worker stored for the app (`stored`), and bots whose worker stored none (`none`). */
+  /** TURN passes the worker stored for the app (`stored`), and bots whose worker stored none (`none`): the app's own pass was still fresh, or the fetch failed, which the worker reports to its telemetry alone. */
   turnPass: Record<string, number> = {};
   /** The chain poll: its heartbeats (one every 4th poll), game reads that started failing, and ticks that threw. */
   poll: Record<string, number> = {};
