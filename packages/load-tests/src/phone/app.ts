@@ -1,9 +1,11 @@
 // The deployed Jollity app's own lib, run inside a bot's truapi-host as on a phone. `app/prepare.sh`
 // checks it out at the commit the workspace pins the app packages to; `APP_ROOT` points to that checkout.
 // The types below are the subset of the app's that the bots use, from apps/jollity-app/lib.
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { APP_EXPORTS, APP_PACKAGE_EXPORTS, missingExports, type AppModulePath, type AppPackage } from "./app-exports.js";
 
 /** The app checkout: `APP_ROOT`, else the one `app/prepare.sh` makes. */
@@ -13,6 +15,17 @@ const APP_DIR = resolve(APP_ROOT, "apps/jollity-app");
 /** Fails unless the app checkout is there, before any bot starts. */
 export function requireAppCheckout(): void {
   if (!existsSync(resolve(APP_DIR, "lib/game-source.ts"))) throw new Error(`no app checkout at ${APP_ROOT}: run packages/load-tests/app/prepare.sh`);
+}
+
+/** The Jollity worker's bundle, which `buildWorker` writes and each phone's host runs beside the app. */
+export const WORKER_BUNDLE = resolve(APP_ROOT, "apps/jollity-worker/dist/index.js");
+
+/**
+ * Builds the worker's bundle for the app's network `networkName` and product `productId` as the
+ * app's deploy does (individuality-apps deploy.yml, "Build the chat worker"), less its Sentry DSNs.
+ */
+export async function buildWorker(networkName: string, productId: string): Promise<void> {
+  await promisify(execFile)("npm", ["run", "build:chat"], { cwd: APP_ROOT, env: { ...process.env, NEXT_PUBLIC_NETWORK_NAME: networkName, PRODUCT_DOTNS: productId } });
 }
 
 function checked<T>(loaded: Record<string, unknown>, expected: readonly string[], name: string): T {
