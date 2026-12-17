@@ -3,7 +3,8 @@ run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inpu
 
 # Plays the closest scheduled Jollity game on a live network with N lite bots as phones: each bot's
 # truapi-host runs the deployed app, which signs the bot up at a tap time in the registration, then
-# plays the game, reports and claims from the game's alarm on. See packages/load-tests/README.md.
+# plays the game, reports and claims from the game's alarm on, with the Jollity worker beside it.
+# See packages/load-tests/README.md.
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ on:
         type: string
         default: "300"
       bots_per_machine:
-        description: "Bots one machine runs; empty for the default per parity-large: 150, each playing video"
+        description: "Bots one machine runs; empty for the default per parity-large: 110, each playing video and running the worker"
         type: string
         default: ""
       game_at:
@@ -65,7 +66,7 @@ concurrency:
 env:
   NETWORK: ${{ inputs.network }}
   # truapi-host rejects previewnet when its built-in descriptor is older than the published one,
-  # so previewnet runs read the published stack, which truapi-host takes over RPC only.
+  # so previewnet runs read the published stack.
   STACK: ${{ inputs.network == 'previewnet' && 'https://previewnet.substrate.dev/.well-known/trinity-stack.json' || '' }}
   PLAYERS: ${{ inputs.players }}
   ARGS: ${{ inputs.args }}
@@ -140,12 +141,8 @@ jobs:
           CHAIN_BACKEND: ${{ inputs.chain_backend }}
         run: |
           set -euo pipefail
-          if [ "$NETWORK" = previewnet ] && [ "$CHAIN_BACKEND" = light-client ]; then
-            echo "::error::previewnet runs read the published stack, which truapi-host takes over RPC only: use chain_backend rpc"
-            exit 1
-          fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
-          default=150
+          default=110
           per=${PER_MACHINE:-$default}
           machines=$(( (PLAYERS + per - 1) / per ))
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
@@ -262,8 +259,9 @@ jobs:
           if-no-files-found: ignore
 
   # Each machine waits until its bots are signed up to the run's game, then starts each bot's host
-  # at the game's alarm, 60 s before it, through the game, its report and payoff. Each bot connects
-  # to its co-players and sends them about 1.5 Mbit/s of video each way.
+  # at the game's alarm, 60 s before it, through the game, its report and payoff, with the worker
+  # beside the app until 5 min after it. Each bot connects to its co-players and sends them about
+  # 1.5 Mbit/s of video each way.
   phones:
     name: phones · machine ${{ matrix.shard }}
     needs: plan

@@ -1,5 +1,6 @@
-// Runs inside `truapi-host signing-host --script`: a lite bot's phone, whose plan at `PHONE_PLAN`
-// sets which game its alarm opened the app for and when the phone is put away (game.ts).
+// Runs as a script of a phone's truapi-host, beside the worker that started it (worker-ghost.ts): a
+// lite bot's phone, whose plan at `PHONE_PLAN` sets which game its alarm opened the app for and when
+// the phone is put away (game.ts).
 import { readFileSync, writeFileSync } from "node:fs";
 import { toHex } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";

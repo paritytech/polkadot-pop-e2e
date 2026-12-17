@@ -4,7 +4,7 @@ import { Histogram, type QuantileSummary } from "./histogram.js";
 import type { Sample } from "./prometheus.js";
 import type { ChainResult, GameOutcomes } from "./chain.js";
 import { summarizeGameProcessing, summarizePhases, type GameProcessing, type PhaseLoad } from "./phases.js";
-import type { HostUsage, PhonesShardResult } from "./host.js";
+import { PHONE_PARTS, type BotUsage, type HostUsage, type PhaseUsage, type PhonesShardResult } from "./host.js";
 import type { SignUpShardResult } from "./phone/signup.js";
 import { STALL_MS, SignallingStats, bump, creditedDeliveries, sumSections, total, type CountSection, type SummedSection } from "./stats.js";
 import { summarizeVideoGroups, videoFindings, videoMarkdown, type VideoGroupSummaries } from "./video/report.js";
@@ -68,8 +68,13 @@ function mergeHosts(usages: HostUsage[]): HostUsage {
   const processes = usages.reduce((sum, usage) => sum + usage.processes, 0);
   const failures: Record<string, number> = {};
   for (const usage of usages) for (const [key, count] of Object.entries(usage.failures)) bump(failures, key, count);
-  const weighted = (pick: (usage: HostUsage) => number) => (processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage) * usage.processes, 0) / processes : 0);
-  return { processes, failures, cpuPercentPerBot: weighted((usage) => usage.cpuPercentPerBot), rssMbPerBot: weighted((usage) => usage.rssMbPerBot) };
+  const mean = (pick: (usage: HostUsage) => number) => (processes > 0 ? usages.reduce((sum, usage) => sum + pick(usage) * usage.processes, 0) / processes : 0);
+  const weighted = (pick: (usage: HostUsage) => BotUsage): BotUsage => ({ cpuPercentPerBot: mean((usage) => pick(usage).cpuPercentPerBot), rssMbPerBot: mean((usage) => pick(usage).rssMbPerBot) });
+  const phase = (pick: (usage: HostUsage) => PhaseUsage): PhaseUsage => ({
+    ...weighted(pick),
+    parts: Object.fromEntries(PHONE_PARTS.map((part) => [part, weighted((usage) => pick(usage).parts[part])])) as PhaseUsage["parts"],
+  });
+  return { processes, failures, ...phase((usage) => usage), afterGame: phase((usage) => usage.afterGame) };
 }
 
 /** One game's machine results combined, with a verdict against `thresholds`. */
@@ -166,6 +171,8 @@ export function summarizeStep(results: PhonesShardResult[], thresholds: Threshol
 
 function stepsMarkdown(target: string, steps: StepSummary[]): string {
   const cell = (value: number | null | undefined, digits = 0) => (value === null || value === undefined ? "–" : value.toFixed(digits));
+  const usage = ({ cpuPercentPerBot, rssMbPerBot }: BotUsage) => `${cell(cpuPercentPerBot, 1)}% / ${cell(rssMbPerBot)} MB`;
+  const phaseCells = (phase: PhaseUsage) => [usage(phase), PHONE_PARTS.map((part) => usage(phase.parts[part])).join(" · ")];
   const rows = steps.map((step) => {
     const node = Object.values(step.nodes)[0];
     return [
@@ -176,7 +183,8 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
       cell(step.submitRttMs.p95),
       cell(node?.submitAvgMs, 2),
       cell(node?.cpuCores, 2),
-      `${cell(step.hosts.cpuPercentPerBot, 1)}% / ${cell(step.hosts.rssMbPerBot)} MB`,
+      ...phaseCells(step.hosts),
+      ...phaseCells(step.hosts.afterGame),
       cell(step.clientLagP99Ms),
       step.findings.join("; ") || "–",
     ].join(" | ");
@@ -191,6 +199,9 @@ function stepsMarkdown(target: string, steps: StepSummary[]): string {
     "Node submit avg ms",
     "Node CPU cores",
     "Host CPU / RSS per bot",
+    "Of it: host · app · worker",
+    "After the game: CPU / peak RSS per bot",
+    "Of it: host · app · worker",
     "Client lag p99 ms",
     "Findings",
   ];
@@ -302,7 +313,7 @@ export function chainMarkdown(result: ChainResult): string {
 }
 
 /** A phone machine's result as JSON: its `PhoneStats` and payoff sections sum field by field. */
-type PhonesShardJson = Omit<PhonesShardResult, "phones" | "payoff"> & { phones: CountSection; payoff: CountSection };
+type PhonesShardJson = Omit<PhonesShardResult, "phones" | "payoff" | "worker"> & { phones: CountSection; payoff: CountSection; worker: CountSection };
 
 /** A `load signup` machine's result: its bots' Register taps, summed. */
 type SignUpShardJson = Omit<SignUpShardResult, "signUp"> & { signUp: CountSection };
@@ -314,6 +325,7 @@ export interface PhonesSummary {
   signUp: SummedSection | null;
   phones: SummedSection | null;
   payoff: SummedSection | null;
+  worker: SummedSection | null;
   /** Phones whose host wrote no result, summed over machines; null without phone results. */
   missingResults: number | null;
   outcomes: GameOutcomes | null;
@@ -331,6 +343,13 @@ function sectionLines(section: SummedSection): string[] {
   });
 }
 
+/** The worker's NFT claims next to the credits the apps marked pocketed for it to claim. */
+function workerClaimsLine(payoff: SummedSection, worker: SummedSection): string {
+  const mints = (worker.mints ?? {}) as Record<string, number>;
+  const pocketed = typeof payoff.pocketedCredits === "number" ? payoff.pocketedCredits : 0;
+  return `Worker NFT claims: ${mints.landed ?? 0} landed, ${mints["already claimed"] ?? 0} found claimed already, of ${pocketed} credits the apps pocketed.`;
+}
+
 /** The phones' summary as Markdown: what the bots' hosts recorded next to what the chain shows. */
 export function phonesMarkdown(target: string, summary: PhonesSummary): string {
   const block = (title: string, section: SummedSection | null) => (section ? [title, "", ...sectionLines(section), ""] : []);
@@ -341,6 +360,8 @@ export function phonesMarkdown(target: string, summary: PhonesSummary): string {
     ...block("Game, as the bots' apps saw it:", summary.phones),
     ...(summary.missingResults ? [`${summary.missingResults} phones wrote no result; the game and after-game sections leave them out.`, ""] : []),
     ...block("After the game, as the bots' apps saw it:", summary.payoff),
+    ...block("The Jollity worker, as the bots' hosts ran it:", summary.worker),
+    ...(summary.payoff && summary.worker ? [workerClaimsLine(summary.payoff, summary.worker), ""] : []),
     ...(summary.outcomes ? outcomeLines(summary.outcomes, summary.players) : ["On chain: no chain result.", ""]),
   ].join("\n");
 }
@@ -379,6 +400,7 @@ export async function writeSummary(dir: string, thresholds: Thresholds): Promise
       signUp: sum(machineSignUps.map((result) => result.signUp)),
       phones: sum(hosts.map((result) => result.phones)),
       payoff: sum(hosts.map((result) => result.payoff)),
+      worker: sum(hosts.map((result) => result.worker)),
       missingResults: hosts.length > 0 ? hosts.reduce((count, result) => count + result.missingResults, 0) : null,
       outcomes: chains.find((chain) => chain.players === players)?.outcomes ?? null,
     };

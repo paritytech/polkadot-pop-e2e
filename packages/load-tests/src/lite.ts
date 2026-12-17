@@ -102,6 +102,9 @@ export function withoutDescriptorNotice(message: string): string {
  * batches: about 4.5 a minute, whatever the attests' concurrency.
  */
 const ATTESTS_PER_MINUTE = 4.5;
+/** Tries of one attest the endpoint answers with 429, and the wait before the next. */
+const RATE_LIMIT_ATTEMPTS = 20;
+const RATE_LIMIT_WAIT_MS = 60_000;
 
 /**
  * Makes every bot a lite person the way a phone becomes one: `truapi-host attest` through the
@@ -136,20 +139,29 @@ export async function provisionLitePeople(
     await readAll(
       pending,
       async (bot) => {
-        const attestStart = Date.now();
-        const seconds = () => ((Date.now() - attestStart) / 1000).toFixed(1);
-        try {
-          const identity = await attest(bot.mnemonic, usernameBase(bot.player.index));
-          if (identity.address !== bot.candidate.address) throw new Error(`attested ${identity.address}, not the bot's identity account ${bot.candidate.address}`);
-          attestMs.add(Date.now() - attestStart);
-          attestCount++;
-          console.log(`[people] bot ${bot.player.index}: ${identity.liteUsername} in ${seconds()} s`);
-        } catch (error) {
-          const message = withoutDescriptorNotice((error as Error).message);
-          const outcome = attestFailure(message);
-          if (outcome === "pending") waiting++;
-          else bump(failures, outcome);
-          console.warn(`[people] bot ${bot.player.index}: ${outcome} after ${seconds()} s: ${message.slice(0, 300)}`);
+        // A 429 is the endpoint's rate limit, which a game on the same network can trigger: wait and try again.
+        for (let attempt = 1; ; attempt++) {
+          const attestStart = Date.now();
+          const seconds = () => ((Date.now() - attestStart) / 1000).toFixed(1);
+          try {
+            const identity = await attest(bot.mnemonic, usernameBase(bot.player.index));
+            if (identity.address !== bot.candidate.address) throw new Error(`attested ${identity.address}, not the bot's identity account ${bot.candidate.address}`);
+            attestMs.add(Date.now() - attestStart);
+            attestCount++;
+            console.log(`[people] bot ${bot.player.index}: ${identity.liteUsername} in ${seconds()} s`);
+            return;
+          } catch (error) {
+            const message = withoutDescriptorNotice((error as Error).message);
+            const outcome = attestFailure(message);
+            console.warn(`[people] bot ${bot.player.index}: ${outcome} after ${seconds()} s: ${message.slice(0, 300)}`);
+            if (outcome === "HTTP 429" && attempt < RATE_LIMIT_ATTEMPTS) {
+              await sleep(RATE_LIMIT_WAIT_MS);
+              continue;
+            }
+            if (outcome === "pending") waiting++;
+            else bump(failures, outcome);
+            return;
+          }
         }
       },
       options.concurrency,

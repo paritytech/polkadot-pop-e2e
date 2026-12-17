@@ -1,5 +1,6 @@
 // The phones job: each bot of this machine is a phone whose truapi-host runs the deployed app from
-// its alarm through the game, its report and the payoff (phone/game-ghost.ts).
+// its alarm through the game, its report and the payoff (phone/game-ghost.ts), and the Jollity
+// worker beside it (phone/worker-ghost.ts).
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -13,6 +14,7 @@ import type { PalletGame } from "@jollity/protocol/src/engine";
 import { hostMnemonic, hostPlayer } from "./keys.js";
 import { emptyPayoffStats, type PayoffResult } from "./phone/payoff.js";
 import { PhoneStats } from "./phone/stats.js";
+import { WORKER_LOG_READ_MS, WorkerStats } from "./phone/worker.js";
 import { scrapeAll, type NodeMetrics } from "./prometheus.js";
 import { addCounts, bump, SignallingStats } from "./stats.js";
 import { APP_NETWORKS, type Target } from "./target.js";
@@ -38,6 +40,10 @@ export interface PhonePlan {
   resultPath: string;
   /** When the phone writes its result as it stands, if it hasn't finished: before the runner kills it. */
   resultBy: number;
+  /** When the worker leaves, after the app: how long a phone's host keeps its worker is an assumption of the run (`runPhones`). */
+  workerLeaveAt: number;
+  /** Where the worker writes its `WorkerStats`. */
+  workerResultPath: string;
   /** The run's ICE settings, and this bot's group of them. */
   video: { ice: RunIce; group: VideoGroup };
 }
@@ -50,13 +56,28 @@ export interface PhoneResult {
   payoff?: PayoffResult;
 }
 
-/** CPU and memory of the truapi-host processes a machine started, per bot. */
-export interface HostUsage {
+/** A phone's processes: its truapi-host, the worker's script the host runs (phone/worker-ghost.ts) and the app's script that one starts. */
+export const PHONE_PARTS = ["host", "app", "worker"] as const;
+export type PhonePart = (typeof PHONE_PARTS)[number];
+
+/** CPU and memory per bot: CPU as a share of one core. */
+export interface BotUsage {
+  cpuPercentPerBot: number;
+  rssMbPerBot: number;
+}
+
+/** A phone's processes over one phase, together and by part. */
+export interface PhaseUsage extends BotUsage {
+  parts: Record<PhonePart, BotUsage>;
+}
+
+/** CPU and memory of the truapi-host processes a machine started, per bot, over the game. */
+export interface HostUsage extends PhaseUsage {
   processes: number;
   /** Processes that exited with an error, by exit code or signal. */
   failures: Record<string, number>;
-  cpuPercentPerBot: number;
-  rssMbPerBot: number;
+  /** From the game's end until the workers leave: the payoff, the worker's claims and its log reads. RSS is the phase's peak. */
+  afterGame: PhaseUsage;
 }
 
 /** A machine's `host.n<players>.shard<i>.json`, which the summary job merges with the other machines'. */
@@ -80,6 +101,7 @@ export interface PhonesShardResult {
   video: VideoGroups;
   phones: PhoneStats;
   payoff: PayoffResult;
+  worker: WorkerStats;
 }
 
 export interface PhoneRun {
@@ -101,12 +123,16 @@ export interface PhoneRun {
   stackArgs: string[];
   outDir: string;
   video: VideoRun;
+  /** How long each phone's worker runs after the app is put away. */
+  workerStayMs: number;
 }
 
-const SCRIPT = resolve(import.meta.dirname, "phone/game-ghost.ts");
+const SCRIPT = resolve(import.meta.dirname, "phone/worker-ghost.ts");
 /** After the leave, a phone still running writes its result as it stands, then is killed. */
 const RESULT_GRACE_MS = 30_000;
 const EXIT_GRACE_MS = 60_000;
+/** How often the after-game phase samples the phones' processes. */
+const AFTER_GAME_SAMPLE_MS = 15_000;
 
 /** The bot offsets of `count` bots that shard `shard` runs, dealt to shards in turn. */
 export function shardBots(count: number, shard: Shard): number[] {
@@ -128,17 +154,20 @@ export function startHost(
   host: HostLaunch,
   bot: number,
   script: string,
-  options: { basePath: string; logPath: string; env: Record<string, string> },
+  options: { basePath: string; logPath: string; env: Record<string, string>; executionKind?: "worker" },
 ): { child: ChildProcess; exit: Promise<string | null> } {
   const log = createWriteStream(options.logPath);
-  const child = spawn(host.binary, ["signing-host", ...host.stackArgs, "--product-id", host.productId, "--auto-accept", "--script", script], {
+  const kind = options.executionKind ? ["--execution-kind", options.executionKind] : [];
+  const child = spawn(host.binary, ["signing-host", ...host.stackArgs, "--product-id", host.productId, "--auto-accept", ...kind, "--script", script], {
     env: {
       ...process.env,
       TRUAPI_HOST_NO_UPDATE: "1",
       TRUAPI_HOST_BASE_PATH: options.basePath,
       HOST_CLI_SIGNER_MNEMONIC: hostMnemonic(host.seed, bot),
-      // The app's network, from which its chain reads take the genesis fallback and TLD.
+      // The app's network, from which its chain reads take the genesis fallback and TLD, and its
+      // product name, which its logs carry as the deploy sets it.
       NEXT_PUBLIC_NETWORK_NAME: APP_NETWORKS[host.network],
+      NEXT_PUBLIC_PRODUCT_DOTNS: host.productId,
       ...options.env,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -154,7 +183,8 @@ export function startHost(
   return { child, exit };
 }
 
-type ProcessTable = Map<number, { parent: number; cpuSeconds: number; rssKb: number }>;
+type Usage = { cpuSeconds: number; rssKb: number };
+export type ProcessTable = Map<number, Usage & { parent: number }>;
 
 /** CPU seconds and RSS of every process, keyed by pid, with each process's parent. */
 async function readProcessTable(): Promise<ProcessTable> {
@@ -170,23 +200,59 @@ async function readProcessTable(): Promise<ProcessTable> {
   return table;
 }
 
-/** CPU seconds and RSS of `root` and every process below it, such as a host's bun script. */
-function treeUsage(table: ProcessTable, root: number): { cpuSeconds: number; rssKb: number } {
-  const usage = { cpuSeconds: 0, rssKb: 0 };
-  for (const [pid, entry] of table) {
+/** One process of a phone, with its part. */
+export interface PhoneProcess extends Usage {
+  pid: number;
+  part: PhonePart;
+}
+
+/**
+ * The processes of the phone whose truapi-host is `root`, by their depth below it: the host, the
+ * worker's script it runs, and the scripts that one starts (the app, the worker's log reader).
+ */
+export function phoneProcesses(table: ProcessTable, root: number): PhoneProcess[] {
+  const found: PhoneProcess[] = [];
+  for (const [pid, { cpuSeconds, rssKb }] of table) {
     let ancestor: number | undefined = pid;
-    while (ancestor && ancestor !== root) ancestor = table.get(ancestor)?.parent;
-    if (ancestor !== root) continue;
-    usage.cpuSeconds += entry.cpuSeconds;
-    usage.rssKb += entry.rssKb;
+    let depth = 0;
+    for (; ancestor && ancestor !== root; depth++) ancestor = table.get(ancestor)?.parent;
+    if (ancestor === root) found.push({ pid, part: depth === 0 ? "host" : depth === 1 ? "worker" : "app", cpuSeconds, rssKb });
   }
-  return usage;
+  return found;
+}
+
+/**
+ * Per-bot usage of `bots` phones over a phase `seconds` long, from snapshots of their processes:
+ * each process's CPU between its first and last snapshot (all of it for one started in the
+ * phase), and the highest RSS any snapshot holds.
+ */
+export function phaseUsage(snapshots: PhoneProcess[][], seconds: number, bots: number): PhaseUsage {
+  const startCpu = new Map(snapshots[0]?.map((entry) => [entry.pid, entry.cpuSeconds]));
+  const last = new Map<number, PhoneProcess>();
+  const peakKb = { host: 0, app: 0, worker: 0, whole: 0 };
+  for (const snapshot of snapshots) {
+    const kb = { host: 0, app: 0, worker: 0 };
+    for (const entry of snapshot) {
+      last.set(entry.pid, entry);
+      kb[entry.part] += entry.rssKb;
+    }
+    for (const part of PHONE_PARTS) peakKb[part] = Math.max(peakKb[part], kb[part]);
+    peakKb.whole = Math.max(peakKb.whole, kb.host + kb.app + kb.worker);
+  }
+  const cpu = { host: 0, app: 0, worker: 0 };
+  for (const [pid, entry] of last) cpu[entry.part] += entry.cpuSeconds - (startCpu.get(pid) ?? 0);
+  const perBot = (cpuSeconds: number, rssKb: number): BotUsage =>
+    bots > 0 && seconds > 0 ? { cpuPercentPerBot: (cpuSeconds / seconds / bots) * 100, rssMbPerBot: rssKb / 1024 / bots } : { cpuPercentPerBot: 0, rssMbPerBot: 0 };
+  return {
+    ...perBot(cpu.host + cpu.app + cpu.worker, peakKb.whole),
+    parts: { host: perBot(cpu.host, peakKb.host), app: perBot(cpu.app, peakKb.app), worker: perBot(cpu.worker, peakKb.worker) },
+  };
 }
 
 /**
  * Plays this machine's share of the run's bots as phones, each in its own
- * `truapi-host signing-host --script phone/game-ghost.ts` started when its alarm rings, 60 s
- * before the game, and writes the machine's result.
+ * `truapi-host signing-host --execution-kind worker --script phone/worker-ghost.ts` started when
+ * its alarm rings, 60 s before the game, and writes the machine's result.
  */
 export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const { shard, target, video, game } = run;
@@ -199,6 +265,10 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   // The CLI host's own alarm never rings, so the runner opens the app at the alarm's time.
   const alarmAt = joinAtMs(game.game_date);
   const leaveAt = window.end + run.stayMs;
+  // When a phone's host runs the worker is the host's call (truapi host_logic/worker.rs starts one
+  // on demand), so the run assumes it: from the app's open at the alarm until `workerStayMs` after
+  // the app is put away, for its claims of the credits the app pocketed to land (README, Phones).
+  const workerLeaveAt = leaveAt + run.workerStayMs;
   const lateMs = Math.max(0, Date.now() - alarmAt);
   if (lateMs > 1_000) console.warn(`[host] starting ${lateMs} ms after the alarm`);
 
@@ -207,11 +277,12 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const planDir = join(tmpdir(), "pop-e2e-load", run.runId, `n${run.players}`);
   await Promise.all([mkdir(workDir, { recursive: true }), mkdir(planDir, { recursive: true })]);
   const processes: Array<{ child: ChildProcess; exit: Promise<string | null> }> = [];
-  const resultPaths: string[] = [];
+  const resultPaths: Array<{ phone: string; worker: string }> = [];
   const launch = async (offset: number) => {
     const bot = run.firstBot + offset;
     const name = `bot${bot}`;
     const resultPath = join(workDir, `${name}.result.json`);
+    const workerResultPath = join(workDir, `${name}.worker.json`);
     const planPath = join(planDir, `${name}.plan.json`);
     const plan: PhonePlan = {
       namespace: run.productId,
@@ -221,16 +292,20 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
       leaveAt,
       resultPath,
       resultBy: leaveAt + RESULT_GRACE_MS,
+      workerLeaveAt,
+      workerResultPath,
       video: { ice: video.ice, group: videoGroupOf(offset, video.split) },
     };
     await writeFile(planPath, JSON.stringify(plan));
-    resultPaths.push(resultPath);
+    resultPaths.push({ phone: resultPath, worker: workerResultPath });
     await sleepUntil(alarmAt);
     processes.push(
       startHost({ ...run, network: target.network }, bot, SCRIPT, {
         basePath: join(planDir, name),
         logPath: join(workDir, `${name}.log`),
-        env: { PHONE_PLAN: planPath },
+        // The chat transcript carries the bot's icons, so it stays with the plans, out of the uploaded results.
+        env: { PHONE_PLAN: planPath, TRUAPI_CHAT_LOG: join(planDir, `${name}.chat.jsonl`) },
+        executionKind: "worker",
       }),
     );
   };
@@ -238,7 +313,7 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
 
   const sample = async () => {
     const table = await readProcessTable();
-    return processes.map(({ child }) => (child.pid !== undefined && table.has(child.pid) ? treeUsage(table, child.pid) : undefined));
+    return processes.flatMap(({ child }) => (child.pid !== undefined ? phoneProcesses(table, child.pid) : []));
   };
   // The hosts run from their alarm, after the window opened.
   const sampledFrom = Math.max(window.start, alarmAt + 1_000);
@@ -253,7 +328,16 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const atWindowEnd = await sample();
 
   await launches;
-  const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, leaveAt + EXIT_GRACE_MS - Date.now()));
+  // After the game: the payoff's Continue, the worker's claims, and its log reads after the app leaves.
+  const afterGame = [atWindowEnd];
+  while (Date.now() + AFTER_GAME_SAMPLE_MS < workerLeaveAt) {
+    await sleepUntil(Date.now() + AFTER_GAME_SAMPLE_MS);
+    afterGame.push(await sample());
+  }
+  const afterGameSeconds = (Date.now() - window.end) / 1000;
+  // An app cut off at its `resultBy`, then the worker's two log reads, can end past `workerLeaveAt`.
+  const killAt = Math.max(leaveAt + RESULT_GRACE_MS + WORKER_LOG_READ_MS, workerLeaveAt) + WORKER_LOG_READ_MS + EXIT_GRACE_MS;
+  const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, killAt - Date.now()));
   const failures: Record<string, number> = {};
   for (const failure of await Promise.all(processes.map(({ exit }) => exit))) if (failure) bump(failures, failure);
   clearTimeout(timer);
@@ -262,9 +346,13 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const videoGroups = new VideoGroups();
   const phones = new PhoneStats();
   const payoff = emptyPayoffStats();
+  const worker = new WorkerStats();
   let missingResults = 0;
   for (const path of resultPaths) {
-    const result = await readFile(path, "utf8").then((text) => JSON.parse(text) as PhoneResult, () => undefined);
+    const workerResult = await readFile(path.worker, "utf8").then((text) => JSON.parse(text) as WorkerStats, () => undefined);
+    if (workerResult) worker.add(workerResult);
+    else worker.missing++;
+    const result = await readFile(path.phone, "utf8").then((text) => JSON.parse(text) as PhoneResult, () => undefined);
     if (!result) {
       missingResults++;
       continue;
@@ -275,17 +363,6 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     if (result.payoff) addCounts(payoff, result.payoff);
   }
 
-  let cpuSeconds = 0;
-  let rssKb = 0;
-  let botsInSample = 0;
-  atWindowEnd.forEach((end, position) => {
-    const start = atWindowStart[position];
-    if (!start || !end) return;
-    cpuSeconds += end.cpuSeconds - start.cpuSeconds;
-    rssKb += end.rssKb;
-    botsInSample++;
-  });
-  const seconds = (window.end - sampledFrom) / 1000;
   const result: PhonesShardResult = {
     layer: "host",
     runId: run.runId,
@@ -300,13 +377,14 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     hosts: {
       processes: processes.length,
       failures,
-      cpuPercentPerBot: botsInSample > 0 ? (cpuSeconds / seconds / botsInSample) * 100 : 0,
-      rssMbPerBot: botsInSample > 0 ? rssKb / 1024 / botsInSample : 0,
+      ...phaseUsage([atWindowStart, atWindowEnd], (window.end - sampledFrom) / 1000, processes.length),
+      afterGame: phaseUsage(afterGame, afterGameSeconds, processes.length),
     },
     missingResults,
     video: videoGroups,
     phones,
     payoff,
+    worker,
   };
   const file = join(run.outDir, `host.n${run.players}.shard${shard.index}.json`);
   await writeFile(file, JSON.stringify(result, null, 2));

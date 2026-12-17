@@ -2,11 +2,11 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { runChain } from "./chain.js";
 import { runPhones, shardBots, type Shard } from "./host.js";
-import { requireAppCheckout } from "./phone/app.js";
+import { buildWorker, requireAppCheckout } from "./phone/app.js";
 import { planGame, waitForSignUp } from "./join.js";
 import { deriveLiteBot, LITE_FIRST_INDEX, provisionLitePeople, type LiteBot } from "./lite.js";
 import { chainMarkdown, DEFAULT_THRESHOLDS, writeSummary } from "./report.js";
-import { gameProductId, networkTld, resolveTarget, connectPeople, type Target } from "./target.js";
+import { APP_NETWORKS, gameProductId, networkTld, resolveTarget, connectPeople, type Target } from "./target.js";
 import { iso } from "./time.js";
 import { runSignUps, signUpLeadMs, signUpMarkdown } from "./phone/signup.js";
 import { APP_STUN_URLS } from "./video/ice.js";
@@ -61,6 +61,8 @@ Sign-up (signup and target):
 Phones (host; truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
   --shard <i/n>         This machine's share of the bots, also for signup (default 0/1)
   --stay <s>            How long each phone stays after the game's play for its report and payoff (default 480)
+  --worker-stay <s>     How long each phone's Jollity worker runs after the app is put away, for its NFT
+                        claims of the credits the app pocketed (default 300)
   --run-id <id>         Separates the results of runs (default local-<time>)
   --out <dir>           Result directory (default results/<run-id>)
   Each phone's mesh makes real WebRTC peer connections (werift), each link negotiated as the app's
@@ -94,6 +96,7 @@ const { positionals, values } = parseArgs({
     relay: { type: "boolean", default: false },
     stun: { type: "string" },
     stay: { type: "string", default: "480" },
+    "worker-stay": { type: "string", default: "300" },
     "turn-bots": { type: "string" },
     "relay-bots": { type: "string" },
     "ice-address": { type: "string" },
@@ -212,11 +215,9 @@ switch (values.help ? undefined : command) {
     const stackArgs = await truapiHostStackArgs("host");
     const target = await resolveTarget(targetOptions);
     try {
-      if (stackArgs[0] === "--stack" && process.env.TRUAPI_CHAIN_BACKEND === "light-client") {
-        throw new Error("truapi-host runs on a light client only on a built-in network: unset STACK or TRUAPI_CHAIN_BACKEND");
-      }
       // The phones run the app checkout: missing, the run stops now, not after the sign-up wait.
       requireAppCheckout();
+      await buildWorker(APP_NETWORKS[target.network], productIdOf(target));
       const shard = parseShard(values.shard);
       const players = positiveInteger("players", values.players);
       const own = shardBots(players, shard);
@@ -244,6 +245,7 @@ switch (values.help ? undefined : command) {
         stackArgs,
         outDir,
         video,
+        workerStayMs: seconds("worker-stay", values["worker-stay"]),
       });
       if (shard.count === 1) console.log((await writeSummary(outDir, DEFAULT_THRESHOLDS)).text);
     } catch (error) {
