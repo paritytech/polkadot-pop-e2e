@@ -1029,6 +1029,7 @@ jobs:
     if: >-
       inputs.engine == 'env-manager'
       || (github.event_name == 'pull_request'
+          && github.repository == 'paritytech/polkadot-pop-e2e'
           && github.event.pull_request.head.repo.full_name == github.repository
           && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
