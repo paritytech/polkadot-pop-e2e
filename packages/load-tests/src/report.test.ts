@@ -40,11 +40,12 @@ function shard(index: number, accepted: number, delivered: number, lagMs = 10, r
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: lagMs, p99: lagMs, max: lagMs },
-      hosts: { processes: 50, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0 },
+      hosts: { processes: 50, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0, parts: { host: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, app: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, worker: { cpuPercentPerBot: 0, rssMbPerBot: 0 } } },
       missingResults: 0,
       video,
       phones: new PhoneStats(),
       payoff: {},
+      worker: {},
     }),
   );
 }
@@ -94,6 +95,17 @@ describe("summarizeStep", () => {
     const summary = summarizeStep([shard(0, 10, 500)], DEFAULT_THRESHOLDS);
     expect(summary.findings).toContain("client: 1 of 2 machines sent no result");
     expect(summary.verdict).toBe("inconclusive");
+  });
+
+  it("weights a phone's CPU and RSS, whole and by part, by each machine's bots", () => {
+    const usage = (cpuPercentPerBot: number, rssMbPerBot: number) => ({ cpuPercentPerBot, rssMbPerBot });
+    const busy = shard(0, 10, 990);
+    busy.hosts = { processes: 30, failures: {}, ...usage(12, 400), parts: { host: usage(4, 150), app: usage(7, 200), worker: usage(1, 50) } };
+    const quiet = shard(1, 10, 990);
+    quiet.hosts = { processes: 10, failures: {}, ...usage(4, 200), parts: { host: usage(2, 100), app: usage(1, 80), worker: usage(1, 20) } };
+    const { hosts } = summarizeStep([busy, quiet], DEFAULT_THRESHOLDS);
+    expect(usage(hosts.cpuPercentPerBot, hosts.rssMbPerBot)).toEqual(usage(10, 350));
+    expect(hosts.parts).toEqual({ host: usage(3.5, 137.5), app: usage(5.5, 170), worker: usage(1, 42.5) });
   });
 
   // statement-core's expiry floor carries a burst's expiries past the end of their second, so the
@@ -213,5 +225,16 @@ describe("writeSummary", () => {
     expect(phones.outcomes).toEqual(outcomes);
     expect(text).toContain("- durationMs: p50 / p95 / max");
     expect(text).toContain("On chain: 3 of 4 bots signed up, 3 reports counted, 2 bots attended.");
+  });
+
+  it("sums the workers' sections over machines and sets their claims against the credits the apps pocketed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "load-summary-"));
+    for (const index of [0, 1]) {
+      const machine = { ...shard(index, 10, 990), payoff: { pocketedCredits: 2 }, worker: { bots: 50, mints: { landed: index + 1, "waits: the host has no purses": 1 } } };
+      await writeFile(join(dir, `host.n100.shard${index}.json`), JSON.stringify(machine));
+    }
+    const { text } = await writeSummary(dir, DEFAULT_THRESHOLDS);
+    expect(text).toContain("- mints: landed 3, waits: the host has no purses 2");
+    expect(text).toContain("Worker NFT claims: 3 landed, 0 found claimed already, of 4 credits the apps pocketed.");
   });
 });
