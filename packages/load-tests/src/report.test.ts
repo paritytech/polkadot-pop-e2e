@@ -10,6 +10,9 @@ import { DeliveryCounter, STALL_MS, SignallingStats, countDeliveryGap, creditedD
 import { summarizeVideoGroups, videoMarkdown } from "./video/report.js";
 import { VideoGroups, VideoStats } from "./video/stats.js";
 
+const zero = { cpuPercentPerBot: 0, rssMbPerBot: 0 };
+const idle = { ...zero, parts: { host: zero, app: zero, worker: zero } };
+
 function shard(index: number, accepted: number, delivered: number, lagMs = 10, record?: (stats: SignallingStats) => void): PhonesShardResult {
   const stats = new SignallingStats();
   record?.(stats);
@@ -40,7 +43,7 @@ function shard(index: number, accepted: number, delivered: number, lagMs = 10, r
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: lagMs, p99: lagMs, max: lagMs },
-      hosts: { processes: 50, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0, parts: { host: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, app: { cpuPercentPerBot: 0, rssMbPerBot: 0 }, worker: { cpuPercentPerBot: 0, rssMbPerBot: 0 } } },
+      hosts: { processes: 50, failures: {}, ...idle, afterGame: idle },
       missingResults: 0,
       video,
       phones: new PhoneStats(),
@@ -97,15 +100,18 @@ describe("summarizeStep", () => {
     expect(summary.verdict).toBe("inconclusive");
   });
 
-  it("weights a phone's CPU and RSS, whole and by part, by each machine's bots", () => {
+  it("weights a phone's CPU and RSS, whole and by part, in both phases, by each machine's bots", () => {
     const usage = (cpuPercentPerBot: number, rssMbPerBot: number) => ({ cpuPercentPerBot, rssMbPerBot });
     const busy = shard(0, 10, 990);
-    busy.hosts = { processes: 30, failures: {}, ...usage(12, 400), parts: { host: usage(4, 150), app: usage(7, 200), worker: usage(1, 50) } };
+    const busyGame = { ...usage(12, 400), parts: { host: usage(4, 150), app: usage(7, 200), worker: usage(1, 50) } };
+    busy.hosts = { processes: 30, failures: {}, ...busyGame, afterGame: busyGame };
     const quiet = shard(1, 10, 990);
-    quiet.hosts = { processes: 10, failures: {}, ...usage(4, 200), parts: { host: usage(2, 100), app: usage(1, 80), worker: usage(1, 20) } };
+    const quietGame = { ...usage(4, 200), parts: { host: usage(2, 100), app: usage(1, 80), worker: usage(1, 20) } };
+    quiet.hosts = { processes: 10, failures: {}, ...quietGame, afterGame: quietGame };
     const { hosts } = summarizeStep([busy, quiet], DEFAULT_THRESHOLDS);
-    expect(usage(hosts.cpuPercentPerBot, hosts.rssMbPerBot)).toEqual(usage(10, 350));
-    expect(hosts.parts).toEqual({ host: usage(3.5, 137.5), app: usage(5.5, 170), worker: usage(1, 42.5) });
+    const merged = { ...usage(10, 350), parts: { host: usage(3.5, 137.5), app: usage(5.5, 170), worker: usage(1, 42.5) } };
+    expect({ ...usage(hosts.cpuPercentPerBot, hosts.rssMbPerBot), parts: hosts.parts }).toEqual(merged);
+    expect(hosts.afterGame).toEqual(merged);
   });
 
   // statement-core's expiry floor carries a burst's expiries past the end of their second, so the

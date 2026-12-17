@@ -14,7 +14,7 @@ import type { PalletGame } from "@jollity/protocol/src/engine";
 import { hostMnemonic, hostPlayer } from "./keys.js";
 import { emptyPayoffStats, type PayoffResult } from "./phone/payoff.js";
 import { PhoneStats } from "./phone/stats.js";
-import { WorkerStats } from "./phone/worker.js";
+import { WORKER_LOG_READ_MS, WorkerStats } from "./phone/worker.js";
 import { scrapeAll, type NodeMetrics } from "./prometheus.js";
 import { addCounts, bump, SignallingStats } from "./stats.js";
 import { APP_NETWORKS, type Target } from "./target.js";
@@ -60,16 +60,24 @@ export interface PhoneResult {
 export const PHONE_PARTS = ["host", "app", "worker"] as const;
 export type PhonePart = (typeof PHONE_PARTS)[number];
 
-/** CPU and memory of the truapi-host processes a machine started, per bot. */
-export interface HostUsage {
+/** CPU and memory per bot: CPU as a share of one core. */
+export interface BotUsage {
+  cpuPercentPerBot: number;
+  rssMbPerBot: number;
+}
+
+/** A phone's processes over one phase, together and by part. */
+export interface PhaseUsage extends BotUsage {
+  parts: Record<PhonePart, BotUsage>;
+}
+
+/** CPU and memory of the truapi-host processes a machine started, per bot, over the game. */
+export interface HostUsage extends PhaseUsage {
   processes: number;
   /** Processes that exited with an error, by exit code or signal. */
   failures: Record<string, number>;
-  /** A phone's processes together over the game. */
-  cpuPercentPerBot: number;
-  rssMbPerBot: number;
-  /** The same by part of the phone. */
-  parts: Record<PhonePart, { cpuPercentPerBot: number; rssMbPerBot: number }>;
+  /** From the game's end until the workers leave: the payoff, the worker's claims and its log reads. RSS is the phase's peak. */
+  afterGame: PhaseUsage;
 }
 
 /** A machine's `host.n<players>.shard<i>.json`, which the summary job merges with the other machines'. */
@@ -123,6 +131,8 @@ const SCRIPT = resolve(import.meta.dirname, "phone/worker-ghost.ts");
 /** After the leave, a phone still running writes its result as it stands, then is killed. */
 const RESULT_GRACE_MS = 30_000;
 const EXIT_GRACE_MS = 60_000;
+/** How often the after-game phase samples the phones' processes. */
+const AFTER_GAME_SAMPLE_MS = 15_000;
 
 /** The bot offsets of `count` bots that shard `shard` runs, dealt to shards in turn. */
 export function shardBots(count: number, shard: Shard): number[] {
@@ -171,8 +181,8 @@ export function startHost(
   return { child, exit };
 }
 
-type ProcessTable = Map<number, { parent: number; cpuSeconds: number; rssKb: number }>;
 type Usage = { cpuSeconds: number; rssKb: number };
+export type ProcessTable = Map<number, Usage & { parent: number }>;
 
 /** CPU seconds and RSS of every process, keyed by pid, with each process's parent. */
 async function readProcessTable(): Promise<ProcessTable> {
@@ -188,19 +198,53 @@ async function readProcessTable(): Promise<ProcessTable> {
   return table;
 }
 
-/** CPU seconds and RSS of the phone whose truapi-host is `root`, by part: a process's part is its depth below the host. */
-function phoneUsage(table: ProcessTable, root: number): Record<PhonePart, Usage> {
-  const usage = { host: { cpuSeconds: 0, rssKb: 0 }, worker: { cpuSeconds: 0, rssKb: 0 }, app: { cpuSeconds: 0, rssKb: 0 } };
-  for (const [pid, entry] of table) {
+/** One process of a phone, with its part. */
+export interface PhoneProcess extends Usage {
+  pid: number;
+  part: PhonePart;
+}
+
+/**
+ * The processes of the phone whose truapi-host is `root`, by their depth below it: the host, the
+ * worker's script it runs, and the scripts that one starts (the app, the worker's log reader).
+ */
+export function phoneProcesses(table: ProcessTable, root: number): PhoneProcess[] {
+  const found: PhoneProcess[] = [];
+  for (const [pid, { cpuSeconds, rssKb }] of table) {
     let ancestor: number | undefined = pid;
     let depth = 0;
     for (; ancestor && ancestor !== root; depth++) ancestor = table.get(ancestor)?.parent;
-    if (ancestor !== root) continue;
-    const part = usage[depth === 0 ? "host" : depth === 1 ? "worker" : "app"];
-    part.cpuSeconds += entry.cpuSeconds;
-    part.rssKb += entry.rssKb;
+    if (ancestor === root) found.push({ pid, part: depth === 0 ? "host" : depth === 1 ? "worker" : "app", cpuSeconds, rssKb });
   }
-  return usage;
+  return found;
+}
+
+/**
+ * Per-bot usage of `bots` phones over a phase `seconds` long, from snapshots of their processes:
+ * each process's CPU between its first and last snapshot (all of it for one started in the
+ * phase), and the highest RSS any snapshot holds.
+ */
+export function phaseUsage(snapshots: PhoneProcess[][], seconds: number, bots: number): PhaseUsage {
+  const startCpu = new Map(snapshots[0]?.map((entry) => [entry.pid, entry.cpuSeconds]));
+  const last = new Map<number, PhoneProcess>();
+  const peakKb = { host: 0, app: 0, worker: 0, whole: 0 };
+  for (const snapshot of snapshots) {
+    const kb = { host: 0, app: 0, worker: 0 };
+    for (const entry of snapshot) {
+      last.set(entry.pid, entry);
+      kb[entry.part] += entry.rssKb;
+    }
+    for (const part of PHONE_PARTS) peakKb[part] = Math.max(peakKb[part], kb[part]);
+    peakKb.whole = Math.max(peakKb.whole, kb.host + kb.app + kb.worker);
+  }
+  const cpu = { host: 0, app: 0, worker: 0 };
+  for (const [pid, entry] of last) cpu[entry.part] += entry.cpuSeconds - (startCpu.get(pid) ?? 0);
+  const perBot = (cpuSeconds: number, rssKb: number): BotUsage =>
+    bots > 0 && seconds > 0 ? { cpuPercentPerBot: (cpuSeconds / seconds / bots) * 100, rssMbPerBot: rssKb / 1024 / bots } : { cpuPercentPerBot: 0, rssMbPerBot: 0 };
+  return {
+    ...perBot(cpu.host + cpu.app + cpu.worker, peakKb.whole),
+    parts: { host: perBot(cpu.host, peakKb.host), app: perBot(cpu.app, peakKb.app), worker: perBot(cpu.worker, peakKb.worker) },
+  };
 }
 
 /**
@@ -267,7 +311,7 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
 
   const sample = async () => {
     const table = await readProcessTable();
-    return processes.map(({ child }) => (child.pid !== undefined && table.has(child.pid) ? phoneUsage(table, child.pid) : undefined));
+    return processes.flatMap(({ child }) => (child.pid !== undefined ? phoneProcesses(table, child.pid) : []));
   };
   // The hosts run from their alarm, after the window opened.
   const sampledFrom = Math.max(window.start, alarmAt + 1_000);
@@ -282,7 +326,15 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
   const atWindowEnd = await sample();
 
   await launches;
-  const killAt = Math.max(leaveAt + RESULT_GRACE_MS, workerLeaveAt) + EXIT_GRACE_MS;
+  // After the game: the payoff's Continue, the worker's claims, and its log reads after the app leaves.
+  const afterGame = [atWindowEnd];
+  while (Date.now() + AFTER_GAME_SAMPLE_MS < workerLeaveAt) {
+    await sleepUntil(Date.now() + AFTER_GAME_SAMPLE_MS);
+    afterGame.push(await sample());
+  }
+  const afterGameSeconds = (Date.now() - window.end) / 1000;
+  // An app cut off at its `resultBy`, then the worker's two log reads, can end past `workerLeaveAt`.
+  const killAt = Math.max(leaveAt + RESULT_GRACE_MS + WORKER_LOG_READ_MS, workerLeaveAt) + WORKER_LOG_READ_MS + EXIT_GRACE_MS;
   const timer = setTimeout(() => processes.forEach(({ child }) => child.kill("SIGKILL")), Math.max(0, killAt - Date.now()));
   const failures: Record<string, number> = {};
   for (const failure of await Promise.all(processes.map(({ exit }) => exit))) if (failure) bump(failures, failure);
@@ -309,21 +361,6 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     if (result.payoff) addCounts(payoff, result.payoff);
   }
 
-  const used = { host: { cpuSeconds: 0, rssKb: 0 }, app: { cpuSeconds: 0, rssKb: 0 }, worker: { cpuSeconds: 0, rssKb: 0 } };
-  let botsInSample = 0;
-  atWindowEnd.forEach((end, position) => {
-    const start = atWindowStart[position];
-    if (!start || !end) return;
-    for (const part of PHONE_PARTS) {
-      used[part].cpuSeconds += end[part].cpuSeconds - start[part].cpuSeconds;
-      used[part].rssKb += end[part].rssKb;
-    }
-    botsInSample++;
-  });
-  const seconds = (window.end - sampledFrom) / 1000;
-  const perBot = ({ cpuSeconds, rssKb }: Usage) =>
-    botsInSample > 0 ? { cpuPercentPerBot: (cpuSeconds / seconds / botsInSample) * 100, rssMbPerBot: rssKb / 1024 / botsInSample } : { cpuPercentPerBot: 0, rssMbPerBot: 0 };
-  const whole = Object.values(used).reduce((sum, part) => ({ cpuSeconds: sum.cpuSeconds + part.cpuSeconds, rssKb: sum.rssKb + part.rssKb }));
   const result: PhonesShardResult = {
     layer: "host",
     runId: run.runId,
@@ -338,8 +375,8 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
     hosts: {
       processes: processes.length,
       failures,
-      ...perBot(whole),
-      parts: { host: perBot(used.host), app: perBot(used.app), worker: perBot(used.worker) },
+      ...phaseUsage([atWindowStart, atWindowEnd], (window.end - sampledFrom) / 1000, processes.length),
+      afterGame: phaseUsage(afterGame, afterGameSeconds, processes.length),
     },
     missingResults,
     video: videoGroups,
