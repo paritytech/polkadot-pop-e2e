@@ -65,7 +65,7 @@ concurrency:
 env:
   NETWORK: ${{ inputs.network }}
   # truapi-host rejects previewnet when its built-in descriptor is older than the published one,
-  # so previewnet runs read the published stack, which truapi-host takes over RPC only.
+  # so previewnet runs read the published stack.
   STACK: ${{ inputs.network == 'previewnet' && 'https://previewnet.substrate.dev/.well-known/trinity-stack.json' || '' }}
   PLAYERS: ${{ inputs.players }}
   ARGS: ${{ inputs.args }}
@@ -140,10 +140,6 @@ jobs:
           CHAIN_BACKEND: ${{ inputs.chain_backend }}
         run: |
           set -euo pipefail
-          if [ "$NETWORK" = previewnet ] && [ "$CHAIN_BACKEND" = light-client ]; then
-            echo "::error::previewnet runs read the published stack, which truapi-host takes over RPC only: use chain_backend rpc"
-            exit 1
-          fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
           default=150
           per=${PER_MACHINE:-$default}

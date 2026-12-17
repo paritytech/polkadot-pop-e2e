@@ -15,7 +15,7 @@ Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-
 | `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the default: 150 bots, each playing video (see [Video](#video)) |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `signup_window` | minutes before the registration's end, less a 30 s margin, over which the bots tap Register (default 4) |
-| `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot; previewnet takes `rpc` only |
+| `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot |
 | `host_log` | truapi-host's log level; `debug` records why each connection ended |
 | `args` | more CLI options, such as `--stay 600`; changing `--seed` or `--lite-from` plays other lite bots |
 | `people_only` | runs `load people --players <players>` alone, on one parity-large for up to 12 h, to make lite bots `--lite-from`.. lite people (see [Lite people](#lite-people)); a rerun continues where the last one stopped, and a game run on the same network doesn't wait for it |
