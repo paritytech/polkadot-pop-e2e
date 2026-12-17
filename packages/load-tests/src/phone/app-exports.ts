@@ -20,6 +20,7 @@ export const APP_EXPORTS = {
   "lib/collectables/collectables-feed": ["holdCollectablesFeed", "runCollectablesFeed"],
   "lib/collectables/collectables-screen-host": ["createCollectablesScreenHost"],
   "lib/debug/log-store": ["addDevLogSink", "devLog"],
+  "lib/debug/worker-evidence": ["readWorkerEvidence"],
   "lib/draw/auto-claim": ["startAutoClaim"],
   "lib/draw/draw-idle": ["createDrawIdle"],
   "lib/draw/draw-load": ["loadDraw", "peekDraw"],
