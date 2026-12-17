@@ -1,24 +1,8 @@
-import {
-  calibrateStoreClock,
-  calibrationLabels,
-  createStoreClock,
-  isRtcPayload,
-  statementTransport,
-  toHex,
-  type SignalTransport,
-  type StatementStoreLike,
-} from "@jollity/statement-core";
+import { isRtcPayload, JOLLITY_WIRE, sha256, toHex, type CreateTransport, type SignalStats, type SignalTransport } from "@jollity/statement-core";
 import { AccountId } from "@polkadot-api/substrate-bindings";
-import { communicationIdentifier, communicationSecret } from "./keys.js";
-import { createCountingStore, type CountingStore, type MeasurableStore } from "./measured-store.js";
-import type { SignallingProfile } from "./profile.js";
-import { iceCandidates, iceCredentials, sessionDescription, type IceCredentials } from "./sdp.js";
-import { DeliveryCounter, SignallingStats, bump } from "./stats.js";
-
-/** The room's key: one room for the whole game, as the app opens it. */
-const ROOM = "game";
-/** The app's mesh gathers candidates up to this long before a description goes out. */
-const GATHER_MS = 750;
+import type { StatementMeter } from "./phone/statements.js";
+import { DeliveryCounter, SignallingStats } from "./stats.js";
+import { VideoMesh, type BotVideo, type LinkWire } from "./video/mesh.js";
 
 const accountId = AccountId();
 
@@ -27,125 +11,144 @@ export interface BotOptions {
   self: string;
   roster: string[];
   namespace: string;
-  profile: SignallingProfile;
-  store: MeasurableStore;
   stats: SignallingStats;
   /** The measurement window: statements stamped in it count toward delivery. */
   window: { start: number; end: number };
+  /** The room's peer connections and their video. */
+  video: BotVideo;
+  /** The game on the app's own topics, which real players use too. */
+  game: AppGame;
+  /** The statement transport the app's own game source built, whose statements `meter()` counts at the host. */
+  appTransport: CreateTransport;
 }
 
-interface Link {
-  credentials: IceCredentials;
-  sent: boolean;
-  description: boolean;
-  candidates: boolean;
-  up: boolean;
+export interface AppGame {
+  /** The app's room key, `g<game index>`. */
+  room: string;
+  /** The run's bots: deliveries count between them alone. */
+  bots: ReadonlySet<string>;
 }
 
 /**
  * One player's signalling over a game as the Jollity app runs it: the app's statement transport,
- * configured as the app's game source configures it, driven as the app's mesh drives it for a
- * room of every co-player of every round, with descriptions and candidates of Chrome's size in
- * place of a WebRTC connection's.
+ * driven as the app's mesh drives it for a room of every co-player of every round, with a
+ * `VideoMesh` negotiating the WebRTC connections.
  */
 export class SignallingBot {
-  private readonly clock = createStoreClock({ base: () => ({ ms: Date.now(), kind: "device" }) });
-  private readonly countingStore: CountingStore;
   private readonly counter: DeliveryCounter;
-  private readonly links = new Map<string, Link>();
+  private readonly recipientsByTopic: Promise<Map<string, number>>;
+  private readonly listenedTopics: Promise<Set<string>>;
+  private readonly botSigners: Set<string>;
   private transport: SignalTransport | undefined;
+  private links: VideoMesh | undefined;
+  private readonly botPeers: number;
 
-  constructor(private readonly options: BotOptions) {
-    // Every co-player listens on the player's topic, so each statement is due to each of them.
-    this.counter = new DeliveryCounter(options.stats, options.window, options.roster.length, options.self);
-    this.countingStore = createCountingStore(options.store, options.stats, this.counter);
+  private isBot(peer: string): boolean {
+    return this.options.game.bots.has(peer);
   }
 
-  /** The waiting room's store clock calibration: one statement on the player's own channel. */
-  async calibrate(): Promise<void> {
-    const { store, namespace, self, stats } = this.options;
-    // Not counted: the calibration statement is on a channel no co-player listens on.
-    const calibrationStore: StatementStoreLike = { ...store, subscribe: (filter, onPage) => store.subscribe(filter, onPage, { opened() {}, ended() {}, failed() {} }) };
-    const { outcome } = await calibrateStoreClock({ store: calibrationStore, clock: this.clock, labels: calibrationLabels(namespace, self, "jollity:rtc-v2") });
-    bump(stats.calibrations, outcome);
+  constructor(private readonly options: BotOptions) {
+    const { roster, game, namespace, self, stats } = options;
+    this.botPeers = roster.filter((peer) => this.isBot(peer)).length;
+    this.counter = new DeliveryCounter(stats, options.window, self);
+    this.botSigners = new Set([...game.bots].map((bot) => toHex(accountId.enc(bot)).toLowerCase()));
+    // The app's wire (JOLLITY_WIRE) posts a hello under the player's own topic, which every co-player
+    // listens on, and a co-player's frames under that co-player's inbox alone; a real player's
+    // deliveries aren't measured.
+    const hashTopic = async (suffix: string) => toHex(await sha256(`${namespace}|${JOLLITY_WIRE.labelPrefix}:${game.room}:${suffix}`));
+    this.recipientsByTopic = Promise.all([
+      hashTopic(`from:${self}`).then((topic) => [topic, this.botPeers] as const),
+      ...roster.map((peer) => hashTopic(`inbox:${peer}`).then((topic) => [topic, this.isBot(peer) ? 1 : 0] as const)),
+    ]).then((entries) => new Map(entries));
+    this.listenedTopics = Promise.all([hashTopic(`inbox:${self}`), ...roster.map((peer) => hashTopic(`from:${peer}`))]).then((topics) => new Set(topics));
+  }
+
+  /** The co-players a statement under `topics` is due to, or undefined for one under none of the room's topics. */
+  private async recipientsOf(topics: string[]): Promise<number | undefined> {
+    const byTopic = await this.recipientsByTopic;
+    const known = topics.find((topic) => byTopic.has(topic));
+    return known === undefined ? undefined : byTopic.get(known);
+  }
+
+  /** The counts of the room's statements, for a meter on the host that carries the app's transport. */
+  meter(): StatementMeter {
+    const { stats, self } = this.options;
+    const own = toHex(accountId.enc(self)).toLowerCase();
+    return {
+      stats,
+      counter: this.counter,
+      recipientsOf: (topics) => this.recipientsOf(topics),
+      listensOn: async (topics) => {
+        const listened = await this.listenedTopics;
+        return topics.some((topic) => listened.has(topic));
+      },
+      measured: (signer) => signer !== undefined && signer !== own && this.botSigners.has(signer),
+    };
   }
 
   /** Opens the room: from now on the transport signals, and its heartbeat re-sends. */
   open(): void {
-    const { self, roster, namespace, profile, stats } = this.options;
-    const signalling = statementTransport({
-      resolveStore: async () => this.countingStore,
-      storeClock: this.clock,
-      namespace,
-      signerOf: (peer) => {
-        try {
-          return toHex(accountId.enc(peer));
-        } catch {
-          return null;
-        }
-      },
-      labelPrefix: "jollity:rtc-v5",
-      bundle: true,
-      deflateBundles: true,
-      keys: {
-        secret: async () => communicationSecret(accountId.enc(self)),
-        peerIdentifier: async (peer) => communicationIdentifier(accountId.enc(peer)),
-      },
-      onSubmit: (event) => bump(stats.submitEvents, event.kind),
-      log: (message) => {
-        if (!/store live|subscribed/.test(message)) console.warn(`[${self}] ${message}`);
-      },
-    });
-    const update = (peer: string, link: Link) => {
-      const up = link.sent && link.description && link.candidates;
-      if (up === link.up) return;
-      link.up = up;
-      this.transport?.setLinked?.(peer, up);
+    const { self, roster, stats, video, game, appTransport } = this.options;
+    stats.links += this.botPeers;
+    stats.playerLinks += roster.length - this.botPeers;
+    const wire: LinkWire = {
+      signal: (peer, payload) => this.transport?.send(peer, payload),
+      onLinked: (peer, linked) => this.transport?.setLinked?.(peer, linked),
     };
-    // The app's mesh sends a description once gathering is done, then trickles candidates.
-    const sendDescription = (peer: string, type: "offer" | "answer", gen?: string) =>
-      setTimeout(() => {
-        const link = this.links.get(peer)!;
-        this.transport?.send(peer, { rtc: { desc: sessionDescription(type, link.credentials, profile.descriptionBytes), gen } });
-        for (const cand of iceCandidates(link.credentials, profile.candidates)) this.transport?.send(peer, { rtc: { cand } });
-        link.sent = true;
-        update(peer, link);
-      }, GATHER_MS);
-    for (const peer of roster) this.links.set(peer, { credentials: iceCredentials(), sent: false, description: false, candidates: false, up: false });
-    stats.links += roster.length;
-    this.transport = signalling({
+    const links = new VideoMesh({ ...video, ...wire, self, window: this.options.window, recoveryCounts: stats.recoveries, isBot: (peer) => this.isBot(peer) });
+    this.links = links;
+    this.transport = appTransport({
       base: "",
-      room: ROOM,
+      room: game.room,
       id: self,
       name: self,
       peers: roster,
       handlers: {
-        onPeerJoined: () => {},
+        onPeerJoined: (peer, _name, seen) => {
+          if (seen) links.heard(peer);
+        },
         onPeerLeft: () => {},
         onSignal: (from, data) => {
-          const link = this.links.get(from);
-          if (!link || !isRtcPayload(data)) return;
-          const { desc, cand, gen } = data.rtc;
-          if (desc?.type === "offer") sendDescription(from, "answer", gen);
-          if (desc) link.description = true;
-          if (cand) link.candidates = true;
-          update(from, link);
+          links.heard(from);
+          if (isRtcPayload(data)) links.onSignal(from, data);
         },
       },
     });
-    // The lower id offers and the other answers, as the app's mesh decides.
-    for (const peer of roster) if (self < peer) sendDescription(peer, "offer");
+    links.open(roster);
   }
 
-  /** Closes the room: the transport sends bye and stops sending. */
-  close(): void {
-    for (const link of this.links.values()) if (link.up) this.options.stats.linksUp++;
+  /** The room's co-players from now on: the wire receives a co-player added after it opened. */
+  setPeers(peers: string[]): void {
+    this.transport?.setPeers?.(peers);
+  }
+
+  /** Whether this bot decodes `peer`'s video now: a keyframe of it arrived on its link. */
+  decodes(peer: string): boolean {
+    return this.links?.decodes(peer) ?? false;
+  }
+
+  /** A frame to `peer` on its link's data channel. */
+  send(peer: string, bytes: Uint8Array): void {
+    this.links?.send(peer, bytes);
+  }
+
+  /** The app transport's counters, which the game screen watches for fresh store traffic. */
+  transportStats(): SignalStats | undefined {
+    return this.transport?.stats?.();
+  }
+
+  /** Closes the room: the peer connections close, and the transport sends bye and stops sending. */
+  async close(): Promise<void> {
+    if (this.links) {
+      const linksUp = await this.links.close();
+      this.options.stats.linksUp += linksUp;
+      this.options.stats.playerLinksUp += this.links.playerLinksUp;
+    }
     this.transport?.close();
   }
 
   /** Stops counting deliveries, which arrive until then. */
   leave(): void {
-    this.countingStore.close();
     this.counter.finish();
   }
 }

@@ -5,7 +5,6 @@ import { createChainEngine } from "@jollity/game-chain/engine";
 import { NETWORK_CONFIG, type NetworkName } from "@jollity/protocol/src/config";
 import type { GameEngine } from "@jollity/protocol/src/engine";
 import { paseoNextAssetHub, paseoNextPeople, previewAssetHub, previewPeople } from "@pop-e2e/papi";
-import { keypairFromUri, type Keypair } from "./keys.js";
 
 export type PeopleApi = TypedApi<typeof previewPeople>;
 export type AssetHubApi = TypedApi<typeof previewAssetHub>;
@@ -19,33 +18,29 @@ export const APP_NETWORKS = { previewnet: "previewnet", "paseo-next-v2": "paseo"
 
 /** The product the app's game account plays as on `network`, such as `dim2.testnet`. */
 export function gameProductId(network: DescriptorNetwork): string {
-  const { productAccount, dotnsTLD } = NETWORK_CONFIG[APP_NETWORKS[network]];
-  return `${productAccount}.${dotnsTLD}`;
+  return `${NETWORK_CONFIG[APP_NETWORKS[network]].productAccount}.${networkTld(network)}`;
 }
 
-/** The People chain a run loads: where to connect, how to sign as root, what to scrape. */
+/** The DotNS TLD the app's products end in on `network`, such as `testnet`. */
+export function networkTld(network: DescriptorNetwork): string {
+  return NETWORK_CONFIG[APP_NETWORKS[network]].dotnsTLD;
+}
+
+/** The People chain a run loads: where to connect and what to scrape. */
 export interface Target {
   label: string;
-  /** People RPC endpoints; ghosts spread their connections over all of them. */
+  /** People RPC endpoints; the run's own clients connect to the first. */
   rpc: string[];
   network: DescriptorNetwork;
-  /** Root's key: `//Alice` on a PPN fork, `SUDO_URI` elsewhere; none on a live network by default. */
-  sudo: Keypair | undefined;
-  /** Pays players who sign up to a load game: root's key when there is one, else `TEST_MNEMONIC`. */
-  funder: Keypair | undefined;
-  /** Prometheus endpoints of the People nodes behind `rpc`, scraped around each step. */
+  /** Prometheus endpoints of the People nodes behind `rpc`, scraped around the game. */
   metrics: string[];
   /** Asset Hub RPC endpoint, where game credits are claimed as NFTs; none for a lone dev node. */
   assetHubRpc: string | undefined;
 }
 
-/** Where a target's chains are, without its keys: what a worker thread connects with. */
-export type Endpoints = Pick<Target, "label" | "rpc" | "network" | "assetHubRpc">;
-
 export interface TargetOptions {
   rpc: string[];
   network: string | undefined;
-  sudoUri: string | undefined;
   metrics: string[];
 }
 
@@ -56,15 +51,10 @@ function descriptorNetwork(network: string): DescriptorNetwork {
   return network as DescriptorNetwork;
 }
 
-function funderOf(sudoUri: string | undefined): Keypair | undefined {
-  const uri = sudoUri ?? process.env.TEST_MNEMONIC;
-  return uri ? keypairFromUri(uri) : undefined;
-}
-
 /**
  * The stack `STACK` selects, else the network `NETWORK` (or `network`) selects, read the way the
  * chain-tests read it. `rpc` replaces the stack's People endpoint for the direct RPC clients
- * (signalling ghosts, `chain`, `mint`), such as a fork's node port in place of the dashboard proxy
+ * (`chain`, `people`, `target`), such as a fork's node port in place of the dashboard proxy
  * in front of it. Without `STACK`, `rpc` alone is the whole target, such as a local dev node.
  */
 export async function resolveTarget(options: TargetOptions): Promise<Target> {
@@ -73,8 +63,6 @@ export async function resolveTarget(options: TargetOptions): Promise<Target> {
       label: options.rpc[0],
       rpc: options.rpc,
       network: descriptorNetwork(options.network ?? process.env.NETWORK ?? "previewnet"),
-      sudo: options.sudoUri ? keypairFromUri(options.sudoUri) : undefined,
-      funder: funderOf(options.sudoUri),
       metrics: options.metrics,
       assetHubRpc: undefined,
     };
@@ -83,14 +71,11 @@ export async function resolveTarget(options: TargetOptions): Promise<Target> {
   // Deferred: the module fetches the stack descriptor when it loads, which a run with `rpc` skips.
   const { getNetworkConfig, networkKey } = await import("@pop-e2e/chain-tests/src/config/networks.js");
   const config = getNetworkConfig();
-  const sudoUri = options.sudoUri ?? config.testAccountUri;
   const rpc = options.rpc.length > 0 ? options.rpc : [config.people.ws];
   return {
     label: config.name,
     rpc,
     network: descriptorNetwork(networkKey()),
-    sudo: sudoUri ? keypairFromUri(sudoUri) : undefined,
-    funder: funderOf(sudoUri),
     metrics: options.metrics,
     assetHubRpc: config.assetHub.ws,
   };
@@ -105,14 +90,14 @@ export interface PeopleConnection {
   engine: GameEngine;
 }
 
-export function connectPeople(target: Endpoints): PeopleConnection {
+export function connectPeople(target: Target): PeopleConnection {
   const client = createClient(getWsProvider(target.rpc[0]));
   const api = client.getTypedApi(PEOPLE_DESCRIPTORS[target.network]) as PeopleApi;
   const appClient: AppPeopleClient = { client, api: api as unknown as AppPeopleClient["api"] };
-  return { client, api, appClient, engine: createChainEngine(appClient, { tld: NETWORK_CONFIG[APP_NETWORKS[target.network]].dotnsTLD }) };
+  return { client, api, appClient, engine: createChainEngine(appClient, { tld: networkTld(target.network) }) };
 }
 
-export function connectAssetHub(target: Endpoints): { client: PolkadotClient; api: AssetHubApi } {
+export function connectAssetHub(target: Target): { client: PolkadotClient; api: AssetHubApi } {
   if (!target.assetHubRpc) throw new Error(`${target.label}: no Asset Hub endpoint to claim NFTs on; run against a stack`);
   const client = createClient(getWsProvider(target.assetHubRpc));
   return { client, api: client.getTypedApi(ASSET_HUB_DESCRIPTORS[target.network]) as AssetHubApi };

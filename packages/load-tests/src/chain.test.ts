@@ -1,49 +1,63 @@
-import { describe, expect, it } from "vitest";
-import type { GameEngine } from "@jollity/protocol/src/engine";
-import { buildReport } from "./chain.js";
-import { derivePlayer } from "./keys.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readReported, readSignUps } from "./chain.js";
+import { playerFromSecret } from "./keys.js";
+import type { PolkadotClient } from "polkadot-api";
+import type { PeopleApi } from "./target.js";
 
-const player = derivePlayer("chain-test", 0);
+const player = playerFromSecret(0, new Uint8Array(64).fill(1));
+const otherPlayer = playerFromSecret(1, new Uint8Array(64).fill(2));
 
-/** The pallet's group of `index`: every `groups`-th index from its residue, below `playerCount`. */
-function palletGroup(index: number, playerCount: number, maxGroupSize: number): number[] {
-  const groups = Math.ceil(playerCount / maxGroupSize);
-  return Array.from({ length: maxGroupSize }, (_, member) => (index % groups) + member * groups).filter((member) => member < playerCount);
-}
-
-/** An engine whose roster seats the player at `indices` and returns each group as the pallet forms it, or `members` in its place. */
-function rosterEngine(indices: number[], playerCount: number, maxGroupSize: number, members = palletGroup) {
+/** A People API whose `Game.Game` and `Game.Players` read back as `games` and `rows` say at each block hash. */
+function rowsApi(games: Record<string, string>, rows: Record<string, unknown[]>) {
   return {
-    playerIndices: async () => indices,
-    groupMembers: async (_round: number, ownIndex: number) =>
-      members(ownIndex, playerCount, maxGroupSize).map((index) => ({ index, player: { type: "Account", value: `player ${index}` } })),
-  } as unknown as GameEngine;
+    query: {
+      Game: {
+        Game: { getValue: async ({ at }: { at: string }) => ({ index: 7, state: { type: games[at] } }) },
+        Players: { getValues: async (_keys: unknown[], { at }: { at: string }) => rows[at] },
+      },
+    },
+  } as unknown as PeopleApi;
 }
 
-// The pallet rejects a round whose vote count differs from the reporter's co-players that round
-// (`InvalidReport`), so a bot's report has to follow the pallet's groups, short last groups included.
-describe("buildReport", () => {
-  for (const [playerCount, maxGroupSize] of [
-    [10, 6],
-    [24, 6],
-    [301, 6],
-    [5, 6],
-  ]) {
-    it(`votes Person once per co-player of each round, ${playerCount} players in groups of ${maxGroupSize}`, async () => {
-      const indices = [3 % playerCount, (playerCount - 1) % playerCount];
-      const report = await buildReport(rosterEngine(indices, playerCount, maxGroupSize), player, playerCount, maxGroupSize);
-      expect(report).toEqual(indices.map((index) => Array(palletGroup(index, playerCount, maxGroupSize).length - 1).fill("Person")));
-    });
-  }
+describe("readSignUps", () => {
+  // previewnet's runtime stores `registration`, paseo-next-v2's `registered`.
+  it("counts the bots signed up on either runtime's row", async () => {
+    const rows = [{ registered: true }, { registration: { type: "Registered" } }, { registration: { type: "Unregistered" } }, { registered: false }, undefined];
+    expect(await readSignUps(rowsApi({}, { best: rows }), [player, otherPlayer, player, otherPlayer, player])).toBe(2);
+  });
+});
 
-  it("builds no report for a player the roster doesn't seat", async () => {
-    const engine = { playerIndices: async () => undefined } as unknown as GameEngine;
-    expect(await buildReport(engine, player, 10, 6)).toBeUndefined();
+describe("readReported", () => {
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  // The app's game view shows nothing for a group that reads back short, and polls again.
-  it("builds no report when a group reads back without one of its members", async () => {
-    const short = (index: number, playerCount: number, maxGroupSize: number) => palletGroup(index, playerCount, maxGroupSize).slice(1);
-    expect(await buildReport(rosterEngine([3, 4], 10, 6, short), player, 10, 6)).toBeUndefined();
+  // The pallet resets the rows once it processes them after Reporting, so a later read shows no reports;
+  // reports included after the last read still count, at the last block in Reporting.
+  it("counts the reports of the last block in Reporting, walking back from the first read past it", async () => {
+    vi.useFakeTimers();
+    const best = [
+      { hash: "0x1", number: 1 },
+      { hash: "0x2", number: 2 },
+      { hash: "0x5", number: 5 },
+    ];
+    const parents: Record<string, string> = { "0x5": "0x4", "0x4": "0x3", "0x3": "0x2" };
+    const client = {
+      getBestBlocks: async () => [best.shift()!],
+      getBlockHeader: async (hash: string) => ({ parentHash: parents[hash] }),
+    } as unknown as Pick<PolkadotClient, "getBestBlocks" | "getBlockHeader">;
+    const api = rowsApi(
+      { "0x1": "Reporting", "0x2": "Reporting", "0x3": "Reporting", "0x4": "PlayerProcess", "0x5": "PlayerProcess" },
+      {
+        "0x1": [{ sent_report: false }, { sent_report: false }],
+        "0x2": [{ sent_report: true }, { sent_report: false }],
+        "0x3": [{ sent_report: true }, { sent_report: true }],
+        "0x4": [undefined, undefined],
+        "0x5": [undefined, undefined],
+      },
+    );
+    const reading = readReported(client, api, [player, otherPlayer], 7, Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await reading).toBe(2);
   });
 });

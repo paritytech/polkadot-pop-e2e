@@ -16,3 +16,4 @@ artifacts
 .playwright-mcp
 .ios-derived-data
 .brevity-identity.json
+packages/load-tests/.app/

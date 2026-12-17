@@ -1,244 +1,158 @@
 # @pop-e2e/load-tests
 
-Plays a real scheduled Jollity game on previewnet or paseo-next-v2 with N bots, or replays one
-game's messages without a game, to find how many players a game carries and which part fails
-first: the People chain, its statement store, the RPC path or light-client peers in front of it,
-or Asset Hub.
+Plays a real scheduled Jollity game on previewnet or paseo-next-v2 with N bots that act as phones, to find how many players a game carries and which part fails first: the People chain, its statement store, the RPC path or light-client peers in front of it, or Asset Hub.
+
+Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-host signing-host` runs the deployed Jollity app's lib (`apps/jollity-app/lib`). The harness stands in for the person, who taps Register and, in the game, Person on each co-player whose video they see, and for the browser (WebRTC through werift, no DOM). The runner signs nothing for the bots.
 
 ## Running it in CI
 
-**Actions → Load test → Run workflow**, with `TEST_MNEMONIC` set as a repository secret:
+**Actions → Load test → Run workflow**:
 
 | Input | What it sets |
 |---|---|
 | `network` | previewnet or paseo-next-v2 |
 | `players` | bots in the game, up to 5000 |
-| `bots_per_machine` | bots one parity-large machine runs (default 1000) |
-| `timing` | `sync`, every bot opening its room at the same instant as the app does (default), or `random`, each up to one heartbeat later |
-| `claim` | whether the bots claim their NFTs after the reports |
+| `bots_per_machine` | bots one parity-large machine (c2d-highcpu-32: 32 vCPU, 64 GB) runs; empty for the default: 150 bots, each playing video (see [Video](#video)) |
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
-| `replay_at` | a start time: the bots of an earlier game exchange the same messages then, without a game, sign-up, reports or claims |
-| `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot |
+| `signup_window` | minutes before the registration's end, less a 30 s margin, over which the bots tap Register (default 4) |
+| `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot; previewnet takes `rpc` only |
 | `host_log` | truapi-host's log level; `debug` records why each connection ended |
-| `args` | more CLI options; changing `--ghosts-per-host` or `--seed` plays new, unfunded bots; `--bots-per-process 1` runs every bot in its own truapi-host, as on a phone |
+| `args` | more CLI options, such as `--stay 600`; changing `--seed` or `--lite-from` plays other lite bots |
+| `people_only` | runs `load people --players <players>` alone, on one parity-large for up to 12 h, to make lite bots `--lite-from`.. lite people (see [Lite people](#lite-people)); a rerun continues where the last one stopped, and a game run on the same network doesn't wait for it |
+| `start_at` | a UTC time at which the run starts its work; the target game is checked against the chain's schedule at once |
 
-A run has three parts:
+A game run has five parts:
 
-- **`chain`** waits for the game to open sign-ups, tops every bot up to 3 UNIT from
-  `TEST_MNEMONIC`, signs them all up at once, sends every bot's report at once after the game, and
-  claims the NFT credits its co-players' votes awarded it on Asset Hub, one claim at a time per bot
-  as the stash app does. It fails at once when the game plays more than 4 hours away, and when the
-  funder has too little it prints how much to send to which address. When it fails, it cancels the
-  rest of the run.
-- **`messages · machine N`**, one per `bots_per_machine` bots, waits until its bots are signed up,
-  then runs them inside `truapi-host signing-host --script` from 64 s before the game, when the app
-  opens its signalling, until the end of play.
-- **`summary`** merges every machine's result into one table.
-
-The bots are the same accounts from game to game on each network, so each pays its 2 UNIT play
-deposit once. They don't need a person, an alias or an attestation: the app's sign-up takes
-`Game.sign_up_with_account` for a player without personhood, they share groups with the game's
-real players, and they vote `Person` for every co-player. They never join the video call, so to a
-real player they are seats that don't connect.
-
-A bot that misses games loses score; at 0 the chain archives it and removes its statement
-allowance, so a replay needs bots that played a recent game. A game run signs them up again.
+- **`plan`** picks the run's game once (`load target`): `game_at`, or else the game in registration, or else the next one scheduled. It fails at once when the sign-up machines' start-up and the tap window don't fit before that game's registration ends, naming the next game that leaves enough time.
+- **`signup · machine N`**, one per `bots_per_machine` bots, starts each bot's truapi-host at a tap time spread uniformly over the `signup_window` before the registration ends; the app binds the bot's game account to its lite person, links its name and signs it up, as a phone does (`load signup`).
+- **`phones · machine N`** waits until its bots are signed up to the plan's game, so bots another run signed up to an earlier game don't take it there, then starts each bot's truapi-host at the game's alarm, 60 s before it, and runs the game, its report and the payoff (`load host`, see [Phones](#phones)).
+- **`chain`** signs nothing: it follows the game's blocks and reads from the chain what the bots did (`load chain`, see [Reading the results](#reading-the-results)). When it fails, it cancels the rest of the run; a run that `plan` or `wait` refused stays failed.
+- **`summary`** merges every machine's result: the messages table, and one section with the bots' sign-up taps, what their apps saw in the game and after it, and the chain's read of the same game. It notes when the network serves an app commit other than the pin: previewnet serves individuality-apps' latest `Deploy main`, paseo-next-v2's `dim2.paseo` its latest daily `Release`.
 
 Two limits outside the test decide what a run can show:
 
-- previewnet's People node accepts 500 RPC connections in total (HTTP 429 beyond) and a bot needs
-  about one, so a previewnet run above about 400 bots measures that limit:
-  https://github.com/paritytech/preview-net-v1/issues/191
-- paseo-next-v2's collators take about 500 light clients at once, each client taking a slot on
-  every collator, so a light-client run above that measures this limit:
-  https://github.com/paritytech/devops/issues/5871
+- previewnet's People node accepts 500 RPC connections in total (HTTP 429 beyond) and a bot needs about one, so a previewnet run above about 400 bots measures that limit: https://github.com/paritytech/preview-net-v1/issues/191
+- paseo-next-v2's collators take about 500 light clients at once, each client taking a slot on every collator, so a light-client run above that measures this limit: https://github.com/paritytech/devops/issues/5871
 
 ## What runs the app's code
 
-The bots run the Jollity app's own packages from
-[individuality-apps](https://github.com/paritytech/individuality-apps/tree/2560663a232cb710b10b7f5417fc300cd830efbe)
-wherever the app does something a bot can do. Those packages aren't published and depend on each
-other by name, so the root `package.json` maps each of them, through `pnpm.overrides`, to its
-directory at one pinned commit, and `@pop-e2e/load-tests` depends on them as `*`. Moving the pin
-means changing the commit in those overrides.
+The bots run the Jollity app's own code from [individuality-apps](https://github.com/paritytech/individuality-apps), at the commit the root `package.json` pins the app packages to (`pnpm.overrides`). `app/prepare.sh` checks the app out at that commit, in `packages/load-tests/.app` (or `APP_ROOT`), and installs its own dependencies from its lockfile; each bot's host loads the app's lib from there. `src/phone/app-exports.ts` lists every app module and name the harness loads; `pnpm app:check` (Bun, after `prepare.sh`, in CI and before each machine's bots start) fails naming any the checkout lacks. The runner itself uses the pinned packages (`pnpm.overrides`, `*` in this package) for its chain reads. The pins of `product-sdk-individuality` and `product-sdk-nfts` follow the versions those packages declare; `src/app-pins.test.ts` fails when they drift.
 
-- **Sign-up**: `register` of the app's chain engine (`@jollity/game-chain`), the sign-up the app's
-  flow calls, over the SDK's `registerForGame`. For an account without personhood it reads the
-  seat and builds `Game.sign_up_with_account`, signed plainly for a new player and as the score
-  participant for a returning one. Its `submit` only signs, so the run still sends every sign-up at
-  once. The bots get no VRF signer, so they enter no prize draw.
-- **Signer**: every People transaction of a bot carries its signature in `VerifyMultiSignature`,
-  as a phone's host signs. The run builds and signs its bots' sign-ups, reports and claims on one
-  worker thread per core: polkadot-api's signers decode the whole runtime metadata for every
-  transaction, which on one thread takes about 0.6 s per sign-up on a CI runner.
-- **Report**: each bot reads its seats through the engine (`playerIndices`, `groupMembers`) and the
-  SDK's `groupSeats`, as the app's game view does, lays out the votes as the app's `buildReport`
-  does, and builds `Game.report` with the SDK's `reportTx`, signed with `withScoreParticipant`
-  as the engine's `report` signs it. `buildReport` lives in the app itself, under
-  `apps/jollity-app/lib`, beside its UI, so the run repeats its few lines.
-- **Game reads**: which game to join, its schedule and its roster come from the engine.
-- **Credits**: the read the app's `readGameCredits` makes, `getClaims` of the nfts SDK, counted
-  with `gameCredits` of `@individuality/game-outcome`, until they are claimable. Once every credit
-  of an award block is claimed, Asset Hub deletes the block's tree, and the read then shows those
-  credits as earned in no game. So a credit without a game counts only from the game's first
-  report on, and which were claimed is read from Asset Hub's `NftClaims.ClaimedLeaves`.
-- **NFT claims**: the Jollity app doesn't claim; the stash does, outside individuality-apps. Each
-  credit goes to the collection the app's chest shows it in (`defaultCollectionFor` of
-  `@jollity/collectables`, over the SDK's approved claimable collections), and the run builds
-  `NftClaims.claim` itself, since no package of the app or the nfts SDK builds it.
-- **Signalling**: the app's `statementTransport`, below.
-
-The rest is the run's own, because the app doesn't do it: root's clearing, funding and scheduling
-of a game and its phase durations, funding the bots, and the timeline of game states with their
-steps, read at the best block every second.
+- **Lite people**: `truapi-host attest`, the host's own attestation through the stack's identity backend (DUB), as chain-tests runs it; it also registers the bot's lite username.
+- **Sign-up**: the app's `getGameSource()` in the bot's host, its background bind and name link, and `register()`, the Register tap (`src/phone/signup-ghost.ts`).
+- **Game, report and payoff**: the app's game screen, report outbox, prize draw and collectables, as below under [Phones](#phones).
+- **Chain reads**: which game to join, its schedule, the bots' rows, draws and eligibility come from the app's chain engine (`@jollity/game-chain`); the bots' NFT credits from `getClaims` of the nfts SDK, counted with `gameCredits` of `@individuality/game-outcome`.
 
 ## How a bot signals
 
-A bot runs the Jollity app's own signalling: `statementTransport` from
-[`@jollity/statement-core`](https://github.com/paritytech/individuality-apps/tree/2560663a232cb710b10b7f5417fc300cd830efbe/packages/jollity-statement-core),
-which the root `package.json` pins to a commit of individuality-apps, configured as the app's game source
-configures it. Each bot keeps one statement live, a bundle under a topic of its own, deflated once it
-carries more than a hello; every offer and candidate in it is sealed to the co-player's
-communication key; a statement signed by another account than the one it names is dropped. A bot
-listens to its co-players' topics alone, the 10 players it shares a table with over two rounds of
-6, and calibrates its store clock with one statement before its room opens, as the waiting room
-does.
+A bot signals through the statement transport the app's own game source builds (`source.signalling`), over the bot's host's statement store. The run counts the room's statements where the app's transport puts them, on the statement store of the truapi client the app's own copy of `@parity/product-sdk-host` holds (`src/phone/statements.ts`), the copy resolved from the app checkout: a second copy keeps a client of its own, which the app never uses. A phone whose app opened and counted no subscription fails the run. It counts proofs and submits with their round trip, each accepted statement due to its bot recipients, and every statement a room subscription delivers from another bot. A hello a bot's store accepts is due to each of its bot co-players, and a statement under a co-player's inbox to that co-player alone; a real player's statements don't count. A bot has one statement per channel, so a newer one can replace a statement before it reaches a co-player; it carries what the replaced one did, so a co-player that receives a statement counts every earlier one of that channel as delivered too. A receiver measures latency from the time its expiry was stamped with.
 
-In place of WebRTC, a bot plays the app's mesh for that room. Every bot opens its room at the same
-instant, 64 s before the first round (the pre-connect), and negotiates every co-player of every
-round then: the lower account offers and the other answers, each with a Chrome data-channel-only
-description (about 1 KB of SDP) and 8 trickled candidates (about 1.7 KB of JSON), 750 ms after the
-step that starts it, the time the app gathers for. A link counts as up once a bot has sent its
-description and received the co-player's description and candidates, and the bot then tells the
-transport so, as the app does when a connection connects. What is re-sent and when is the
-transport's own: its heartbeat every 8 s while a link negotiates, a hello every 16 s once every
-link is up. `timing: random` opens each bot's room up to 8 s later instead.
+## Video
 
-The app no longer has a room that every phone of a game posts to and listens on, so the bots no
-longer have one either.
+A bot's mesh opens real WebRTC peer connections with [werift](https://github.com/shinyoshiaki/werift-webrtc), which runs in the bun script inside truapi-host. Each link is set up as the app's mesh (`lib/webrtc/mesh.ts`) sets it up, and recovered on the app's supervisor timings (`lib/webrtc/supervisor-timing.ts`):
 
-Bots signal under their run's own namespace, so they never reach real players. A bot's
-communication key derives from its account, and so does the identifier it signs up with, so bots
-seal to each other without reading the chain. Every statement a bot's store accepts is due to
-each of its co-players, which is how many deliveries a run expects. A bot has one statement per
-channel, so a newer one can replace a statement before it reaches a co-player; it carries what the
-replaced one did, so a co-player that receives a statement counts every earlier one of that channel
-as delivered too. A receiver measures latency from when the statement went out when its sender
-runs in the same process, and otherwise from the time its expiry was stamped with.
+- The lower account offers a data-channel-only description over the same statement transport, and candidates gathered after it trickle the same way. The app's `"data"` channel comes with it.
+- Once the channel opens, the offerer adds video and sends a full-SDP offer down the channel's renegotiation lane (`encodeChannelMessage` and `PeerConnectionSignal` from statement-core); the answer comes back the same way.
+- The camera goes to the first round's group from the room's opening. Co-players of the second round are linked during the pre-connect too, on standby (`replaceTrack(null)`); when the first round ends, the camera goes to the second round's group and links with no round left close.
+- The camera is `media/clip.h264`: H.264 Constrained Baseline (`42e01f`, `packetization-mode=1`), 360×360 at 24 fps, about 290 kbps, an IDR every 2 s, looped. The same packets go to every active link. A PLI, or the app's keyframe request on the channel, gets the clip's next IDR. `pnpm clip` writes the clip again with ffmpeg.
+- A receiver counts packets, frames (marker bits), keyframes and sequence gaps without decoding, and sends a PLI when no keyframe has arrived since the camera came on or a loss persists.
+- ICE uses the app's six STUN servers (`--stun` changes them, `--stun ""` uses none) and policy `all`; relay-only bots (`--relay-bots`, or `--relay` for every bot) allow relay candidates only.
+
+**TURN.** The app fetches its TURN credentials itself (`lib/webrtc/ice.ts`, `lib/host/turn-proof.ts`): its warm-up when the alarm opens it, then the mesh's own fetch, the ring proof made by the bot's host and posted to the network's issuer. `--turn-bots <n>` (in the workflow's `args`) gives TURN to bots `--lite-from`..`--lite-from + n - 1` only; the others still fetch, as their app does, but use the app's STUN servers alone. Each video link takes three of the TURN server's relay ports per side with TURN, so a mixed game leaves the ports to real players. `--relay-bots <n>` (default 0, at most `--turn-bots`) makes the first n of those relay-only, as a phone on a mobile network where only TURN works. The video table then has a row per side of each split, with TURN and without, relay-only and free, and counts each link's path as the app does: relay when either end of its selected candidate pair is a relay candidate, else direct.
+
+A video bot sends and receives about 1.5 Mbit/s of video each way, 1.6 with packet headers. A parity-large machine has 32 Gbps, about 7 Gbps of it per runner to external IPs, so CPU and memory decide how many bots fit, not the network. In game 352, 400 light-client bots, each its own truapi-host, took 2.8% of a core and 147 MB each on one parity-large, about 59 of its 64 GB. In game 354, video bots on the light client took 11.8% of a core and 197 MB each: 250 of them used 29.5 of the 32 vCPU and their cameras skipped 11.2% of frames. So the workflow puts 150 bots on each parity-large; recalibrate from the messages table's **Host CPU / RSS per bot** after a run. The summary gets a **Video on …** table:
+
+- **Links up / attempted**: links up when the game ended, as the messages table counts them; **With video**: links whose video renegotiation completed. Each link counts once per side. Only links and streams between bots count here and in the findings, as deliveries do; a row **to real players** shows the bots' links and streams to real players in their groups, and the notes their links up, without judging them.
+- **Connect**: room open to the channel opening; **Candidate types**: the local candidate of each connected link's selected pair (`host`, `srflx`, `prflx`, `relay`). **Candidates gathered / received**: every link's own candidates and its co-player's, by type. A failed link's finding lists the candidates it had, and ICE candidate errors (701 for a TURN server that didn't answer) are a finding of their own.
+- **First frame**: camera on (room open, or the second round's start) to the first whole keyframe.
+- **Frames received / expected**: frames that arrived in the window against 24 per second of every stream's camera-on time after its video was negotiated. **Loss** is sequence gaps; **kbps per stream** is received payload over camera-on time.
+- **PLI sent / received, IDRs forced**, and **TURN**: bots that had TURN servers when their room opened, every credential request by outcome (`ok`, or the issuer's cause and HTTP status), and the issuer's answer time.
+
+A 500-bot video run on previewnet takes the lite bots made once with `load people --players 500`, then the workflow with `network: previewnet`, `players: 500`: 4 parity-large machines.
 
 ## Reading the results
 
-The `chain` table has one row per burst: sign-up, report and NFT claim.
+The chain job sends nothing, and reads instead, each read bounded:
 
-- **Succeeded** counts the transactions that executed; **In time** those in a block before the
-  deadline: sign-ups before registration closed, reports within `--report-window` of the game.
-- **Inclusion p50 / p95 / max ms** runs from submitting a transaction to its block.
-- **Credits** shows how many of the credits People awarded the bots arrived on Asset Hub and how
-  long that took, and how many were claimed on chain once every bot was done.
-- **A player's claims** is the time one bot took for all of its claims, one after another.
+- **On chain**: the bots in `Game.Players` once registration ended, their reports counted (`sent_report`) at the last block read while the game took reports, and the bots whose `Score.Participants` names the game as their last attended one after it ended. A shortfall in sign-ups or reports fails the run.
+- **Prize draw**: the bots' tickets and wins once the draws have winners, and how many of those prizes are claimed within 10 minutes (`Airdrop.Winners` loses a winner when it claims); an unclaimed prize fails the run, since the app claims one it won by itself.
+- **NFT credits**: the credits the game awarded the bots, those with a root on Asset Hub, and how many are claimed within 15 minutes after the game, by whoever claims them: the Jollity worker after the collectables' Continue, or the stash. Claimed credits come from `NftClaims.ClaimedLeaves`, which outlives an award block's tree.
 
-**Blocks by phase** has one row per game state the People chain executed in: Registration (the
-sign-up burst), Shuffle, Reporting (the report burst) and PlayerProcess. A block counts in the
-state its previous block left the game in, so the block that ends a state counts with it. Blocks
-before the run's game and after it don't count. The run reads every finalized block once, at its
-hash.
+The summary's **Phones** section sums every machine's sections, whatever fields they carry: the sign-up taps (`signup.n<players>.shard<i>.json`), the apps' game (`phones` of each `host.n<players>.shard<i>.json`) and what came after it (`payoff`), each as counts by outcome and p50 / p95 / max times, next to the chain's lines above.
 
-- **Block time** is the time between consecutive blocks as the run's RPC node imported them. The
-  chain's own timestamps can't give it: they follow the relay chain's slots, which consecutive
-  blocks share.
-- **Max normal %** is the normal-class weight over the normal-class limit, by ref time and proof
-  size; **Max mandatory %** is the mandatory class over the block's limit, which on
-  paseo-next-v2 includes the game's own processing.
-- **Max KB** is the extrinsics' encoded size; **Max PoV KB**, on previewnet only, is the
-  proof size the node reports with `dev_getBlockStats`.
-- **Max unincluded** is `ParachainSystem.UnincludedSegment`: blocks the relay chain hasn't
-  included yet.
-- **Max credit trees** is the NFT credit trees waiting to be built, at most 8. A block builds one,
-  so 8 waiting doesn't reject anything by itself: a report fails with `CreditCapacityExhausted`
-  only when its credits don't fit the room left, and player processing waits while room is low.
+**Blocks by phase** has one row per game state the People chain executed in: Registration, Shuffle, Reporting and PlayerProcess. A block counts in the state its previous block left the game in, so the block that ends a state counts with it. Blocks before the run's game and after it don't count. The run reads every finalized block once, at its hash.
+
+- **Block time** is the time between consecutive blocks as the run's RPC node imported them. The chain's own timestamps can't give it: they follow the relay chain's slots, which consecutive blocks share.
+- **Max normal %** is the normal-class weight over the normal-class limit, by ref time and proof size; **Max mandatory %** is the mandatory class over the block's limit, which on paseo-next-v2 includes the game's own processing.
+- **Max KB** is the extrinsics' encoded size; **Max PoV KB**, on previewnet only, is the proof size the node reports with `dev_getBlockStats`.
+- **Max unincluded** is `ParachainSystem.UnincludedSegment`: blocks the relay chain hasn't included yet.
+- **Max credit trees** is the NFT credit trees waiting to be built, at most 8. A block builds one, so 8 waiting doesn't reject anything by itself: a report fails with `CreditCapacityExhausted` only when its credits don't fit the room left, and player processing waits while room is low.
 - **Max finality lag** is how many blocks the best block was ahead when a block was finalized.
-- **Collator 1 block ends**, on previewnet only, counts why building each block ended, from the
-  collator's public log. When the log can't be read, the **Notes** list at the end says so, along
-  with blocks or PoV sizes the run couldn't read.
+- **Collator 1 block ends**, on previewnet only, counts why building each block ended, from the collator's public log. When the log can't be read, the **Notes** list at the end says so, along with blocks or PoV sizes the run couldn't read.
 
-**Game processing** shows the shuffle's work without its wait for the game date, the blocks from
-the end of reporting to `GameEnded`, and the heaviest step. Where the runtime runs the game's steps
-as calls, that is the step call's weight over the step budget, half the normal class's
-`max_extrinsic`; otherwise it is the mandatory class's share of a block's ref time.
+**Game processing** shows the shuffle's work without its wait for the game date, the blocks from the end of reporting to `GameEnded`, and the heaviest step. Where the runtime runs the game's steps as calls, that is the step call's weight over the step budget, half the normal class's `max_extrinsic`; otherwise it is the mandatory class's share of a block's ref time.
 
-The run fails when `GameEnded` is later than the report end plus `player_process`, and a report
-that fails with `CreditCapacityExhausted` is one of the report burst's failures. A **Capacity**
-line under the findings lists blocks of a burst that took over twice the game's median block
-time, blocks whose normal class reached 90%, and blocks after which 8 credit trees were waiting;
-these don't fail the run.
+The run fails when `GameEnded` is later than the report end plus `player_process`. A **Capacity** line under the findings lists blocks whose normal class reached 90% and blocks after which 8 credit trees were waiting; these don't fail the run.
 
-The messages table has one row per run:
+The **Phone messages** table has one row per run:
 
-- **Delivery p50 / p95 / p99** and **Lost** are what the players see; the run fails above 2 s at
-  p95 or 1% lost.
-- **Submit p95** is the `statement_submit` round trip through truapi-host.
-- **Host CPU / RSS per ghost** is what a bot costs its machine.
-- **Client lag p99** is a load process's event-loop delay. Above 250 ms, or when a machine sent no
-  result or started late, the verdict is `inconclusive`: the load, not the target, fell behind.
-- **Node submit avg** and **Node CPU cores** need `--metrics` with the People nodes' Prometheus
-  endpoints, which a live network doesn't expose; they show `–` in CI.
-- **Findings** list what failed: rejected or dropped connections, subscriptions the node ended (a
-  subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when
-  the game ended, truapi-host processes that exited with an error.
+- **Delivery p50 / p95 / p99** and **Lost** are what the players see; the run fails above 2 s at p95 or 1% lost.
+- **Submit p95** is the statement submit round trip through truapi-host.
+- **Host CPU / RSS per bot** is what a bot's truapi-host costs its machine over the game.
+- **Client lag p99** is a machine's runner event-loop delay. Above 250 ms, or when a machine sent no result or started after the alarm, the verdict is `inconclusive`: the load, not the target, fell behind.
+- **Node submit avg** and **Node CPU cores** need `--metrics` with the People nodes' Prometheus endpoints, which a live network doesn't expose; they show `–` in CI.
+- **Findings** list what failed: subscriptions the node ended (a subscriber that falls 128 statements behind is dropped), submits not accepted, links not up when the game ended, truapi-host processes that exited with an error.
 
 `summary.json` and the per-machine files contain the full counts and histograms.
 
+## Lite people
+
+Each bot has a wallet of its own, the one truapi-host derives for host `<index>`: its identity account (`peopl.<tld>` product account 0) is the lite person, its game account (`dim2.<tld>` account 1, the app's `signupAccountIndex()`) plays. Bots start at index 100000 on previewnet and 120000 on paseo-next-v2 (`--lite-from`), where the bots below 120000 were bound to account 0, which the app no longer plays.
+
+`load people --players <n>` makes bots `--lite-from`..+n lite people the way a phone becomes one: `truapi-host attest` with the bot's wallet, through DUB, which attests its identity account, registers a lite username and waits until the lite key is a ring member. DUB registers about 4.5 names a minute (its dotNS lane writes 3 per Asset Hub batch) and truapi-host waits 2 min for a name, so `--attest-concurrency` defaults to 3, and the run prints the time to expect: about 7 h for 2,000 bots. An attest the CLI stopped waiting on counts as pending, since DUB still finishes it; the run then reads the chain until every bot not refused is in a ring root. The summary gives each attest's time, the pending ones, the 429s and the other failures by error. It reads which bots are lite people already, so a rerun, also of an interrupted run, attests only the rest, and nothing is stored: a bot's keys follow from `--seed`, the network and its index alone, so the seed and the index range are all there is to keep. Changing the seed makes new lite people, and a lite person can't be removed. truapi-host connects to DUB only through `STACK` or `NETWORK`, so `people` takes `--rpc` only with `STACK`.
+
+## Phones
+
+Each bot's truapi-host starts when the app's alarm would open it, 60 s before the game (`joinAtMs`; the CLI host's own alarm never rings), and runs the deployed app's lib (`src/phone/game.ts`):
+
+- the home screen (`app/page.tsx`): `getGameSource`, the open probe and the registered player's pre-game probes, the TURN warm-up, the store calibration and the draw schedule; in the waiting room, once a probe finds the host answering, the app's network check (`lib/webrtc/waiting-network-check.ts`, on a throwaway werift connection with the bot's ICE setup) and path probe, again 15 s before the handover; then the handover (`homeHandover`) once the check allows it;
+- the game screen: `gameView` every 2.5 s until it resolves (or, past reporting, the report's status sends the phone on), the handover probe, the round probes on the app's own schedule and stuck-host evidence, statement traffic included (`lib/chain-health.ts`, `lib/use-chain-health-card.ts`), the mesh on the app's statement transport, the stored books' read and saves (`lib/game-votes.ts`), and the turn books (`lib/turn-books.ts`), which seal each turn's untapped co-players NotPerson;
+- the person: when a co-player's video decodes in the bot's open turn, the person taps Person on that tile after `PERSON_TAP_DELAY_MS` (1 to 4 s, uniform), through the app's tap (`lib/round-vote.ts`, only on a tile the app takes a tap on) and the Accept gesture over the link (`lib/webrtc/gesture.ts`);
+- the report: the app's verdicts (`lib/evidence-projection.ts`), auto-confirmed 7 s after every verdict is in, at the latest 3 s before `report_ends` (`lib/report-outbox.ts`), sent and retried as the app does (`lib/report-retry.ts`); then the payoff (`src/phone/payoff.ts`): the prize draw with its name reads and automatic claim, and the collectables' Continue, until `--stay` (default 480 s) after the game's play.
+
+The room's window, the phones' leave and the alarm come from the chain's timing of the game (`gameDuration`) and the app's connection stage (`CONNECTION_STAGE_DURATION`). Each machine's result has `phones` (opens, the handover and the waiting room's checks, probes by where and outcome, TURN outcomes, the live view, calibrations, the person's taps, the report's end, latency and attempts, the verdicts filed, and phones that counted no subscription or ended on an error), `payoff`, and `missingResults`: phones that wrote no result. A phone writes its result even when it is cut off 30 s after its leave.
+
+## Known differences from the app
+
+What the bots still do differently from a phone running the Jollity app and its host:
+
+- **Votes**: a bot's mesh's decoded keyframes stand in for the frames the app's tiles present.
+- **Taps (assumption)**: the person taps Person on every co-player whose video they see, once per turn, 1 to 4 s (uniform, `PERSON_TAP_DELAY_MS`) after it first decodes in that turn; they never tap NotPerson, ban, or change a verdict on the confirm screen. How real people tap is not recorded.
+- **Waiting room**: the camera counts as live at once, and the bot's werift connection gathers in place of the browser's for the network check; the check doesn't re-run on network changes or a return to the foreground.
+- **Claim outcome**: the automatic claim's outcome is read from the app's debug log line (`lib/draw/auto-claim.ts`), the only place the app reports it.
+- **Link recovery**: the app's media-stall heals and away marks aren't modelled, and a bot's links keep the ICE servers they opened with (the app hands late TURN credentials to its links).
+- **Worker**: the Jollity worker bundle doesn't run in the bots' hosts, so NFT credits are claimed only by whoever else claims them.
+
 ## Running it locally
 
-Against a live network, set `NETWORK` (or `STACK`) as for the chain-tests, and `TEST_MNEMONIC`:
+Set `NETWORK` (or `STACK`) as for the chain-tests. `signup` and `host` need the app checkout (`pnpm app`), `truapi-host` at the version `chain-tests` pins (or `TRUAPI_HOST_BIN`) and `bun` on `PATH`; `TRUAPI_CHAIN_BACKEND=light-client` runs the hosts on their light client, on a built-in network only, without `STACK`:
 
 ```bash
 cd packages/load-tests
-NETWORK=paseo-next-v2 pnpm load chain --players 300
-NETWORK=paseo-next-v2 pnpm load host --follow-game --steps 300
-NETWORK=paseo-next-v2 pnpm load host --steps 1000 --start-at 2026-11-20T10:00:00Z
+pnpm app
+NETWORK=paseo-next-v2 pnpm load target
+NETWORK=paseo-next-v2 pnpm load signup --players 30 --game-at <play time>
+NETWORK=paseo-next-v2 pnpm load host --players 30 --game-at <play time>
+NETWORK=paseo-next-v2 pnpm load chain --players 30 --game-at <play time>
 ```
 
-The last one replays a game's messages without a game; it needs bots that signed up to a recent
-game and so have a statement allowance. The `host` command needs `truapi-host` at the version
-`chain-tests` pins (or `TRUAPI_HOST_BIN`) and `bun` on `PATH`; `TRUAPI_CHAIN_BACKEND=light-client`
-runs it on its light client, on a built-in network only, without `STACK`.
+Run the three game commands side by side; each waits for the game. `--shard i/n` splits the bots of `signup` and `host` over machines, and `summary --out <dir>` merges their result files. With `--rpc` alone, `chain`, `people` and `target` read the chain through previewnet's descriptors; when the node's runtime differs from previewnet's, reads fail with `Incompatible runtime entry`, and `--network paseo-next-v2` picks that network's descriptors. `signup` and `host` don't take `--rpc`: truapi-host connects to chains only through a stack descriptor.
 
-On a dev People node, a root key (`//Alice`) stands in for the sign-ups: `mint` writes each
-player's statement allowance (`System.set_storage` on `:statement_allowance:<account>`, the
-1,000,000 count / 1 MB a game sign-up grants), and `chain` funds fresh accounts and schedules its
-own short game, after clearing the chain's game and schedule with `--take-over`. The `signalling`
-command runs bots that sign their own statements over direct RPC, without truapi-host, and `--steps`
-plays one game per player count:
-
-```bash
-BIN=path/to/previewnet-engine/bin
-$BIN/chain-spec-builder -c /tmp/people.json create --relay-chain paseo-local --para-id 1502 \
-  -r $BIN/next_people_paseo_runtime.wasm named-preset development
-$BIN/polkadot-omni-node --chain /tmp/people.json --dev-block-time 2000 --tmp --enable-statement-store \
-  --rpc-max-connections 10000 --prometheus-port 9615
-
-cd packages/load-tests
-pnpm load mint --rpc ws://127.0.0.1:9944 --sudo //Alice --players 500
-pnpm load signalling --rpc ws://127.0.0.1:9944 --metrics http://127.0.0.1:9615/metrics --steps 50,100,250,500
-pnpm load chain --rpc ws://127.0.0.1:9944 --sudo //Alice --players 300 --registration 120 --reporting 1500
-```
-
-A dev node's chain clock does not follow the wall clock; the `chain` command reads every deadline
-from the chain, so set a long `--reporting` there. With `--rpc` alone the run reads the chain
-through previewnet's descriptors; when the node's runtime differs from previewnet's, reads fail
-with `Incompatible runtime entry`, and `--network paseo-next-v2` picks that network's descriptors.
-`host` doesn't take `--rpc`: truapi-host connects to chains only through a stack descriptor, so
-run it with `STACK` or `NETWORK`.
-`--shard i/n` splits the bots over processes or machines that share `--start-at`, and `summary`
-merges their result files.
+To run video bots on one machine, turn STUN off and put every link on the loopback address with `--ice-address 127.0.0.1 --stun ""`. Without it each link binds a socket on every interface, and on a Mac with VPN interfaces closing those sockets takes minutes.
 
 ## How many light clients a node takes
 
-`pnpm light-slots <in-peers-light> <nodes> <clients>` starts a local dev chain of 1 to 6
-`polkadot` nodes from `PATH`, each with that `--in-peers-light` and listed as a bootnode, connects
-that many light clients, each its own smoldot, and prints how many got a peer and how many peers
-each has:
+`pnpm light-slots <in-peers-light> <nodes> <clients>` starts a local dev chain of 1 to 6 `polkadot` nodes from `PATH`, each with that `--in-peers-light` and listed as a bootnode, connects that many light clients, each its own smoldot, and prints how many got a peer and how many peers each has:
 
 ```bash
 pnpm --filter @pop-e2e/load-tests light-slots 50 2 80

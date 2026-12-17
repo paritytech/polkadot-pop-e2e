@@ -1,63 +1,81 @@
-import type { Transaction } from "polkadot-api";
-import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
 import type { GameEngine, PalletGame } from "@jollity/protocol/src/engine";
-import { hostSigner, signEntry } from "./burst.js";
-import { communicationIdentifier, type Keypair, type Player } from "./keys.js";
-import { submitToBestBlock } from "./root.js";
-import type { SigningOutcome, SigningPool } from "./signing-pool.js";
-import { bump } from "./stats.js";
+import type { Player } from "./keys.js";
 import { connectPeople, type PeopleApi, type Target } from "./target.js";
-import { readAll, sleep, withTimeout } from "./time.js";
+import { iso, readAll, sleep, withTimeout } from "./time.js";
 
-/** Balance per player, its play deposit included: the default 2 UNIT deposit, existential deposit and fees. */
-export const PLAYER_FUNDS = 30_000_000_000n;
-
-/**
- * The CPU time one sign-up takes on one core of a CI runner, its fee estimate and its signature
- * each decoding the whole runtime metadata: 172.5 s for 300 players on previewnet, on one thread.
- */
-export const SIGN_UP_MS = 600;
-
-const iso = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ");
-
-/** The refusal of a player already signed up to the game, which a rerun meets for every earlier sign-up. */
-export const ALREADY_REGISTERED = "AlreadyRegistered";
-
-/**
- * `player`'s sign-up as the app makes it, signed but not sent: the app engine's `register`, with a
- * `submit` that only signs, so a burst can send every player's at once.
- */
-export async function signSignUp(engine: GameEngine, player: Player): Promise<SigningOutcome> {
-  let extrinsic: string | undefined;
-  const capabilities = {
-    account: { address: player.address, publicKey: player.publicKey },
-    signer: hostSigner(player),
-    submit: async (tx: unknown, creator: CommonSignerTxCreator) => {
-      extrinsic = await signEntry({ creator, tx: tx as Transaction });
-      return { ok: true as const };
-    },
-  };
-  try {
-    const result = await engine.register(capabilities, communicationIdentifier(player.publicKey));
-    if (!result.ok) return { refusal: result.error };
-  } catch (error) {
-    return { refusal: (error as Error).message };
-  }
-  return extrinsic === undefined ? { refusal: "no sign-up to sign" } : { extrinsic };
+/** The game a run signs up to, with the time the run's sign-ups need before its registration ends. */
+export interface GamePlan {
+  /** Undefined for a scheduled game while no game has an index to count from. */
+  index: number | undefined;
+  playsAt: number;
+  registrationEnds: number;
+  neededMs: number;
 }
 
-/** Every player's `signSignUp`, spread over the pool's threads; `refusals` counts the players left out, by reason. */
-export async function signSignUps(pool: SigningPool, players: Player[]): Promise<{ extrinsics: string[]; refusals: Record<string, number> }> {
-  const started = Date.now();
-  const refusals: Record<string, number> = {};
-  const extrinsics: string[] = [];
-  for (const outcome of await Promise.all(players.map((player) => pool.signUp(player)))) {
-    if ("extrinsic" in outcome) extrinsics.push(outcome.extrinsic);
-    else bump(refusals, outcome.refusal);
+/** What the chain shows of its games: the current one, the scheduled ones and the phase durations, at chain time `now` (seconds). */
+export interface GameCalendar {
+  game: PalletGame | undefined;
+  schedules: Array<{ game_play_time: number }>;
+  phases: { registration: number; shuffle: number; post_shuffle_margin: number };
+  now: number;
+}
+
+/**
+ * What a run spends before its game's registration ends: `startMs` before its sign-up machines
+ * can do anything, then `signUpMs` of taps once the game is in registration.
+ */
+export interface SignUpLead {
+  startMs: number;
+  signUpMs: number;
+}
+
+/**
+ * The game playing at `gameAt` (chain seconds), or else the current game while it takes sign-ups,
+ * or else the next one scheduled. Fails when the game's registration ends before `lead` is over,
+ * and the error points to the next game that leaves enough time.
+ */
+export function pickGame(calendar: GameCalendar, gameAt: number | undefined, lead: SignUpLead): GamePlan {
+  const { game, schedules, phases, now } = calendar;
+  const candidates = [
+    ...(game?.state.type === "Registration" ? [{ index: game.index, playsAt: game.game_date, opensAt: now, registrationEnds: game.registration_ends }] : []),
+    ...schedules.map(({ game_play_time: playsAt }, position) => ({
+      index: game && game.index + 1 + position,
+      playsAt,
+      opensAt: playsAt - phases.registration - phases.shuffle - phases.post_shuffle_margin,
+      registrationEnds: playsAt - phases.shuffle - phases.post_shuffle_margin,
+    })),
+  ];
+  const readyAt = (candidate: (typeof candidates)[number]) => Math.max(now * 1000 + lead.startMs, candidate.opensAt * 1000) + lead.signUpMs;
+  const plan = (candidate: (typeof candidates)[number]): GamePlan => ({
+    index: candidate.index,
+    playsAt: candidate.playsAt,
+    registrationEnds: candidate.registrationEnds,
+    neededMs: readyAt(candidate) - now * 1000,
+  });
+  const target = gameAt === undefined ? candidates[0] : candidates.find((candidate) => candidate.playsAt === gameAt);
+  if (!target) {
+    if (gameAt !== undefined && game?.game_date === gameAt) throw new Error(`game ${game.index} at ${iso(gameAt)} is past its registration (${game.state.type})`);
+    throw new Error(gameAt === undefined ? "no game is scheduled" : `no game is scheduled at ${iso(gameAt)}`);
   }
-  const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  console.log(`[sign-up] ${extrinsics.length} of ${players.length} sign-ups signed in ${seconds} s on ${pool.size} threads ${JSON.stringify(refusals)}`);
-  return { extrinsics, refusals };
+  if (readyAt(target) <= target.registrationEnds * 1000) return plan(target);
+  const next = candidates.find((candidate) => candidate.playsAt > target.playsAt && readyAt(candidate) <= candidate.registrationEnds * 1000);
+  const label = (candidate: (typeof candidates)[number]) => `game ${candidate.index ?? "next"} at ${iso(candidate.playsAt)}`;
+  throw new Error(
+    `${label(target)}: registration ends ${iso(target.registrationEnds)}, ${target.registrationEnds - now} s from now, and the run needs ${Math.round(plan(target).neededMs / 1000)} s` +
+      ` (start-up ${Math.round(lead.startMs / 1000)} s, sign-ups ${Math.round(lead.signUpMs / 1000)} s); ` +
+      (next ? `the next game that fits is ${label(next)}, --game-at ${next.playsAt}` : "no scheduled game fits"),
+  );
+}
+
+/** The chain's phase durations: `Game.StoredPhaseDurations`, or else the pallet's defaults. */
+export async function readPhaseDurations(api: PeopleApi) {
+  return (await api.query.Game.StoredPhaseDurations.getValue()) ?? (await api.constants.Game.DefaultPhaseDurations());
+}
+
+/** `pickGame` over the chain's current calendar: the games as the app's engine reads them, the phase durations as the chain applies them. */
+export async function planGame(engine: GameEngine, api: PeopleApi, gameAt: number | undefined, lead: SignUpLead): Promise<GamePlan> {
+  const [game, schedules, phases, now] = await withTimeout(Promise.all([engine.game(), engine.schedules(), readPhaseDurations(api), engine.now()]), 60_000, "game calendar read");
+  return pickGame({ game, schedules, phases, now }, gameAt, lead);
 }
 
 /** How long a game just scheduled may take to show in the finalized schedule the engine reads. */
@@ -78,7 +96,7 @@ export async function waitForGame(engine: GameEngine, gameAt: number | undefined
     // The run lasts until the game is over, so the wait bounds when the game plays, not only when it opens.
     const requirePlayWithinWait = (playTime: number) => {
       if (playTime > nowSeconds + (until - Date.now()) / 1000) {
-        throw new Error(`the game at ${iso(playTime)} UTC plays after this run's ${timeoutMs / 60_000} min wait; start the run later`);
+        throw new Error(`the game at ${iso(playTime)} plays after this run's ${timeoutMs / 60_000} min wait; start the run later`);
       }
     };
     const open = game?.state.type === "Registration" && game.registration_ends - nowSeconds >= minRemainingMs / 1000;
@@ -87,7 +105,7 @@ export async function waitForGame(engine: GameEngine, gameAt: number | undefined
       return game;
     }
     if (gameAt !== undefined && game?.game_date === gameAt) {
-      throw new Error(`game ${game.index} at ${iso(gameAt)} UTC is past its registration (${game.state.type})`);
+      throw new Error(`game ${game.index} at ${iso(gameAt)} is past its registration (${game.state.type})`);
     }
     const position = gameAt === undefined ? 0 : schedules.findIndex((schedule) => schedule.game_play_time === gameAt);
     const next = schedules[position]?.game_play_time;
@@ -96,61 +114,42 @@ export async function waitForGame(engine: GameEngine, gameAt: number | undefined
         await sleep(5_000);
         continue;
       }
-      throw new Error(gameAt === undefined ? "no game is scheduled" : `no game is scheduled at ${iso(gameAt)} UTC`);
+      throw new Error(gameAt === undefined ? "no game is scheduled" : `no game is scheduled at ${iso(gameAt)}`);
     }
     requirePlayWithinWait(next);
-    const state = game ? `game ${game.index} at ${iso(game.game_date)} UTC is in ${game.state.type}` : "no game is running";
-    if (state !== reported) console.log(`[join] ${state}; waiting for the game at ${iso(next)} UTC to open registration`);
+    const state = game ? `game ${game.index} at ${iso(game.game_date)} is in ${game.state.type}` : "no game is running";
+    if (state !== reported) console.log(`[join] ${state}; waiting for the game at ${iso(next)} to open registration`);
     reported = state;
     if (Date.now() > until) throw new Error(`no game opened registration within ${timeoutMs / 60_000} min; ${state}`);
     await sleep(5_000);
   }
 }
 
-export function requireFunder(target: Target): Keypair {
-  if (!target.funder) throw new Error(`${target.label}: no funded account to pay the players; set TEST_MNEMONIC`);
-  return target.funder;
-}
-
 /**
- * Tops every player up to `PLAYER_FUNDS` from the target's funder, counting a deposit it already
- * has reserved from an earlier game. Fails before transferring anything when the funder can't
- * cover it, saying how much to send where.
+ * Whether a phone machine plays `game` now: some of its bots are signed up, the game hasn't
+ * started, and it is the run's game, the one playing at `gameAt` (chain seconds) when set. A
+ * sign-up goes only into a game in registration, so without `gameAt` the game in registration,
+ * its shuffle, or its reporting before game time (the shuffle can finish ahead of game time) is
+ * the one the bots signed up to; with it, bots another run signed up to an earlier
+ * game don't count.
  */
-export async function topUpPlayers(target: Target, api: PeopleApi, players: Player[]): Promise<void> {
-  const funder = requireFunder(target);
-  const accounts = await api.query.System.Account.getValues(players.map((player) => [player.address]), { at: "best" });
-  const shortfalls = players
-    .map((player, position) => ({ player, planck: PLAYER_FUNDS - accounts[position].data.free - accounts[position].data.reserved }))
-    .filter(({ planck }) => planck > 0n);
-  const needed = shortfalls.reduce((sum, { planck }) => sum + planck, 0n);
-  const available = (await api.query.System.Account.getValue(funder.address, { at: "best" })).data.free;
-  // Fees of the transfer batches, with room to spare.
-  const margin = 10_000_000_000n;
-  console.log(`[fund] ${shortfalls.length} of ${players.length} players need ${Number(needed) / 1e10} UNIT from ${funder.address}`);
-  if (needed + margin > available) {
-    throw new Error(
-      `${funder.address} has ${Number(available) / 1e10} UNIT on ${target.label}'s People chain; send it at least ${Math.ceil(Number(needed + margin - available) / 1e10)} UNIT more`,
-    );
-  }
-  for (let start = 0; start < shortfalls.length; start += 500) {
-    const calls = shortfalls
-      .slice(start, start + 500)
-      .map(({ player, planck }) => api.tx.Balances.transfer_keep_alive({ dest: { type: "Id", value: player.address }, value: planck }).decodedCall);
-    const included = await submitToBestBlock(api.tx.Utility.batch_all({ calls }), funder);
-    console.log(`[fund] ${Math.min(start + 500, shortfalls.length)}/${shortfalls.length} in #${included.block.number}`);
-  }
+export function isFollowedGame(game: PalletGame, signedUp: boolean, now: number, gameAt: number | undefined): boolean {
+  const seating = game.state.type === "Registration" || game.state.type === "Shuffle" || game.state.type === "Reporting";
+  return seating && signedUp && game.game_date > now && (gameAt === undefined || game.game_date === gameAt);
 }
 
 /**
- * The game any of `players` is signed up to, once one is and that game hasn't started: how a
- * message machine finds the game a separate chain run signs its bots up to. Fails after
+ * The game the sign-up job signs `players` up to, once one of them is signed up and the
+ * game hasn't started, by `isFollowedGame`. Fails once the chain's clock passes `gameAt` with
+ * none of them signed up to it (the sign-up job failed: no game is left to wait for), and after
  * `timeoutMs`, also when the chain stops answering, with the last failed check's error.
  */
-export async function waitForSignUp(target: Target, players: Player[], timeoutMs: number): Promise<PalletGame> {
+export async function waitForSignUp(target: Target, players: Player[], gameAt: number | undefined, timeoutMs: number): Promise<PalletGame> {
   let { client, engine } = connectPeople(target);
   const until = Date.now() + timeoutMs;
   let lastError: string | undefined;
+  let reported: number | undefined;
+  let chainNow = 0;
   try {
     for (;;) {
       try {
@@ -159,17 +158,26 @@ export async function waitForSignUp(target: Target, players: Player[], timeoutMs
           30_000,
           "sign-up check",
         );
+        chainNow = now;
         const signedUp = rows.some((row) => row?.registered);
-        if (game && signedUp && game.game_date > now) return game;
+        if (game && isFollowedGame(game, signedUp, now, gameAt)) return game;
+        if (game && signedUp && gameAt !== undefined && reported !== game.index) {
+          console.log(`[host] game ${game.index} at ${iso(game.game_date)} has this machine's bots; waiting for the run's game at ${iso(gameAt)}`);
+          reported = game.index;
+        }
       } catch (error) {
         lastError = (error as Error).message;
         console.warn(`[host] ${lastError}; reconnecting`);
         client.destroy();
         ({ client, engine } = connectPeople(target));
       }
+      if (gameAt !== undefined && chainNow >= gameAt) {
+        throw new Error(`none of this machine's bots was signed up to the game at ${iso(gameAt)}, which has started`);
+      }
       if (Date.now() > until) {
         const cause = lastError ? `; last check failed: ${lastError}` : "";
-        throw new Error(`none of this machine's bots was signed up to a game within ${timeoutMs / 60_000} min${cause}`);
+        const game = gameAt === undefined ? "a game" : `the game at ${iso(gameAt)}`;
+        throw new Error(`none of this machine's bots was signed up to ${game} within ${timeoutMs / 60_000} min${cause}`);
       }
       await sleep(5_000);
     }
