@@ -91,6 +91,12 @@ export interface GameSource {
   attendanceApplied?: (gameIndex: number) => Promise<void>;
 }
 
+/** `WorkerEvidence` of lib/debug/worker-evidence.ts: what the worker left in the product's host storage, as the app's debug export reads it. */
+export interface WorkerEvidence {
+  log: Array<{ time: number; kind: "info" | "success" | "error"; text: string }>;
+  notifications: { gamePlayTime: number; registered: boolean; idCount: number; complete: boolean; retryAt: number | null } | null;
+}
+
 /** The app's game source for this host's player, as the app's pages open it (`getGameSource`). */
 export async function openApp(): Promise<GameSource> {
   const { getGameSource } = await appModule<{ getGameSource(): Promise<GameSource | null> }>("lib/game-source");
