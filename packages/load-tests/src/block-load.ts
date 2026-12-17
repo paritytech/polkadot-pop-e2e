@@ -1,9 +1,19 @@
 import type { PolkadotClient } from "polkadot-api";
 import { readBlockContents, releaseBlockContents, type ChainEvent } from "./block-contents.js";
-import { describeError } from "./burst.js";
 import { bump } from "./stats.js";
 import type { PeopleApi } from "./target.js";
 import { sleep } from "./time.js";
+
+/** A dispatch error by its nested variant names, such as `Module.Game.InvalidReport`. */
+function describeError(error: unknown): string {
+  const parts: string[] = [];
+  let value = error as { type?: string; value?: unknown } | undefined;
+  while (value && typeof value === "object" && typeof value.type === "string") {
+    parts.push(value.type);
+    value = value.value as typeof value;
+  }
+  return parts.length > 0 ? parts.join(".") : JSON.stringify(error);
+}
 
 /** Weight used over a limit, per dimension. */
 export interface WeightShare {

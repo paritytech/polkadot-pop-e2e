@@ -4,8 +4,6 @@ import { bump, total } from "./stats.js";
 
 /** Normal-class share at which a block counts as full. */
 const FULL_NORMAL_SHARE = 0.9;
-/** Block time over this multiple of the game's median, during a burst, counts as a stall. */
-const SLOW_BLOCK_FACTOR = 2;
 
 /** Consecutive blocks that executed in one game state: the state after the block before each. */
 export interface BlockWindow {
@@ -166,35 +164,17 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export interface BlockLimits {
-  /** Effects on the game that fail the run: a game end later than its schedule allows. Rejected reports are the report burst's findings. */
+  /** Effects on the game that fail the run: a game end later than its schedule allows. */
   findings: string[];
-  /** Where blocks came close to their limits without failing anything: slow blocks in a burst, full blocks, credit trees at the pallet's limit. */
+  /** Where blocks came close to their limits without failing anything: full blocks, credit trees at the pallet's limit. */
   capacity: string[];
 }
 
-export function findBlockLimits(result: Pick<ChainResult, "blocks" | "game" | "phases" | "signUp" | "report">): BlockLimits {
+export function findBlockLimits(result: Pick<ChainResult, "blocks" | "game" | "phases">): BlockLimits {
   const findings: string[] = [];
   const capacity: string[] = [];
-  const times = blockTimes(result.blocks);
   const windows = splitStates(result.blocks, result.game.index);
   const gameBlocks = windows.flatMap(({ blocks }) => blocks);
-  const typicalMs = median(gameBlocks.flatMap((block) => times.get(block.number) ?? []));
-
-  for (const [name, burst] of [
-    ["sign-up", result.signUp],
-    ["report", result.report],
-  ] as const) {
-    if (!burst || burst.firstBlock === null || burst.lastBlock === null || typicalMs === null) continue;
-    const slow = gameBlocks.filter(
-      (block) => block.number >= burst.firstBlock! && block.number <= burst.lastBlock! && (times.get(block.number) ?? 0) > SLOW_BLOCK_FACTOR * typicalMs,
-    );
-    const slowest = maxOf(slow, (block) => times.get(block.number)!);
-    if (slowest) {
-      capacity.push(
-        `${name} burst: ${slow.length} blocks took over twice the median block time of ${seconds(typicalMs)}, the longest ${seconds(times.get(slowest.number)!)} (#${slowest.number})`,
-      );
-    }
-  }
 
   const full = windows.flatMap(({ state, blocks }) =>
     blocks.filter((block) => Math.max(block.normal.refTime, block.normal.proofSize) >= FULL_NORMAL_SHARE).map((block) => ({ phase: phaseOf(state), block })),
