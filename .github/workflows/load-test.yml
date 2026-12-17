@@ -19,7 +19,7 @@ on:
         type: string
         default: "300"
       bots_per_machine:
-        description: "Bots one machine runs; empty for the default per parity-large: 120, each playing video and running the worker"
+        description: "Bots one machine runs; empty for the default per parity-large: 110, each playing video and running the worker"
         type: string
         default: ""
       game_at:
@@ -146,7 +146,7 @@ jobs:
             exit 1
           fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
-          default=120
+          default=110
           per=${PER_MACHINE:-$default}
           machines=$(( (PLAYERS + per - 1) / per ))
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
