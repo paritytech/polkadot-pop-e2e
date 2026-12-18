@@ -26,6 +26,8 @@ const address = AccountId().dec(account.publicKey);
 const client = createClient(await getHostProvider(genesis));
 const api = client.getUnsafeApi();
 const signer = accounts.getProductAccountSigner(account);
+// Inside the test's limit for the whole run, so a transaction that never lands fails with its own error.
+const submitOptions = { waitFor: "best-block", timeoutMs: 150_000 };
 
 let submission;
 if (step === "bind") {
@@ -36,12 +38,14 @@ if (step === "bind") {
   submission = submitAndWatch(
     api.tx.People.set_alias_account({ account: address, call_valid_at: number }),
     withAsPerson(signer, { tag: "AliasWithProof", createProof: (message) => prover.prove(ring, context, message) }),
-    { waitFor: "best-block" },
+    submitOptions,
   );
 } else if (step === "unset") {
-  submission = submitAndWatch(api.tx.People.unset_alias_account(), withAsPerson(signer, { tag: "AliasWithAccount" }), {
-    waitFor: "best-block",
-  });
+  submission = submitAndWatch(
+    api.tx.People.unset_alias_account(),
+    withAsPerson(signer, { tag: "AliasWithAccount" }),
+    submitOptions,
+  );
 } else {
   throw new Error(`PERSON_ALIAS_STEP is ${step}, not bind or unset`);
 }
