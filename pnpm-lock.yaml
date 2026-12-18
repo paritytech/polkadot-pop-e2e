@@ -147,7 +147,7 @@ importers:
     dependencies:
       '@individuality/game-outcome':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome
-        version: git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/people-chain':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-people-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
@@ -397,8 +397,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@individuality/game-outcome@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome':
-    resolution: {commit: 3e2c6ce35e9d351bdd89399aea8d138315786602, path: /packages/individuality-game-outcome, repo: git@github.com:paritytech/individuality-apps.git, type: git}
+  '@individuality/game-outcome@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome':
+    resolution: {path: /packages/individuality-game-outcome, tarball: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602}
     version: 0.1.0
     peerDependencies:
       '@parity/product-sdk-nfts': 0.4.1
@@ -2230,7 +2230,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@individuality/game-outcome@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+  '@individuality/game-outcome@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.0)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@parity/product-sdk-nfts': 0.4.1
