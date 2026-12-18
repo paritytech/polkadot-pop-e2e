@@ -20,22 +20,22 @@
     "@jollity/game-chain": "*",
     "@jollity/protocol": "*",
     "@jollity/statement-core": "*",
-    "@noble/curves": "^2.4.0",
+    "@noble/curves": "^2.5.0",
     "@parity/product-sdk-individuality": "0.13.1",
     "@parity/product-sdk-nfts": "0.4.1",
-    "@polkadot-api/substrate-bindings": "^0.21.2",
-    "@polkadot-labs/hdkd": "^0.0.32",
-    "@polkadot-labs/hdkd-helpers": "^0.0.34",
+    "@polkadot-api/substrate-bindings": "^0.21.4",
+    "@polkadot-labs/hdkd": "^0.0.34",
+    "@polkadot-labs/hdkd-helpers": "^0.0.36",
     "@pop-e2e/chain-tests": "workspace:*",
     "@pop-e2e/papi": "workspace:*",
-    "@scure/sr25519": "^2.4.0",
-    "polkadot-api": "^3.3.0",
-    "smoldot": "3.9.0",
-    "werift": "0.28.0"
+    "@scure/sr25519": "^2.5.0",
+    "polkadot-api": "^3.3.2",
+    "smoldot": "3.10.1",
+    "werift": "0.29.4"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
-    "tsx": "^4.23.15",
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
