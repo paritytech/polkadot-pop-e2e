@@ -22,6 +22,8 @@ import { videoMarkdown } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
 
 const accountId = AccountId();
+const zero = { cpuPercentPerBot: 0, rssMbPerBot: 0 };
+const idle = { ...zero, parts: { host: zero, app: zero, worker: zero } };
 
 type StoredStatement = { data: string; signer: string; channel: string; expiry: bigint; topics: string[] };
 
@@ -138,6 +140,7 @@ describe("SignallingBot", () => {
     // Each round's group sends both ways, and a group that starts in the second round starts
     // mid-GOP, so its first frame comes from a PLI served with the next IDR.
     expect(video.streamsWithFrames).toBe(video.streams);
+    expect(video.botsWithVideo).toBe(players.length);
     expect(video.pliSent).toBeGreaterThan(0);
     expect(video.pliReceived).toBeGreaterThan(0);
     expect(video.keyframesForced).toBeGreaterThan(0);
@@ -152,11 +155,12 @@ describe("SignallingBot", () => {
       lateMs: 0,
       stats,
       clientLoopDelayMs: { p50: 0, p99: 0, max: 0 },
-      hosts: { processes: players.length, failures: {}, cpuPercentPerBot: 0, rssMbPerBot: 0 },
+      hosts: { processes: players.length, failures: {}, ...idle, afterGame: idle },
       missingResults: 0,
       video: groups,
       phones: new PhoneStats(),
       payoff: {},
+      worker: {},
     };
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as PhonesShardResult], DEFAULT_THRESHOLDS);
     console.log(videoMarkdown("memory", [{ players: players.length, video: summary.video! }]));

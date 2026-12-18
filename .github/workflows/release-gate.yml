@@ -352,10 +352,13 @@ env:
   # for both in one call and gets a fork of each.
   #
   # The fallback only fires for `pull_request` (dispatch and call always supply
-  # one). A PR that edits no manifest — a change to this workflow, say — has no
-  # diff to gate, and testing such a change against a single network would miss
-  # anything network-shaped. So both, at two forks instead of one.
-  ENVIRONMENTS: ${{ inputs.environment || 'previewnet,paseo-next-v2' }}
+  # one). It lists every network with a required `gate (<network> · target)` check.
+  ENVIRONMENTS: ${{ inputs.environment || 'previewnet,paseo-next-v2,westend' }}
+  # Dependabot can write a GitHub dependency into pnpm-lock.yaml as an SSH URL, and the
+  # runners have no SSH key, so git fetches such URLs over HTTPS.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: "git@github.com:"
 
 jobs:
   # Decompose the manifest change into candidates — cheap, fails fast on a bad

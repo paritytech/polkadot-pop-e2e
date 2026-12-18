@@ -10,7 +10,7 @@ pnpm --filter @pop-e2e/chain-tests test            # full network-health on pase
 NETWORK=previewnet pnpm --filter @pop-e2e/chain-tests test    # switch network
 ```
 
-Attestation and the statement-store and PGAS claims run through the `truapi-host` CLI at the version `package.json` pins for `@parity/truapi`, which is released with it; the suite fails at once on any other version. Put that release on `PATH`, or point `TRUAPI_HOST_BIN` at it:
+Attestation, the statement-store and PGAS claims and Honour votes run through the `truapi-host` CLI at the version `package.json` pins for `@parity/truapi`, which is released with it; the suite fails at once on any other version. Put that release on `PATH`, or point `TRUAPI_HOST_BIN` at it. Honour votes run as a product script, which needs `bun` on `PATH`:
 
 ```bash
 export TRUAPI_HOST_VERSION=$(node -p "require('./packages/chain-tests/package.json').devDependencies['@parity/truapi']")
@@ -52,6 +52,7 @@ curl -fsSL -o /tmp/truapi-host-installer.sh "https://raw.githubusercontent.com/p
 | `dotns-reads.test.ts` | product-sdk DotNS reads on Asset Hub: availability, reverse resolution, address discovery and verification |
 | `game-signup.test.ts` | product-sdk reads the Game draw event ids, a fresh account's sign-up requirement, and a past game's draws and winners on People |
 | `game-signup-flow.test.ts` | Fork only (`//Alice` sudo): schedules one game with one prize draw, signs a fresh funded account up through `registerForGame`, and reads the seat back as registered. On a People runtime after v0.3.6 (individuality-community#284 removed the deposit sign-up) it checks instead that the account ends `ineligible` without signing |
+| `honour.test.ts` | Fork only (`//Alice` sudo): makes a fresh mnemonic's key a full person, casts an Up and a Down vote through truapi-host's `honour.vote`, and checks the `Honour` events and the scores product-sdk's reputation reads back |
 | `map-account-flow.test.ts` | Fork only: a fresh funded account is mapped through `ensureContractAccountMapped` (AutoMap or `Revive.map_account`) and named in `Revive.OriginalAccount` |
 | `personhood-reads.test.ts` | product-sdk reads a fresh account's personhood state and registration standing, watches its Score participant, and reads an enrolled participant's personhood state on People |
 | `usernames-reads.test.ts` | product-sdk reads a fresh account's usernames, an unowned username's personhood state, and one registered username back to its owner on People |

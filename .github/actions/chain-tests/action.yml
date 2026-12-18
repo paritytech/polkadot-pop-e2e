@@ -70,6 +70,9 @@ runs:
       working-directory: ${{ steps.source.outputs.dir }}
       run: .github/actions/install-truapi-host/install.sh
 
+    # truapi-host runs product scripts with bun.
+    - uses: oven-sh/setup-bun@v2
+
     - name: Check the stack serves its descriptor
       if: inputs.stack_url != ''
       shell: bash

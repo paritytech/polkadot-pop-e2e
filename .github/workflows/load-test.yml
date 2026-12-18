@@ -3,7 +3,8 @@ run-name: "${{ inputs.people_only && 'Lite people' || 'Load test' }} · ${{ inpu
 
 # Plays the closest scheduled Jollity game on a live network with N lite bots as phones: each bot's
 # truapi-host runs the deployed app, which signs the bot up at a tap time in the registration, then
-# plays the game, reports and claims from the game's alarm on. See packages/load-tests/README.md.
+# plays the game, reports and claims from the game's alarm on, with the Jollity worker beside it.
+# See packages/load-tests/README.md.
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ on:
         type: string
         default: "300"
       bots_per_machine:
-        description: "Bots one machine runs; empty for the default per parity-large: 150, each playing video"
+        description: "Bots one machine runs; empty for the default per parity-large: 110, each playing video and running the worker"
         type: string
         default: ""
       game_at:
@@ -63,9 +64,14 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Dependabot can write a GitHub dependency into pnpm-lock.yaml as an SSH URL, and the
+  # runners have no SSH key, so git fetches such URLs over HTTPS.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: "git@github.com:"
   NETWORK: ${{ inputs.network }}
   # truapi-host rejects previewnet when its built-in descriptor is older than the published one,
-  # so previewnet runs read the published stack, which truapi-host takes over RPC only.
+  # so previewnet runs read the published stack.
   STACK: ${{ inputs.network == 'previewnet' && 'https://previewnet.substrate.dev/.well-known/trinity-stack.json' || '' }}
   PLAYERS: ${{ inputs.players }}
   ARGS: ${{ inputs.args }}
@@ -109,7 +115,8 @@ jobs:
           read -ra extra <<< "$ARGS"
           game=(--signup-window "$SIGNUP_WINDOW")
           if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          out=$(GITHUB_STEP_SUMMARY= pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1); status=$?
+          status=0
+          out=$(GITHUB_STEP_SUMMARY= pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1) || status=$?
           echo "$out"
           if grep -q "no game is scheduled" <<< "$out"; then echo "::error::$(grep -o 'no game is scheduled.*' <<< "$out" | head -1)"; exit 1; fi
           if (( status != 0 )); then echo "::warning::the timing is checked again at start_at"; fi
@@ -140,12 +147,8 @@ jobs:
           CHAIN_BACKEND: ${{ inputs.chain_backend }}
         run: |
           set -euo pipefail
-          if [ "$NETWORK" = previewnet ] && [ "$CHAIN_BACKEND" = light-client ]; then
-            echo "::error::previewnet runs read the published stack, which truapi-host takes over RPC only: use chain_backend rpc"
-            exit 1
-          fi
           # Bots per parity-large and how to recalibrate them: packages/load-tests/README.md#video
-          default=150
+          default=110
           per=${PER_MACHINE:-$default}
           machines=$(( (PLAYERS + per - 1) / per ))
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
@@ -235,7 +238,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
-      - uses: oven-sh/setup-bun@v2
       - name: Check the app exports what the harness loads
         env:
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
@@ -263,8 +265,9 @@ jobs:
           if-no-files-found: ignore
 
   # Each machine waits until its bots are signed up to the run's game, then starts each bot's host
-  # at the game's alarm, 60 s before it, through the game, its report and payoff. Each bot connects
-  # to its co-players and sends them about 1.5 Mbit/s of video each way.
+  # at the game's alarm, 60 s before it, through the game, its report and payoff, with the worker
+  # beside the app until 5 min after it. Each bot connects to its co-players and sends them about
+  # 1.5 Mbit/s of video each way.
   phones:
     name: phones · machine ${{ matrix.shard }}
     needs: plan
@@ -284,7 +287,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/load-tests/app/prepare.sh
       - uses: ./.github/actions/install-truapi-host
-      - uses: oven-sh/setup-bun@v2
       - name: Check the app exports what the harness loads
         env:
           APP_ROOT: ${{ github.workspace }}/packages/load-tests/.app
@@ -386,3 +388,45 @@ jobs:
           pnpm --silent --filter @pop-e2e/load-tests load people --players "$PLAYERS" "${extra[@]}" 2>&1 | tee people.log || status=$?
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  # One per attempt, for whoever collects runs into a log.
+  record:
+    name: record the run
+    needs: [wait, plan, chain, signup, phones, summary, people]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.people_only }}
+        continue-on-error: true
+        with:
+          name: load-results-${{ inputs.network }}-${{ inputs.players }}
+          path: results
+      - name: Write the run's record
+        env:
+          RESULTS_JSON: ${{ toJSON(needs) }}
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+          DISPATCHER: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          conclusion=$(jq -r 'to_entries | map(.value.result) | if any(. == "failure") then "failure" elif any(. == "cancelled") then "cancelled" else "success" end' <<< "$RESULTS_JSON")
+          {
+            echo "# Run $ATTEMPT: $conclusion"
+            echo
+            echo "- Run: $RUN_URL"
+            echo "- Dispatched by @$DISPATCHER from \`$REF\` (${SHA:0:8})$([ "$RERUN_BY" = "$DISPATCHER" ] || echo ", re-run by @$RERUN_BY")"
+            echo "- Ended: $(date -u +%FT%TZ)"
+            echo "- Inputs: \`$(jq -c 'with_entries(select(.value != "" and .value != false))' <<< "$INPUTS_JSON")\`"
+            echo "- Jobs: $(jq -r 'to_entries | map("\(.key) \(.value.result)") | join(", ")' <<< "$RESULTS_JSON")"
+            if [ -f results/summary.md ]; then echo; echo "## Summary"; echo; cat results/summary.md; fi
+          } > run-record.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: run-record-${{ github.run_attempt }}
+          path: run-record.md
+          retention-days: 90

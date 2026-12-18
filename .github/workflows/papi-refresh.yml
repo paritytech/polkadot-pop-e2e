@@ -27,6 +27,13 @@ permissions:
   contents: write
   pull-requests: write
 
+env:
+  # Dependabot can write a GitHub dependency into pnpm-lock.yaml as an SSH URL, and the
+  # runners have no SSH key, so git fetches such URLs over HTTPS.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: "git@github.com:"
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
