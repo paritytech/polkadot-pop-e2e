@@ -383,3 +383,71 @@ jobs:
           pnpm --silent --filter @pop-e2e/load-tests load people --players "$PLAYERS" "${extra[@]}" 2>&1 | tee people.log || status=$?
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  # https://github.com/paritytech/jollity-load-ops is the team's log of load-test runs.
+  log:
+    name: log the run in jollity-load-ops
+    needs: [wait, plan, chain, signup, phones, summary, people]
+    if: ${{ always() && vars.LOAD_OPS_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.LOAD_OPS_CLIENT_ID }}
+          private-key: ${{ secrets.LOAD_OPS_PRIVATE_KEY }}
+          owner: paritytech
+          repositories: jollity-load-ops
+      - uses: actions/checkout@v7
+        with:
+          repository: paritytech/jollity-load-ops
+          token: ${{ steps.token.outputs.token }}
+          path: ops
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.people_only }}
+        continue-on-error: true
+        with:
+          name: load-results-${{ inputs.network }}-${{ inputs.players }}
+          path: results
+      - name: Write and push the run's record
+        env:
+          RESULTS_JSON: ${{ toJSON(needs) }}
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+          DISPATCHER: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          conclusion=$(jq -r 'to_entries | map(.value.result) | if any(. == "failure") then "failure" elif any(. == "cancelled") then "cancelled" else "success" end' <<< "$RESULTS_JSON")
+          month=$(date -u +%Y-%m)
+          file="runs/$month/$(date -u +%Y-%m-%d-%H%M)-$ATTEMPT.md"
+          cd ops
+          mkdir -p "runs/$month"
+          {
+            echo "# Run $ATTEMPT: $conclusion"
+            echo
+            echo "- Run: $RUN_URL"
+            echo "- Dispatched by @$DISPATCHER from \`$REF\` (${SHA:0:8})$([ "$RERUN_BY" = "$DISPATCHER" ] || echo ", re-run by @$RERUN_BY")"
+            echo "- Logged: $(date -u +%FT%TZ)"
+            echo "- Inputs: \`$(jq -c 'with_entries(select(.value != "" and .value != false))' <<< "$INPUTS_JSON")\`"
+            echo "- Jobs: $(jq -r 'to_entries | map("\(.key) \(.value.result)") | join(", ")' <<< "$RESULTS_JSON")"
+            echo
+            echo "## Notes"
+            echo
+            echo "Add what the run showed, or a link to its report."
+            echo
+            if [ -f ../results/summary.md ]; then echo "## Summary"; echo; cat ../results/summary.md; fi
+          } > "$file"
+          git config user.name "load-test log"
+          git config user.email "load-test-log@users.noreply.github.com"
+          git add "$file"
+          git commit -q -m "Log load-test run $ATTEMPT ($conclusion)"
+          for attempt in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push the record to jollity-load-ops"
+          exit 1
