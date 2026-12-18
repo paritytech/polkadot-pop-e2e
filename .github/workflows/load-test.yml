@@ -110,7 +110,8 @@ jobs:
           read -ra extra <<< "$ARGS"
           game=(--signup-window "$SIGNUP_WINDOW")
           if [ -n "$GAME_AT" ]; then game+=(--game-at "$GAME_AT"); fi
-          out=$(GITHUB_STEP_SUMMARY= pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1); status=$?
+          status=0
+          out=$(GITHUB_STEP_SUMMARY= pnpm --silent --filter @pop-e2e/load-tests load target "${game[@]}" "${extra[@]}" 2>&1) || status=$?
           echo "$out"
           if grep -q "no game is scheduled" <<< "$out"; then echo "::error::$(grep -o 'no game is scheduled.*' <<< "$out" | head -1)"; exit 1; fi
           if (( status != 0 )); then echo "::warning::the timing is checked again at start_at"; fi
