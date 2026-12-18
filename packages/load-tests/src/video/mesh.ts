@@ -132,6 +132,8 @@ export class VideoMesh {
   private readonly timers: NodeJS.Timeout[] = [];
   private linksUp = 0;
   private linksUpToPlayers = 0;
+  private readonly botLinkPaths = new Set<string>();
+  private framelessBotStreamPeriods = 0;
   private closed = false;
 
   constructor(private readonly options: VideoMeshOptions) {
@@ -174,7 +176,6 @@ export class VideoMesh {
     const { rounds, stats, self } = this.options;
     stats.bots++;
     for (const peer of peers) this.statsOf(peer).links++;
-    if (this.options.ice.turn.length > 0) stats.botsWithTurn++;
     this.camera.start();
     const now = Date.now();
     for (const peer of peers) this.createLink(peer, !rounds[0]?.group.includes(peer), self < peer, now);
@@ -226,8 +227,11 @@ export class VideoMesh {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.camera.stop();
     await Promise.all([...this.links.values()].map((link) => this.closeLink(link, "end")));
-    this.options.stats.linksUp += this.linksUp;
-    this.options.playerStats.linksUp += this.linksUpToPlayers;
+    const { stats, playerStats, ice } = this.options;
+    stats.linksUp += this.linksUp;
+    playerStats.linksUp += this.linksUpToPlayers;
+    if (this.framelessBotStreamPeriods === 0) stats.botsWithVideo++;
+    if (ice.turn.length > 0) bump(stats.turnBotPaths, ["relay", "direct", "unknown"].find((path) => this.botLinkPaths.has(path)) ?? "no link up");
     return this.linksUp;
   }
 
@@ -409,7 +413,9 @@ export class VideoMesh {
     stats.connectMs.add(Date.now() - link.createTime);
     const pair = link.pc.iceTransports[0]?.getSelectedCandidatePair();
     bump(stats.candidateTypes, pair?.local.type ?? "unknown");
-    bump(stats.linkPaths, linkPath(pair));
+    const path = linkPath(pair);
+    bump(stats.linkPaths, path);
+    if (this.isBot(link.peer)) this.botLinkPaths.add(path);
     // Media starts once the channel is open, and only the side that offered offers it down the lane.
     if (link.offers) void this.offerVideo(link);
   }
@@ -532,6 +538,11 @@ export class VideoMesh {
     const turnUrls = this.options.ice.turn.filter((server) => /^turns?:/.test(String(server.urls))).length;
     const relaysMissing = link.pc.iceGatheringState === "complete" ? turnUrls - (link.localCandidates.relay ?? 0) : 0;
     if (relaysMissing > 0) bump(stats.candidateErrors, RELAY_MISSING, relaysMissing);
+    if (this.isBot(link.peer)) {
+      // A rebuild hands the camera-on period under way to the fresh link, which counts it.
+      const handedOver = when === "rebuild" && !link.standby && !link.receive.decodable ? 1 : 0;
+      this.framelessBotStreamPeriods += link.receive.framelessPeriods - handedOver;
+    }
     if (link.up && when !== "rebuild") {
       // A co-player with no round left closes its side at the same moment, so a link closed by
       // the round switch may already read closed here: only a failed connection counts as down.
