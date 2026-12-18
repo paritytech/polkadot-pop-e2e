@@ -1,8 +1,9 @@
 /**
  * The host side of the tests, run through the truapi-host CLI so the gate
  * exercises the same truapi core hosts ship: attestation, the statement
- * allowance and PGAS claims, and Honour votes and clears. The CLI runs against the stack the tests
- * read: the `STACK` descriptor when set, such as a gate fork's, else the network's built-in one.
+ * allowance and PGAS claims, Honour votes and clears, and the personhood product's alias. The CLI
+ * runs against the stack the tests read: the `STACK` descriptor when set, such as a gate fork's,
+ * else the network's built-in one.
  */
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { HonourAction } from "@parity/truapi";
+import { PERSONHOOD_PRODUCT_NAME } from "@parity/product-sdk-individuality";
 import { fromHex, toHex } from "polkadot-api/utils";
 import { getNetworkConfig, networkKey, truapiHostStackArgs } from "../config/networks.js";
 import { ATTEST_TIMEOUT_MS } from "./attestation-budget.js";
@@ -172,12 +174,56 @@ export async function sendHonourRequests(
   return outcomes;
 }
 
+export type PersonAliasStep = "bind" | "unset";
+
+/** What one step of `runPersonAliasStep` did on chain. */
+export interface PersonAliasOutcome {
+  /** The personhood product's account 0, which the alias is bound to. */
+  address: string;
+  /** The best block that included the transaction. */
+  block: number;
+  /** The dispatch error; absent when the call succeeded. */
+  error?: string;
+}
+
+const PERSON_ALIAS_SCRIPT = fileURLToPath(new URL("../../host-scripts/person-alias.js", import.meta.url));
+
+const PERSON_ALIAS_SHEETS: ReadonlySet<string> = new Set(["create account proof", "create transaction"]);
+
+/**
+ * Runs a step of the personhood product's Resources alias as `mnemonic`'s person, on the People
+ * chain with genesis `peopleGenesis`: `bind` binds the product's account 0 to the alias, and
+ * `unset` sends `People.unset_alias_account` as the alias from that account. Fails when the script
+ * fails or reports no outcome.
+ */
+export async function runPersonAliasStep(
+  mnemonic: string,
+  step: PersonAliasStep,
+  peopleGenesis: string,
+  timeoutMs: number,
+): Promise<PersonAliasOutcome> {
+  const output = await runScriptInTerminal(
+    mnemonic,
+    PERSON_ALIAS_SCRIPT,
+    { PERSON_ALIAS_STEP: step, PEOPLE_GENESIS: peopleGenesis },
+    PERSON_ALIAS_SHEETS,
+    timeoutMs,
+    `${PERSONHOOD_PRODUCT_NAME}.${networkSuffix()}`,
+  );
+  const line = output.split("\n").find((entry) => entry.startsWith('{"personAlias":'));
+  if (!line) throw new Error(`[truapi-host] the person alias script reported no outcome:\n${output}`);
+  // host-scripts/person-alias.js prints its outcome in this shape.
+  const entry: { personAlias: PersonAliasOutcome } = JSON.parse(line);
+  return entry.personAlias;
+}
+
 const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const SHEET = /── confirm: (.+?) ──[\s\S]*?\[y\] Approve/g;
 
 /**
- * Runs a product `script` in a signing host and answers each confirmation sheet: Approve when
- * its action is in `approvalActions`, else Reject. Returns the host's output.
+ * Runs a product `script` in a signing host, as `productId` when set, and answers each
+ * confirmation sheet: Approve when its action is in `approvalActions`, else Reject. Returns the
+ * host's output.
  *
  * The host takes an Honour sheet's answer only from a terminal, so the CLI runs in one. Each run
  * starts from empty host state, so a vote an earlier run left without a final status doesn't
@@ -189,9 +235,18 @@ async function runScriptInTerminal(
   env: Record<string, string>,
   approvalActions: ReadonlySet<string>,
   timeoutMs: number,
+  productId?: string,
 ): Promise<string> {
   await assertPinnedVersion();
-  const [terminal, terminalArgs] = inTerminal([binary(), "signing-host", "--script", script, ...truapiHostStackArgs()]);
+  const productArgs = productId ? ["--product-id", productId] : [];
+  const [terminal, terminalArgs] = inTerminal([
+    binary(),
+    "signing-host",
+    "--script",
+    script,
+    ...productArgs,
+    ...truapiHostStackArgs(),
+  ]);
   const basePath = mkdtempSync(join(tmpdir(), "truapi-host-state-"));
   const child = spawn(terminal, terminalArgs, {
     env: {
