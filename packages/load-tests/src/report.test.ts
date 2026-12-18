@@ -7,8 +7,8 @@ import { DEFAULT_THRESHOLDS, summarizeStep, writeSummary, type PhonesSummary } f
 import type { PhonesShardResult } from "./host.js";
 import { PhoneStats } from "./phone/stats.js";
 import { DeliveryCounter, STALL_MS, SignallingStats, countDeliveryGap, creditedDeliveries } from "./stats.js";
-import { summarizeVideoGroups, videoMarkdown } from "./video/report.js";
-import { VideoGroups, VideoStats } from "./video/stats.js";
+import { summarizeVideoGroups, videoFindings, videoMarkdown } from "./video/report.js";
+import { RELAY_MISSING, VideoGroups, VideoStats } from "./video/stats.js";
 
 const zero = { cpuPercentPerBot: 0, rssMbPerBot: 0 };
 const idle = { ...zero, parts: { host: zero, app: zero, worker: zero } };
@@ -206,6 +206,27 @@ describe("videoMarkdown", () => {
     groups.stunOnly = new VideoStats();
     groups.relayOnly.bots = 3;
     expect(tableOf(groups).rows.map((cells) => cells[1])).toEqual(["all 3"]);
+  });
+
+  // Missing relay candidates look like lost video unless the report shows each bot's outcome.
+  it("reports links up, bots with video and TURN bots by path when relay candidates are missing", () => {
+    const groups = new VideoGroups();
+    Object.assign(groups.turnAndDirect, {
+      bots: 500,
+      botsWithVideo: 498,
+      turnBotPaths: { direct: 497, relay: 3 },
+      links: 4_940,
+      linksUp: 4_938,
+      localCandidates: { relay: 9_000 },
+      candidateErrors: { [RELAY_MISSING]: 1_000 },
+    });
+    const { header, rows } = tableOf(groups);
+
+    expect(videoFindings(summarizeVideoGroups(groups).all).findings).toContain(
+      "TURN: 1000 of 10000 relay candidates missing, with 4938 of 4940 links up, 498 of 500 bots seeing every co-player's video, and bots with TURN servers by their links' path: direct 497, relay 3",
+    );
+    expect(rows[0][header.indexOf("Bots with video")]).toBe("498 of 500");
+    expect(rows[0][header.indexOf("Bots with TURN servers, by their links' path")]).toBe("500 of 500: direct 497, relay 3");
   });
 });
 

@@ -9,9 +9,16 @@ const MAX_SKIPPED_SHARE = 0.01;
 /** Above this share of the relay candidates the TURN servers owed the links missing, TURN fails the step. */
 const MAX_RELAY_MISSING_SHARE = 0.05;
 
+const counts = (record: Record<string, number>) =>
+  Object.entries(record)
+    .map(([key, count]) => `${key} ${count}`)
+    .join(", ") || "–";
+
 export interface VideoSummary {
   bots: number;
   botsWithTurn: number;
+  turnBotPaths: Record<string, number>;
+  botsWithVideo: number;
   /** The step's links and those up when the game ended, as the signalling table counts them. */
   links: number;
   linksUp: number;
@@ -72,7 +79,9 @@ function summarizeVideo(stats: VideoStats): VideoSummary {
   const lossBase = stats.streamPackets + stats.packetsLost;
   return {
     bots: stats.bots,
-    botsWithTurn: stats.botsWithTurn,
+    botsWithTurn: total(stats.turnBotPaths),
+    turnBotPaths: stats.turnBotPaths,
+    botsWithVideo: stats.botsWithVideo,
     links: stats.links,
     linksUp: stats.linksUp,
     linksWithVideo: stats.linksWithVideo,
@@ -109,7 +118,11 @@ export function videoFindings(video: VideoSummary): { findings: string[]; client
   const { [RELAY_MISSING]: relaysMissing = 0, ...otherErrors } = video.candidateErrors;
   if (total(otherErrors) > 0) findings.push(`ICE: candidate errors ${JSON.stringify(otherErrors)}`);
   const relaysOwed = relaysMissing + (video.localCandidates.relay ?? 0);
-  if (relaysMissing > relaysOwed * MAX_RELAY_MISSING_SHARE) findings.push(`TURN: ${relaysMissing} of ${relaysOwed} relay candidates missing`);
+  if (relaysMissing > relaysOwed * MAX_RELAY_MISSING_SHARE) {
+    findings.push(
+      `TURN: ${relaysMissing} of ${relaysOwed} relay candidates missing, with ${video.linksUp} of ${video.links} links up, ${video.botsWithVideo} of ${video.bots} bots seeing every co-player's video, and bots with TURN servers by their links' path: ${counts(video.turnBotPaths)}`,
+    );
+  }
   const clientBound = video.skippedShare > MAX_SKIPPED_SHARE;
   if (clientBound) findings.push(`client: cameras skipped ${(video.skippedShare * 100).toFixed(1)}% of frames, add machines`);
   return { findings, clientBound };
@@ -118,15 +131,12 @@ export function videoFindings(video: VideoSummary): { findings: string[]; client
 /** The video table of a layer's steps: a row of every bot, then one per side of each split the step had both sides of. */
 export function videoMarkdown(target: string, steps: Array<{ players: number; video: VideoGroupSummaries }>): string {
   const ms = (summary: QuantileSummary) => `${summary.p50 ?? "–"} / ${summary.p95 ?? "–"}`;
-  const counts = (record: Record<string, number>) =>
-    Object.entries(record)
-      .map(([key, count]) => `${key} ${count}`)
-      .join(", ") || "–";
   const header = [
     "Players",
     "Bots",
     "Links up / attempted",
     "With video",
+    "Bots with video",
     "Connect p50 / p95 ms",
     "Candidate types",
     "Direct / relay links",
@@ -137,14 +147,16 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
     "Loss",
     "kbps per stream",
     "PLI sent / received, IDRs forced",
-    "Bots with TURN servers",
+    "Bots with TURN servers, by their links' path",
   ];
-  const row = (players: number, label: string, video: VideoSummary) =>
+  // The real players' row counts links and streams only: its per-bot cells stay empty.
+  const row = (players: number, label: string, video: VideoSummary, perBot = true) =>
     [
       players,
       `${label} ${video.bots}`,
       `${video.linksUp} / ${video.links}`,
       video.linksWithVideo,
+      perBot ? `${video.botsWithVideo} of ${video.bots}` : "–",
       ms(video.connectMs),
       counts(video.candidateTypes),
       `${video.linkPaths.direct ?? 0} / ${video.linkPaths.relay ?? 0}${video.linkPaths.unknown ? `, unknown ${video.linkPaths.unknown}` : ""}`,
@@ -155,13 +167,13 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
       `${(video.loss * 100).toFixed(2)}%`,
       video.kbpsPerStream.toFixed(0),
       `${video.pliSent} / ${video.pliReceived}, ${video.keyframesForced}`,
-      `${video.botsWithTurn} of ${video.bots}`,
+      perBot ? `${video.botsWithTurn} of ${video.bots}${video.botsWithTurn > 0 ? `: ${counts(video.turnBotPaths)}` : ""}` : "–",
     ].join(" | ");
   const split = (players: number, sides: Array<[string, VideoSummary]>) =>
     sides.every(([, video]) => video.bots > 0) ? sides.map(([label, video]) => row(players, label, video)) : [];
   const rows = steps.flatMap(({ players, video }) => [
     row(players, "all", video.all),
-    ...(video.players.links ? [row(players, "to real players, from", { ...video.players, bots: video.all.bots })] : []),
+    ...(video.players.links ? [row(players, "to real players, from", { ...video.players, bots: video.all.bots }, false)] : []),
     ...split(players, [
       ["with TURN", video.withTurn],
       ["without TURN", video.withoutTurn],

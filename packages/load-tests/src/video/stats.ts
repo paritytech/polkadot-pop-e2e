@@ -54,8 +54,13 @@ export class VideoStats {
   /** Requests served by jumping the camera to the clip's next IDR. */
   keyframesForced = 0;
 
-  /** Bots whose peer connections had TURN servers when the room opened. */
-  botsWithTurn = 0;
+  /**
+   * Bots with TURN servers by the path of their links to bots that came up: `relay` when any used
+   * a TURN relay, else `direct`, else `unknown`; `no link up` when none came up.
+   */
+  turnBotPaths: Record<string, number> = {};
+  /** Bots that got a keyframe from every bot co-player each time its camera came on for them. */
+  botsWithVideo = 0;
   bots = 0;
 
   /** Adds the counts of `other`, a `VideoStats` or its JSON. */
