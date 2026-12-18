@@ -3,7 +3,7 @@
   "base": "fork",
   "binaries": {
     "polkadot": "paritytech/polkadot-sdk@polkadot-stable2611",
-    "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2612-rc1"
+    "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
   },
   "chains": {
     "relay": {
