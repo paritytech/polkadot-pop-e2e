@@ -176,33 +176,23 @@ export async function sendHonourRequests(
 
 export type PersonAliasStep = "bind" | "unset";
 
-/** What one step of `runPersonAliasStep` did on chain. */
-export interface PersonAliasOutcome {
-  /** The personhood product's account 0, which the alias is bound to. */
-  address: string;
-  /** The best block that included the transaction. */
-  block: number;
-  /** The dispatch error; absent when the call succeeded. */
-  error?: string;
-}
-
 const PERSON_ALIAS_SCRIPT = fileURLToPath(new URL("../../host-scripts/person-alias.js", import.meta.url));
 
 const PERSON_ALIAS_SHEETS: ReadonlySet<string> = new Set(["create account proof", "create transaction"]);
 
 /**
  * Runs a step of the personhood product's Resources alias as `mnemonic`'s person, on the People
- * chain with genesis `peopleGenesis`: `bind` binds the product's account 0 to the alias, and
- * `unset` sends `People.unset_alias_account` as the alias from that account. Fails when the script
- * fails or reports no outcome.
+ * chain with genesis `peopleGenesis`, and returns once a best block includes it: `bind` binds the
+ * product's account 0 to the alias, and `unset` sends `People.unset_alias_account` as the alias
+ * from that account. Fails when the transaction fails.
  */
 export async function runPersonAliasStep(
   mnemonic: string,
   step: PersonAliasStep,
   peopleGenesis: string,
   timeoutMs: number,
-): Promise<PersonAliasOutcome> {
-  const output = await runScriptInTerminal(
+): Promise<void> {
+  await runScriptInTerminal(
     mnemonic,
     PERSON_ALIAS_SCRIPT,
     { PERSON_ALIAS_STEP: step, PEOPLE_GENESIS: peopleGenesis },
@@ -210,11 +200,6 @@ export async function runPersonAliasStep(
     timeoutMs,
     personhoodProductId(networkSuffix()),
   );
-  const line = output.split("\n").find((entry) => entry.startsWith('{"personAlias":'));
-  if (!line) throw new Error(`[truapi-host] the person alias script reported no outcome:\n${output}`);
-  // host-scripts/person-alias.js prints its outcome in this shape.
-  const entry: { personAlias: PersonAliasOutcome } = JSON.parse(line);
-  return entry.personAlias;
 }
 
 const ANSI_ESCAPE = /\x1b\[[0-9;?]*[A-Za-z]/g;

@@ -1,9 +1,6 @@
 // A product script for `truapi-host signing-host --script`, run as the personhood product
-// `peopl.<tld>`, which binds and uses its Resources alias the way the personhood app does.
-// PERSON_ALIAS_STEP=bind binds the product's account 0 to the person's alias with
-// `People.set_alias_account`, proved by the host with the person's key. PERSON_ALIAS_STEP=unset
-// sends `People.unset_alias_account` as that alias from the bound account. Prints one
-// `{"personAlias": …}` line.
+// `peopl.<tld>`: sends the PERSON_ALIAS_STEP (`bind` or `unset`) of its Resources alias the way
+// the personhood app does, and fails when the transaction does.
 
 import { AccountId, createClient } from "polkadot-api";
 import { getAccountsProvider, getHostProvider } from "@parity/product-sdk/host";
@@ -26,7 +23,7 @@ const address = AccountId().dec(account.publicKey);
 const client = createClient(await getHostProvider(genesis));
 const api = client.getUnsafeApi();
 const signer = accounts.getProductAccountSigner(account);
-// Inside the test's limit for the whole run, so a transaction that never lands fails with its own error.
+// Inside the test's limit for the whole run, so a transaction that is never included fails with its own error.
 const submitOptions = { waitFor: "best-block", timeoutMs: 150_000 };
 
 let submission;
@@ -53,12 +50,5 @@ if (step === "bind") {
 const result = await submission;
 client.destroy();
 if (!result.ok) throw result.error;
-console.log(
-  JSON.stringify({
-    personAlias: {
-      address,
-      block: result.value.block.number,
-      error: result.value.ok ? undefined : formatDispatchError(result.value),
-    },
-  }),
-);
+if (!result.value.ok) throw new Error(`${step}: ${formatDispatchError(result.value)}`);
+console.log(`[person-alias] ${step} included in #${result.value.block.number}`);
