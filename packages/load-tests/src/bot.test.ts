@@ -140,6 +140,7 @@ describe("SignallingBot", () => {
     // Each round's group sends both ways, and a group that starts in the second round starts
     // mid-GOP, so its first frame comes from a PLI served with the next IDR.
     expect(video.streamsWithFrames).toBe(video.streams);
+    expect(video.botsWithVideo).toBe(players.length);
     expect(video.pliSent).toBeGreaterThan(0);
     expect(video.pliReceived).toBeGreaterThan(0);
     expect(video.keyframesForced).toBeGreaterThan(0);

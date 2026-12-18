@@ -26,6 +26,8 @@ export class ReceiveStream {
   /** When frames became due: camera on and the video negotiated. */
   private dueSince: number | undefined;
   private negotiated = false;
+  /** The co-player's camera-on periods for this bot without a whole keyframe. */
+  framelessPeriods = 0;
 
   constructor(
     private readonly stats: VideoStats,
@@ -47,6 +49,7 @@ export class ReceiveStream {
   activate(now: number): void {
     if (this.activationTime !== undefined) return;
     this.stats.streams++;
+    this.framelessPeriods++;
     this.activationTime = now;
     this.keyframeSeen = false;
     this.firstPacketAt = 0;
@@ -99,6 +102,7 @@ export class ReceiveStream {
       this.keyframeSeen = true;
       if (this.activationTime !== undefined) {
         this.stats.streamsWithFrames++;
+        this.framelessPeriods--;
         this.stats.firstFrameMs.add(now - this.activationTime);
       }
     }
