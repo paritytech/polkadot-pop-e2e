@@ -1,13 +1,16 @@
 /**
  * The host side of the tests, run through the truapi-host CLI so the gate
  * exercises the same truapi core hosts ship: attestation, the statement
- * allowance and PGAS claims, and Honour votes. The CLI runs against the stack the tests read: the
- * `STACK` descriptor when set, such as a gate fork's, else the network's built-in one.
+ * allowance and PGAS claims, and Honour votes and clears. The CLI runs against the stack the tests
+ * read: the `STACK` descriptor when set, such as a gate fork's, else the network's built-in one.
  */
 import { execFile, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { HonourAction } from "@parity/truapi";
 import { fromHex, toHex } from "polkadot-api/utils";
 import { getNetworkConfig, networkKey, truapiHostStackArgs } from "../config/networks.js";
 import { ATTEST_TIMEOUT_MS } from "./attestation-budget.js";
@@ -119,50 +122,52 @@ export async function peopleMemberKey(mnemonic: string): Promise<Uint8Array> {
   return fromHex(key);
 }
 
-export type HonourDirection = "Up" | "Down";
-
-export interface HonourVote {
+export interface HonourRequest {
   tag: string;
-  direction: HonourDirection;
+  action: HonourAction;
 }
 
-/** What the host reported for one vote of `castHonourVotes`. */
-export interface HonourVoteOutcome {
+/** What the host reported for one request of `sendHonourRequests`. */
+export interface HonourOutcome {
   tag: string;
-  /** `honour.vote`'s error; absent when the host took the vote. */
+  /** `honour.vote`'s or `honour.clear`'s error; absent when the host took the request. */
   error?: unknown;
   /** The first status that shows a block or an end: `InBlock`, `Done`, `Failed` or `None`. */
   status?: { tag: string; value?: unknown };
 }
 
-const HONOUR_SCRIPT = fileURLToPath(new URL("../../host-scripts/honour-vote.js", import.meta.url));
+const HONOUR_SCRIPT = fileURLToPath(new URL("../../host-scripts/honour.js", import.meta.url));
 
-// Approved, so a host rejection such as `NotEligible` is the vote's `error`.
-const HONOUR_SHEETS: ReadonlySet<string> = new Set(["cast Honour vote", "acknowledge Honour notice"]);
+// Approved, so a host rejection such as `NotEligible` is the request's `error`.
+const HONOUR_SHEETS: ReadonlySet<string> = new Set(["cast Honour vote", "clear Honour vote", "acknowledge Honour notice"]);
 
 /**
- * Casts `votes` on tag subjects as `mnemonic`'s person, through the host's `honour.vote`, and
- * returns each vote's outcome once its status shows a block or an end. Fails when the script
- * fails or prints fewer outcomes than votes.
+ * Sends `requests` on tag subjects as `mnemonic`'s person, through the host's `honour.vote` and
+ * `honour.clear`, and returns each request's outcome once its status shows a block or an end.
+ * Fails when the script fails or prints fewer outcomes than requests.
  */
-export async function castHonourVotes(mnemonic: string, votes: HonourVote[], timeoutMs: number): Promise<HonourVoteOutcome[]> {
+export async function sendHonourRequests(
+  mnemonic: string,
+  requests: HonourRequest[],
+  timeoutMs: number,
+): Promise<HonourOutcome[]> {
   const output = await runScriptInTerminal(
     mnemonic,
     HONOUR_SCRIPT,
-    { HONOUR_VOTES: JSON.stringify(votes) },
+    { HONOUR_REQUESTS: JSON.stringify(requests) },
     HONOUR_SHEETS,
     timeoutMs,
   );
   const outcomes = output
     .split("\n")
-    .filter((line) => line.startsWith('{"honourVote":'))
+    .filter((line) => line.startsWith('{"honourRequest":'))
     .map((line) => {
-      // host-scripts/honour-vote.js prints one outcome per line in this shape.
-      const entry: { honourVote: HonourVoteOutcome } = JSON.parse(line);
-      return entry.honourVote;
+      // host-scripts/honour.js prints one outcome per line in this shape.
+      const entry: { honourRequest: HonourOutcome } = JSON.parse(line);
+      return entry.honourRequest;
     });
-  if (outcomes.length !== votes.length) {
-    throw new Error(`[truapi-host] the Honour script reported ${outcomes.length} of ${votes.length} votes:\n${output}`);
+  if (outcomes.length !== requests.length) {
+    throw new Error(`[truapi-host] the Honour script reported ${outcomes.length} of ${requests.length} requests:\n${output}`);
   }
   return outcomes;
 }
@@ -174,7 +179,9 @@ const SHEET = /── confirm: (.+?) ──[\s\S]*?\[y\] Approve/g;
  * Runs a product `script` in a signing host and answers each confirmation sheet: Approve when
  * its action is in `approvalActions`, else Reject. Returns the host's output.
  *
- * The host takes an Honour sheet's answer only from a terminal, so the CLI runs in one.
+ * The host takes an Honour sheet's answer only from a terminal, so the CLI runs in one. Each run
+ * starts from empty host state, so a vote an earlier run left without a final status doesn't
+ * hold up a clear of it as `InProgress`.
  */
 async function runScriptInTerminal(
   mnemonic: string,
@@ -185,11 +192,13 @@ async function runScriptInTerminal(
 ): Promise<string> {
   await assertPinnedVersion();
   const [terminal, terminalArgs] = inTerminal([binary(), "signing-host", "--script", script, ...truapiHostStackArgs()]);
+  const basePath = mkdtempSync(join(tmpdir(), "truapi-host-state-"));
   const child = spawn(terminal, terminalArgs, {
     env: {
       ...process.env,
       ...env,
       HOST_CLI_SIGNER_MNEMONIC: mnemonic,
+      TRUAPI_HOST_BASE_PATH: basePath,
       TRUAPI_HOST_NO_UPDATE: "1",
       // How the host submits and follows the transaction, in the output a failure reports.
       RUST_LOG: "info,truapi::durable=debug,truapi::runtime::honour=debug",
@@ -200,36 +209,40 @@ async function runScriptInTerminal(
   let raw = "";
   const text = () => raw.replace(ANSI_ESCAPE, "").replaceAll("\r", "");
   let sheetCount = 0;
-  const exitCode = await new Promise<number | null>((resolve, reject) => {
-    const finish = (code: number | null) => {
-      clearTimeout(timer);
-      child.kill("SIGTERM");
-      resolve(code);
-    };
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`[truapi-host] signing-host --script killed after ${timeoutMs / 1000}s:\n${text()}`));
-    }, timeoutMs);
-    child.stdout.on("data", (chunk: string) => {
-      raw += chunk;
-      const output = text();
-      for (const [, action = ""] of [...output.matchAll(SHEET)].slice(sheetCount)) {
-        child.stdin.write(approvalActions.has(action) ? "y\r" : "n\r");
-        sheetCount++;
-      }
-      // The host prints these as it exits, but a terminal wrapper can outlive it.
-      if (output.includes("✓ Script finished")) finish(0);
-      else if (output.includes("Script failed")) finish(1);
+  try {
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      const finish = (code: number | null) => {
+        clearTimeout(timer);
+        child.kill("SIGTERM");
+        resolve(code);
+      };
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`[truapi-host] signing-host --script killed after ${timeoutMs / 1000}s:\n${text()}`));
+      }, timeoutMs);
+      child.stdout.on("data", (chunk: string) => {
+        raw += chunk;
+        const output = text();
+        for (const [, action = ""] of [...output.matchAll(SHEET)].slice(sheetCount)) {
+          child.stdin.write(approvalActions.has(action) ? "y\r" : "n\r");
+          sheetCount++;
+        }
+        // The host prints these as it exits, but a terminal wrapper can outlive it.
+        if (output.includes("✓ Script finished")) finish(0);
+        else if (output.includes("Script failed")) finish(1);
+      });
+      child.stderr.on("data", (chunk: string) => (raw += chunk));
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(new Error(`[truapi-host-setup] cannot run ${terminal} for a terminal: ${err.message}`));
+      });
+      child.on("close", finish);
     });
-    child.stderr.on("data", (chunk: string) => (raw += chunk));
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`[truapi-host-setup] cannot run ${terminal} for a terminal: ${err.message}`));
-    });
-    child.on("close", finish);
-  });
-  if (exitCode !== 0) throw new Error(`[truapi-host] signing-host --script exited with ${exitCode}:\n${text()}`);
-  return text();
+    if (exitCode !== 0) throw new Error(`[truapi-host] signing-host --script exited with ${exitCode}:\n${text()}`);
+    return text();
+  } finally {
+    rmSync(basePath, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 /**
