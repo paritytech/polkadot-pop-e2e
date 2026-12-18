@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { HonourAction } from "@parity/truapi";
-import { PERSONHOOD_PRODUCT_NAME } from "@parity/product-sdk-individuality";
 import { fromHex, toHex } from "polkadot-api/utils";
 import { getNetworkConfig, networkKey, truapiHostStackArgs } from "../config/networks.js";
 import { ATTEST_TIMEOUT_MS } from "./attestation-budget.js";
+import { personhoodProductId } from "./truapi-identity.js";
 
 const run = promisify(execFile);
 
@@ -208,7 +208,7 @@ export async function runPersonAliasStep(
     { PERSON_ALIAS_STEP: step, PEOPLE_GENESIS: peopleGenesis },
     PERSON_ALIAS_SHEETS,
     timeoutMs,
-    `${PERSONHOOD_PRODUCT_NAME}.${networkSuffix()}`,
+    personhoodProductId(networkSuffix()),
   );
   const line = output.split("\n").find((entry) => entry.startsWith('{"personAlias":'));
   if (!line) throw new Error(`[truapi-host] the person alias script reported no outcome:\n${output}`);
