@@ -384,7 +384,7 @@ jobs:
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # One file per run, game or lite people, kept 90 days for whoever collects runs into a log.
+  # One per attempt, for whoever collects runs into a log.
   record:
     name: record the run
     needs: [wait, plan, chain, signup, phones, summary, people]
