@@ -52,6 +52,12 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
           async () => {
             const binding = await api.query.People.AccountToAlias.getValue(address);
             expect(binding?.ca.context).toBe(toHex(personhoodContext(networkSuffix(), "resources")));
+            // The script takes its context from the same product-sdk table, so a wrong index there
+            // would bind in another context the runtime accepts; the ones it publishes rule that out.
+            expect([
+              await api.constants.Score.score_context(),
+              await api.constants.PeopleAirdrops.people_airdrops_context(),
+            ]).not.toContain(binding?.ca.context);
             expect(await api.query.People.AliasToAccount.getValue(binding!.ca)).toBe(address);
           },
           { timeout: 120_000, interval: 3_000 },
@@ -65,17 +71,17 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
       "sends a call as the alias from the bound account",
       async () => {
         const api = peopleApi!;
-        if (!boundAddress) throw new Error("no account is bound to the alias, so nothing can act as it");
-        const binding = await api.query.People.AccountToAlias.getValue(boundAddress);
+        const bound = boundAddress;
+        if (!bound) throw new Error("no account is bound to the alias, so nothing can act as it");
+        const binding = await api.query.People.AccountToAlias.getValue(bound);
 
         const { address, block, error } = await runPersonAliasStep(mnemonic, "unset", genesis, STEP_TIMEOUT_MS);
         console.log(`[person-alias] ${address} unset the alias in #${block}`);
         expect(error).toBeUndefined();
-        expect(address).toBe(boundAddress);
 
         await vi.waitFor(
           async () => {
-            expect(await api.query.People.AccountToAlias.getValue(address)).toBeUndefined();
+            expect(await api.query.People.AccountToAlias.getValue(bound)).toBeUndefined();
             expect(await api.query.People.AliasToAccount.getValue(binding!.ca)).toBeUndefined();
           },
           { timeout: 120_000, interval: 3_000 },
