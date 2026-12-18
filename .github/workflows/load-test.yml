@@ -64,6 +64,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Dependabot can write a GitHub dependency into pnpm-lock.yaml as an SSH URL, and the
+  # runners have no SSH key, so git fetches such URLs over HTTPS.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: "git@github.com:"
   NETWORK: ${{ inputs.network }}
   # truapi-host rejects previewnet when its built-in descriptor is older than the published one,
   # so previewnet runs read the published stack.
