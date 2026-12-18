@@ -1,5 +1,5 @@
 // A product script for `truapi-host signing-host --script`, which provides `truapi`. Sends each
-// request in HONOUR_REQUESTS on a tag subject, a vote or a clear as its `action` says, and prints
+// request in HONOUR_REQUESTS on a tag subject, a vote or a clear by its `action`, and prints
 // one `{"honourRequest": …}` line per request once its status shows a block or an end.
 
 const requests = JSON.parse(process.env.HONOUR_REQUESTS ?? "[]");

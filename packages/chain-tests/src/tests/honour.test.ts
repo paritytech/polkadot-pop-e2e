@@ -76,13 +76,9 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
       const api = peopleApi!;
       const events: HonourEvents = { voteCasts: [], voteClears: [], honourChanges: [] };
       const subscriptions = [
-        api.event.Honour.VoteCast.watch().subscribe(({ events: cast }) =>
-          events.voteCasts.push(...cast.map(({ payload }) => ({ subject: payload.subject, direction: payload.direction.type }))),
-        ),
+        api.event.Honour.VoteCast.watch().subscribe(({ events: cast }) => events.voteCasts.push(...cast.map(subjectDirection))),
         api.event.Honour.VoteCleared.watch().subscribe(({ events: cleared }) =>
-          events.voteClears.push(
-            ...cleared.map(({ payload }) => ({ subject: payload.subject, direction: payload.direction.type })),
-          ),
+          events.voteClears.push(...cleared.map(subjectDirection)),
         ),
         api.event.Honour.HonourChanged.watch().subscribe(({ events: changed }) =>
           events.honourChanges.push(...changed.map(({ payload }) => payload)),
@@ -160,14 +156,19 @@ const directionsOn = (events: SubjectDirection[], subject: string) =>
 const scoreChanges = (events: HonourEvents, subject: string) =>
   events.honourChanges.filter((change) => change.subject === subject).map(({ old_value, new_value }) => [old_value, new_value]);
 
+const subjectDirection = ({ payload }: { payload: { subject: string; direction: { type: string } } }): SubjectDirection => ({
+  subject: payload.subject,
+  direction: payload.direction.type,
+});
+
 /**
- * Moves the last use of the point that holds the vote on `subject` back by the pallet's point
+ * Moves the last use of the point that contains the vote on `subject` back by the pallet's point
  * freeze, through a root `System.set_storage`, so the host and the runtime both see it thawed.
  */
 async function thawVote(api: PeopleApi, client: PolkadotClient, subject: string): Promise<void> {
   const points = await api.query.Honour.Points.getEntries();
   const point = points.find(({ value }) => value.type === "Active" && value.value.subject === subject);
-  if (point?.value.type !== "Active") throw new Error(`no Honour point holds a vote on ${subject}`);
+  if (point?.value.type !== "Active") throw new Error(`no active Honour point has a vote on ${subject}`);
   const freeze = await api.constants.Honour.PointFreezeDuration();
   const { hash } = await client.getFinalizedBlock();
   const metadata = unifyMetadata(decAnyMetadata(await client.getMetadata(hash)));

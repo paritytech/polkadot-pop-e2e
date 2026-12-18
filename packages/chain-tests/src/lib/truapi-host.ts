@@ -211,8 +211,8 @@ const SHEET = /── confirm: (.+?) ──[\s\S]*?\[y\] Approve/g;
  * host's output.
  *
  * The host takes an Honour sheet's answer only from a terminal, so the CLI runs in one. Each run
- * starts from empty host state, so a vote an earlier run left without a final status doesn't
- * hold up a clear of it as `InProgress`.
+ * starts from empty host state, so a vote an earlier run left without a final status doesn't make
+ * the host answer a clear of it with `InProgress`.
  */
 async function runScriptInTerminal(
   mnemonic: string,
