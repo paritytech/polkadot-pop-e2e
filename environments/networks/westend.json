@@ -10,10 +10,10 @@
       "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
     },
     "asset-hub": {
-      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc1"
+      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
     },
     "people": {
-      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc1"
+      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
     }
   },
   "services": {

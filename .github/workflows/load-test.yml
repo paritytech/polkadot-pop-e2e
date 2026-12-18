@@ -388,3 +388,45 @@ jobs:
           pnpm --silent --filter @pop-e2e/load-tests load people --players "$PLAYERS" "${extra[@]}" 2>&1 | tee people.log || status=$?
           sed -n '/^### Lite people/,$p' people.log >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  # One per attempt, for whoever collects runs into a log.
+  record:
+    name: record the run
+    needs: [wait, plan, chain, signup, phones, summary, people]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.people_only }}
+        continue-on-error: true
+        with:
+          name: load-results-${{ inputs.network }}-${{ inputs.players }}
+          path: results
+      - name: Write the run's record
+        env:
+          RESULTS_JSON: ${{ toJSON(needs) }}
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+          DISPATCHER: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          conclusion=$(jq -r 'to_entries | map(.value.result) | if any(. == "failure") then "failure" elif any(. == "cancelled") then "cancelled" else "success" end' <<< "$RESULTS_JSON")
+          {
+            echo "# Run $ATTEMPT: $conclusion"
+            echo
+            echo "- Run: $RUN_URL"
+            echo "- Dispatched by @$DISPATCHER from \`$REF\` (${SHA:0:8})$([ "$RERUN_BY" = "$DISPATCHER" ] || echo ", re-run by @$RERUN_BY")"
+            echo "- Ended: $(date -u +%FT%TZ)"
+            echo "- Inputs: \`$(jq -c 'with_entries(select(.value != "" and .value != false))' <<< "$INPUTS_JSON")\`"
+            echo "- Jobs: $(jq -r 'to_entries | map("\(.key) \(.value.result)") | join(", ")' <<< "$RESULTS_JSON")"
+            if [ -f results/summary.md ]; then echo; echo "## Summary"; echo; cat results/summary.md; fi
+          } > run-record.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: run-record-${{ github.run_attempt }}
+          path: run-record.md
+          retention-days: 90
