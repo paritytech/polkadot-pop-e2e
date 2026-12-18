@@ -20,7 +20,7 @@
     "@jollity/game-chain": "*",
     "@jollity/protocol": "*",
     "@jollity/statement-core": "*",
-    "@noble/curves": "^2.5.0",
+    "@noble/curves": "^2.4.0",
     "@parity/product-sdk-individuality": "0.13.1",
     "@parity/product-sdk-nfts": "0.4.1",
     "@polkadot-api/substrate-bindings": "^0.21.4",
@@ -28,7 +28,7 @@
     "@polkadot-labs/hdkd-helpers": "^0.0.36",
     "@pop-e2e/chain-tests": "workspace:*",
     "@pop-e2e/papi": "workspace:*",
-    "@scure/sr25519": "^2.5.0",
+    "@scure/sr25519": "^2.4.0",
     "polkadot-api": "^3.3.2",
     "smoldot": "3.10.1",
     "werift": "0.29.4"

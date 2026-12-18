@@ -14,6 +14,10 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - version-update:semver-major
+      # The Jollity app's @individuality/sign-up pins @scure/sr25519 2.4.0. Another version
+      # brings a second @noble/curves, whose points its code rejects. Move both with the app.
+      - dependency-name: "@scure/sr25519"
+      - dependency-name: "@noble/curves"
     # Groups take a dependency in the order listed. Majors outside @parity/*
     # get a PR each, so one breaking bump can't hold back the rest.
     groups:
