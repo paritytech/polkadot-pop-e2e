@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planTaps, signUpWindow, tallySignUps } from "./signup.js";
+import { lateWindowNote, planTaps, signUpWindow, tallySignUps } from "./signup.js";
 import { errorClassOf, outcomeOfPhase } from "./signup-outcome.js";
 
 describe("signUpWindow", () => {
@@ -9,8 +9,23 @@ describe("signUpWindow", () => {
     expect(signUpWindow(registrationEnds, 0, { windowMs: 240_000, marginMs: 30_000 })).toEqual({ start: registrationEnds - 270_000, end: registrationEnds - 30_000 });
   });
 
-  it("fails when the window would start before now", () => {
-    expect(() => signUpWindow(registrationEnds, registrationEnds - 200_000, { windowMs: 240_000, marginMs: 30_000 })).toThrow(/doesn't fit/);
+  it("starts now on a machine that starts late, ending where it would have", () => {
+    const now = registrationEnds - 200_000;
+    expect(signUpWindow(registrationEnds, now, { windowMs: 240_000, marginMs: 30_000 })).toEqual({ start: now, end: registrationEnds - 30_000 });
+  });
+
+  it("fails once the window has ended", () => {
+    const timing = { windowMs: 240_000, marginMs: 30_000 };
+    expect(() => signUpWindow(registrationEnds, registrationEnds - 30_000, timing)).toThrow(/has ended/);
+    expect(() => signUpWindow(registrationEnds, registrationEnds - 10_000, timing)).toThrow(/has ended/);
+    expect(signUpWindow(registrationEnds, registrationEnds - 31_000, timing)).toEqual({ start: registrationEnds - 31_000, end: registrationEnds - 30_000 });
+  });
+});
+
+describe("lateWindowNote", () => {
+  it("says how much of the window a late machine had left, and nothing for a whole window", () => {
+    expect(lateWindowNote({ start: 0, end: 600_000 }, 600_000)).toBeUndefined();
+    expect(lateWindowNote({ start: 0, end: 170_400 }, 600_000)).toBe("started late: 170 s of the 10 min window left");
   });
 });
 
