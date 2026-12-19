@@ -76,12 +76,14 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
       const api = peopleApi!;
       const events: HonourEvents = { voteCasts: [], voteClears: [], honourChanges: [] };
       const subscriptions = [
-        api.event.Honour.VoteCast.watch().subscribe(({ events: cast }) => events.voteCasts.push(...cast.map(subjectDirection))),
-        api.event.Honour.VoteCleared.watch().subscribe(({ events: cleared }) =>
-          events.voteClears.push(...cleared.map(subjectDirection)),
+        api.event.Honour.VoteCast.watch().subscribe(({ events: castEvents }) =>
+          events.voteCasts.push(...castEvents.map(subjectDirection)),
         ),
-        api.event.Honour.HonourChanged.watch().subscribe(({ events: changed }) =>
-          events.honourChanges.push(...changed.map(({ payload }) => payload)),
+        api.event.Honour.VoteCleared.watch().subscribe(({ events: clearEvents }) =>
+          events.voteClears.push(...clearEvents.map(subjectDirection)),
+        ),
+        api.event.Honour.HonourChanged.watch().subscribe(({ events: changeEvents }) =>
+          events.honourChanges.push(...changeEvents.map(({ payload }) => payload)),
         ),
       ];
       try {
@@ -168,13 +170,13 @@ const subjectDirection = ({ payload }: { payload: { subject: string; direction: 
 async function thawVote(api: PeopleApi, client: PolkadotClient, subject: string): Promise<void> {
   const points = await api.query.Honour.Points.getEntries();
   const point = points.find(({ value }) => value.type === "Active" && value.value.subject === subject);
-  if (point?.value.type !== "Active") throw new Error(`no active Honour point has a vote on ${subject}`);
+  if (point?.value.type !== "Active") throw new Error(`Honour.Points doesn't contain an active point with a vote on ${subject}`);
   const freeze = await api.constants.Honour.PointFreezeDuration();
   const { hash } = await client.getFinalizedBlock();
   const metadata = unifyMetadata(decAnyMetadata(await client.getMetadata(hash)));
   const codec = getDynamicBuilder(getLookupFn(metadata)).buildStorage("Honour", "Points").value;
-  const thawed = { ...point.value, value: { ...point.value.value, last_used_at: point.value.value.last_used_at - freeze } };
+  const newPoint = { ...point.value, value: { ...point.value.value, last_used_at: point.value.value.last_used_at - freeze } };
   const key = fromHex(await api.query.Honour.Points.getKey(...point.keyArgs));
   const sudo = await createTestAccount();
-  await sudoBatch(api, sudo.signer, [api.tx.System.set_storage({ items: [[key, codec.enc(thawed)]] })], "thaw the vote's point");
+  await sudoBatch(api, sudo.signer, [api.tx.System.set_storage({ items: [[key, codec.enc(newPoint)]] })], "thaw the vote's point");
 }

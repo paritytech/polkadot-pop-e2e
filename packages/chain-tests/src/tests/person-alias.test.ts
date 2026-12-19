@@ -54,8 +54,9 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
           async () => {
             const binding = await api.query.People.AccountToAlias.getValue(account.address);
             expect(binding?.ca.context).toBe(toHex(personhoodContext(networkSuffix(), "resources")));
-            // The script takes its context from the same product-sdk table, so a wrong index there
-            // would bind in another context the runtime accepts; the ones it publishes exclude that.
+            // The expected context and the script's both come from product-sdk's table, so a wrong
+            // index there would still pass the check above. The check below rejects the Score and
+            // PeopleAirdrops contexts, which the runtime also accepts.
             expect([
               await api.constants.Score.score_context(),
               await api.constants.PeopleAirdrops.people_airdrops_context(),
@@ -74,7 +75,7 @@ describe.skipIf(!getNetworkConfig().testAccountUri || !getNetworkConfig().featur
       async () => {
         const api = peopleApi!;
         const binding = await api.query.People.AccountToAlias.getValue(account.address);
-        if (!binding) throw new Error(`${account.address} isn't bound to an alias, so nothing can act as one`);
+        if (!binding) throw new Error(`${account.address} isn't bound to an alias`);
 
         await runPersonAliasStep(mnemonic, "unset", genesis, STEP_TIMEOUT_MS);
 
