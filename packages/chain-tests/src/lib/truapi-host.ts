@@ -6,7 +6,8 @@
  * else the network's built-in one.
  */
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -281,7 +282,10 @@ async function runScriptInTerminal(
     if (exitCode !== 0) throw new Error(`[truapi-host] signing-host --script exited with ${exitCode}:\n${text()}`);
     return text();
   } finally {
-    rmSync(basePath, { recursive: true, force: true, maxRetries: 3 });
+    // The host can still be exiting and writing there, so a failed removal only warns.
+    rm(basePath, { recursive: true, force: true, maxRetries: 3 }).catch((err: Error) =>
+      console.warn(`[truapi-host] could not remove ${basePath}: ${err.message}`),
+    );
   }
 }
 
