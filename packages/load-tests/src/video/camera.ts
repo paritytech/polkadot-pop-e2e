@@ -5,7 +5,7 @@ import type { VideoStats } from "./stats.js";
 
 /**
  * A bot's camera: the clip's packets at 24 fps on one track that every active link's sender
- * shares, as a phone's encoder feeds all its peer connections. Each sender writes its own SSRC,
+ * of the clip's codec shares, as a phone's encoder feeds all its peer connections. Each sender writes its own SSRC,
  * sequence numbers and payload type. A keyframe request jumps to the clip's next IDR.
  */
 export class Camera {
@@ -13,6 +13,8 @@ export class Camera {
   private cursor: number;
   private timestamp = randomInt(2 ** 32);
   private sequence = randomInt(2 ** 16);
+  /** The running frame number of formats that carry one (VP8's 15-bit PictureID). */
+  private picture = randomInt(2 ** 15);
   private keyframeRequested = false;
   private nextFrameAt = 0;
   private timer: NodeJS.Timeout | undefined;
@@ -61,7 +63,9 @@ export class Camera {
         this.cursor = this.clip.nextKeyIndex(this.cursor);
       }
     }
-    const { payloads } = this.clip.frames[this.cursor];
+    const frame = this.clip.frames[this.cursor];
+    const payloads = this.clip.stamp?.(frame, this.picture) ?? frame.payloads;
+    this.picture = (this.picture + 1) & 0x7fff;
     payloads.forEach((payload, index) => {
       const header = new RtpHeader({ sequenceNumber: this.sequence, timestamp: this.timestamp, marker: index === payloads.length - 1 });
       this.sequence = (this.sequence + 1) & 0xffff;

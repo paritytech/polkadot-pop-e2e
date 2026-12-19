@@ -8,6 +8,7 @@
     "app": "app/prepare.sh",
     "app:check": "bun src/app-check.ts",
     "clip": "ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=360x360:rate=24,noise=alls=6:allf=t' -t 4 -pix_fmt yuv420p -c:v libx264 -profile:v baseline -level:v 3.1 -preset veryfast -b:v 300k -maxrate 330k -bufsize 165k -x264-params keyint=48:min-keyint=48:scenecut=0:repeat-headers=1:aud=1:slices=1:sliced-threads=0:rc-lookahead=0:sync-lookahead=0 -f h264 media/clip.h264",
+    "clip:vp8": "ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=360x360:rate=24,noise=alls=6:allf=t' -t 4 -pix_fmt yuv420p -c:v libvpx -b:v 290k -maxrate 330k -bufsize 165k -g 48 -keyint_min 48 -deadline realtime -cpu-used 8 -lag-in-frames 0 -auto-alt-ref 0 -error-resilient 1 -f ivf media/clip.ivf",
     "light-slots": "light-slots/run.sh",
     "load": "tsx src/cli.ts",
     "test": "vitest run --dir src",

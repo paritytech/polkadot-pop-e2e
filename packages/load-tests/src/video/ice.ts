@@ -33,19 +33,20 @@ export interface IceSetup {
   interfaceAddress?: string;
 }
 
-/** A peer connection configured as the app's: H.264 Constrained Baseline video only, NACK, PLI and TWCC. */
+/**
+ * A peer connection configured as the app's: H.264 Constrained Baseline video first, then VP8, as
+ * the app keeps the browser's other codecs after H.264 (jollity-app `lib/webrtc/mesh.ts`
+ * `videoCodecPreferences`); NACK, PLI and TWCC. Two bots send H.264, and a phone that can't encode
+ * H.264, such as an Android emulator, still shares VP8 with them.
+ */
 export function peerConfig(ice: IceSetup): Partial<PeerConfig> {
+  const rtcpFeedback = [useNACK(), usePLI(), useREMB(), useTWCC()];
   return {
     codecs: {
       audio: [],
       video: [
-        new RTCRtpCodecParameters({
-          mimeType: "video/H264",
-          clockRate: 90_000,
-          payloadType: 96,
-          rtcpFeedback: [useNACK(), usePLI(), useREMB(), useTWCC()],
-          parameters: H264_FMTP,
-        }),
+        new RTCRtpCodecParameters({ mimeType: "video/H264", clockRate: 90_000, payloadType: 96, rtcpFeedback, parameters: H264_FMTP }),
+        new RTCRtpCodecParameters({ mimeType: "video/VP8", clockRate: 90_000, payloadType: 97, rtcpFeedback }),
       ],
     },
     headerExtensions: { audio: [], video: [useSdesMid(), useAbsSendTime(), useTransportWideCC()] },

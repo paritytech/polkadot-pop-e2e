@@ -1,7 +1,7 @@
 import type { RtcPayload } from "@jollity/statement-core";
 import { describe, expect, it } from "vitest";
 import { sleep } from "../time.js";
-import { loadClip } from "./clip.js";
+import { loadClip, loadVp8Clip } from "./clip.js";
 import { linkPath, VideoMesh } from "./mesh.js";
 import { VideoStats } from "./stats.js";
 
@@ -17,12 +17,14 @@ describe("VideoMesh", () => {
     const meshes = new Map<string, VideoMesh>();
     const linked: string[] = [];
     const clip = loadClip();
+    const vp8Clip = loadVp8Clip();
     const meshOf = (self: string, peer: string, stats: VideoStats) => {
       const mesh = new VideoMesh({
         self,
         window: { start: 0, end: Number.MAX_SAFE_INTEGER },
         rounds: [{ activeFrom: Date.now(), group: [peer] }],
         clip,
+        vp8Clip,
         ice: { stunUrls: [], turn: [], relay: false, interfaceAddress: "127.0.0.1" },
         stats,
         playerStats: new VideoStats(),
