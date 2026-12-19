@@ -13,7 +13,7 @@ import { LinkRecovery, type ConnectionState } from "../recovery.js";
 import { bump } from "../stats.js";
 import { sleep } from "../time.js";
 import { Camera } from "./camera.js";
-import type { Clip } from "./clip.js";
+import type { Clip, VideoCodec } from "./clip.js";
 import { peerConfig, type IceSetup } from "./ice.js";
 import { ReceiveStream } from "./receive.js";
 import { RELAY_MISSING, type VideoStats } from "./stats.js";
@@ -33,6 +33,8 @@ export interface BotVideo {
   /** In order; the first round's group gets the camera from the room's opening. */
   rounds: VideoRound[];
   clip: Clip;
+  /** The same picture in VP8, for links to players that negotiate VP8 alone or first. */
+  vp8Clip: Clip;
   ice: IceSetup;
   stats: VideoStats;
   /** Where the links and streams to real players count, apart from the bots'. */
@@ -128,6 +130,8 @@ export function linkPath(pair: { local: { type: string | null }; remote: { type:
 export class VideoMesh {
   private readonly links = new Map<string, Link>();
   private readonly camera: Camera;
+  /** The camera of links that send VP8, started with the first of them: links to real players only. */
+  private vp8Camera: Camera | undefined;
   private readonly recovery: LinkRecovery;
   private readonly timers: NodeJS.Timeout[] = [];
   private linksUp = 0;
@@ -226,6 +230,7 @@ export class VideoMesh {
     this.recovery.close();
     this.timers.forEach((timer) => clearTimeout(timer));
     this.camera.stop();
+    this.vp8Camera?.stop();
     await Promise.all([...this.links.values()].map((link) => this.closeLink(link, "end")));
     const { stats, playerStats, ice } = this.options;
     stats.linksUp += this.linksUp;
@@ -422,7 +427,8 @@ export class VideoMesh {
 
   private async offerVideo(link: Link): Promise<void> {
     try {
-      const transceiver = link.pc.addTransceiver(link.standby ? "video" : this.camera.track, { direction: "sendrecv" });
+      // The camera of the codec the answer settles goes on once it is applied (`attachCamera`).
+      const transceiver = link.pc.addTransceiver("video", { direction: "sendrecv" });
       this.watchVideo(link, transceiver);
       await link.pc.setLocalDescription(await link.pc.createOffer());
       this.sendLane(link, { tag: "Offer", value: link.pc.localDescription!.sdp });
@@ -441,7 +447,7 @@ export class VideoMesh {
     }
     if (frame.id === USE_CASE_KEYFRAME_REQUEST) {
       link.stats.keyframeRequestsReceived++;
-      this.camera.requestKeyframe();
+      (this.cameraFor(link) ?? this.camera).requestKeyframe();
     } else if (frame.id === USE_CASE_RENEGOTIATION) void this.onLane(link, decodePeerConnectionSignal(frame.data));
   }
 
@@ -450,12 +456,13 @@ export class VideoMesh {
     try {
       if (signal.tag === "Offer") {
         await pc.setRemoteDescription({ type: "offer", sdp: signal.value });
-        await link.transceiver?.sender.replaceTrack(link.standby ? null : this.camera.track);
         await pc.setLocalDescription(await pc.createAnswer());
+        await this.attachCamera(link);
         this.sendLane(link, { tag: "Answer", value: pc.localDescription!.sdp });
         this.recordVideoNegotiation(link);
       } else if (signal.tag === "Answer") {
         await pc.setRemoteDescription({ type: "answer", sdp: signal.value });
+        await this.attachCamera(link);
         this.recordVideoNegotiation(link);
       } else {
         for (const candidate of signal.value) {
@@ -468,11 +475,44 @@ export class VideoMesh {
     }
   }
 
+  /** The codec `link` sends, once a description settled it. */
+  private sendCodecOf(link: Link): VideoCodec | undefined {
+    const name = link.transceiver?.sender.codec?.name.toLowerCase();
+    return name === undefined ? undefined : name === "vp8" ? "vp8" : "h264";
+  }
+
+  /**
+   * The camera of the codec `link` sends, once a description settled it. Two bots both list H.264
+   * first, so only a real player's link can send VP8; its camera counts with the real players'.
+   */
+  private cameraFor(link: Link): Camera | undefined {
+    const codec = this.sendCodecOf(link);
+    if (codec !== "vp8") return codec && this.camera;
+    if (!this.vp8Camera) {
+      this.vp8Camera = new Camera(this.options.vp8Clip, this.options.playerStats);
+      if (!this.closed) this.vp8Camera.start();
+    }
+    return this.vp8Camera;
+  }
+
+  /**
+   * Puts the camera of the link's codec on its sender, unless it is on standby. A track goes on only
+   * once the codecs are settled: werift fixes a track's codecs from the first sender it joins, and
+   * a sender's codec only from the applied answer.
+   */
+  private async attachCamera(link: Link): Promise<void> {
+    const camera = this.cameraFor(link);
+    const sender = link.transceiver?.sender;
+    if (link.standby || !camera || !sender || sender.track === camera.track) return;
+    await sender.replaceTrack(camera.track);
+  }
+
   /** The first video negotiation of a link; an ICE restart's renegotiation doesn't count again. */
   private recordVideoNegotiation(link: Link): void {
     if (link.videoNegotiated) return;
     link.videoNegotiated = true;
     link.stats.linksWithVideo++;
+    bump(link.stats.sendCodecs, link.transceiver?.sender.codec?.name ?? "none");
     link.receive.markNegotiated(Date.now());
   }
 
@@ -481,12 +521,20 @@ export class VideoMesh {
     const { stats } = link;
     transceiver.sender.onPictureLossIndication.subscribe(() => {
       stats.pliReceived++;
-      this.camera.requestKeyframe();
+      (this.cameraFor(link) ?? this.camera).requestKeyframe();
     });
+    // The co-player's codec by payload type, looked up again only when the payload type changes.
+    let payloadType = -1;
+    let codec: VideoCodec = "h264";
     transceiver.onTrack.subscribe((track) => {
       track.onReceiveRtp.subscribe((rtp) => {
         link.remoteSsrc = rtp.header.ssrc;
-        link.receive.record(rtp.header.sequenceNumber, rtp.header.marker, rtp.payload, Date.now());
+        if (rtp.header.payloadType !== payloadType) {
+          payloadType = rtp.header.payloadType;
+          const mimeType = transceiver.codecs.find((negotiated) => negotiated.payloadType === payloadType)?.mimeType;
+          codec = mimeType?.toLowerCase() === "video/vp8" ? "vp8" : "h264";
+        }
+        link.receive.record(rtp.header.sequenceNumber, rtp.header.marker, rtp.payload, Date.now(), codec);
       });
     });
   }
@@ -516,7 +564,8 @@ export class VideoMesh {
       link.standby = !active;
       if (active) link.receive.activate(now);
       else link.receive.deactivate(now);
-      link.transceiver?.sender.replaceTrack(active ? this.camera.track : null).catch((error) => bump(link.stats.failures, `standby: ${describe(error)}`));
+      // A link whose video isn't negotiated yet gets its camera when it is (`attachCamera`).
+      link.transceiver?.sender.replaceTrack(active ? (this.cameraFor(link)?.track ?? null) : null).catch((error) => bump(link.stats.failures, `standby: ${describe(error)}`));
     }
   }
 

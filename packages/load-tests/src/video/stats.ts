@@ -11,6 +11,8 @@ export class VideoStats {
   linksUp = 0;
   /** Peer connections whose video renegotiation over the "data" channel completed. */
   linksWithVideo = 0;
+  /** Of those, by the codec the bot sends on them: H264, or VP8 to a player that can't take H.264. */
+  sendCodecs: Record<string, number> = {};
   /** Room open (or the link's creation) to its "data" channel opening. */
   connectMs = new Histogram();
   /** Local candidate type of each connected link's selected pair: host, srflx, prflx or relay. */

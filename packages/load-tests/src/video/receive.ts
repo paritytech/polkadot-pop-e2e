@@ -1,4 +1,4 @@
-import { carriesIdr, FRAMES_PER_SECOND } from "./clip.js";
+import { carriesKeyframe, FRAMES_PER_SECOND, type VideoCodec } from "./clip.js";
 import type { VideoStats } from "./stats.js";
 
 const SEEN_WINDOW = 1024;
@@ -82,7 +82,8 @@ export class ReceiveStream {
     return extended;
   }
 
-  record(sequence: number, marker: boolean, payload: Buffer, now: number): void {
+  /** One RTP packet of the co-player's video in `codec`. */
+  record(sequence: number, marker: boolean, payload: Buffer, now: number, codec: VideoCodec = "h264"): void {
     if (this.firstPacketAt === 0) this.firstPacketAt = now;
     const extended = this.extendSequence(sequence);
     const slot = extended % SEEN_WINDOW;
@@ -96,7 +97,7 @@ export class ReceiveStream {
       this.stats.packetsReceived++;
       this.stats.bytesReceived += payload.length;
     }
-    if (carriesIdr(payload)) this.frameHasIdr = true;
+    if (carriesKeyframe(payload, codec)) this.frameHasIdr = true;
     if (!marker) return;
     if (this.frameHasIdr && !this.keyframeSeen) {
       this.keyframeSeen = true;

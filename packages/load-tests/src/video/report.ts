@@ -23,6 +23,7 @@ export interface VideoSummary {
   links: number;
   linksUp: number;
   linksWithVideo: number;
+  sendCodecs: Record<string, number>;
   connectMs: QuantileSummary;
   candidateTypes: Record<string, number>;
   linkPaths: Record<string, number>;
@@ -85,6 +86,7 @@ function summarizeVideo(stats: VideoStats): VideoSummary {
     links: stats.links,
     linksUp: stats.linksUp,
     linksWithVideo: stats.linksWithVideo,
+    sendCodecs: stats.sendCodecs,
     connectMs: stats.connectMs.summary(),
     candidateTypes: stats.candidateTypes,
     linkPaths: stats.linkPaths,
@@ -135,7 +137,7 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
     "Players",
     "Bots",
     "Links up / attempted",
-    "With video",
+    "With video, by codec sent",
     "Bots with video",
     "Connect p50 / p95 ms",
     "Candidate types",
@@ -155,7 +157,7 @@ export function videoMarkdown(target: string, steps: Array<{ players: number; vi
       players,
       `${label} ${video.bots}`,
       `${video.linksUp} / ${video.links}`,
-      video.linksWithVideo,
+      `${video.linksWithVideo}${total(video.sendCodecs) > 0 ? `: ${counts(video.sendCodecs)}` : ""}`,
       perBot ? `${video.botsWithVideo} of ${video.bots}` : "–",
       ms(video.connectMs),
       counts(video.candidateTypes),
