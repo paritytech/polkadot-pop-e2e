@@ -1,5 +1,5 @@
 import type { TurnServer } from "@jollity/protocol";
-import { loadClip, type Clip } from "./clip.js";
+import { loadClip, loadVp8Clip, type Clip } from "./clip.js";
 import type { IceSetup } from "./ice.js";
 import type { BotVideo } from "./mesh.js";
 import type { VideoGroup, VideoGroups } from "./stats.js";
@@ -53,12 +53,14 @@ export function videoGroupOf(offset: number, split: BotSplit): VideoGroup {
 }
 
 let clip: Clip | undefined;
+let vp8Clip: Clip | undefined;
 
 /** A bot's video over `rounds`, its groups by account, with the run's ICE settings and its group's; it counts into its group of `stats`. */
 export function botVideo(ice: RunIce, bot: BotIce, stats: VideoGroups, rounds: BotVideo["rounds"]): BotVideo {
   return {
     rounds,
     clip: (clip ??= loadClip()),
+    vp8Clip: (vp8Clip ??= loadVp8Clip()),
     ice: { ...ice, turn: bot.turn, relay: bot.group === "relayOnly" },
     stats: stats[bot.group],
     playerStats: stats.players,
