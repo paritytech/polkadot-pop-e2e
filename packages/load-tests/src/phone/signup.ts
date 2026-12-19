@@ -19,7 +19,7 @@ export interface SignUpOptions {
   firstBot: number;
   players: number;
   shard: Shard;
-  /** Taps spread uniformly over `windowMs`, ending `marginMs` before the game's registration ends. */
+  /** Taps spread uniformly over `windowMs`, ending `marginMs` before the game's registration ends, or over what is left of it on a machine that starts late. */
   windowMs: number;
   marginMs: number;
   /** Hosts running at once on this machine; a bot whose tap time finds every slot taken starts late. */
@@ -58,6 +58,8 @@ export interface SignUpRun {
   gameIndex: number;
   registrationEnds: number;
   window: { start: number; end: number };
+  /** The window's planned length: longer than `window` when the machine started late. */
+  windowMs: number;
   /** From the host's start to the tap. */
   openToTapMs: Histogram;
   /** Bots that started over `LATE_START_MS` after their tap time, every host slot being taken. */
@@ -76,18 +78,17 @@ const START_LEAD_MS = 10_000;
 /** The time a machine's sign-ups take once the game is in registration: the tap window `windowMs`, ending `marginMs` before the registration's end. */
 export const signUpLeadMs = ({ windowMs, marginMs }: { windowMs: number; marginMs: number }) => START_LEAD_MS + windowMs + marginMs;
 /**
- * The tap window `windowMs` long, ending `marginMs` before `registrationEnds` (ms). Fails when it starts
- * before `now`: a game is in Registration from its creation on, which can be as late as the pallet's
- * registration phase before its end.
+ * The tap window `windowMs` long, ending `marginMs` before `registrationEnds` (ms), or what is left of it
+ * from `now` when it started earlier: a runner pool can start a large run's machines over many minutes,
+ * and a game is in Registration from its creation on, which can be as late as the pallet's registration
+ * phase before its end. Fails when the window has ended.
  */
 export function signUpWindow(registrationEnds: number, now: number, { windowMs, marginMs }: { windowMs: number; marginMs: number }): { start: number; end: number } {
   const end = registrationEnds - marginMs;
-  if (end - windowMs < now) {
-    throw new Error(
-      `a ${windowMs / 60_000} min sign-up window ending ${marginMs / 1000} s before the registration's end (${iso(registrationEnds / 1000)}) doesn't fit in the ${Math.max(0, Math.round((registrationEnds - now) / 1000))} s of it left`,
-    );
+  if (end <= now) {
+    throw new Error(`the sign-up window ending ${marginMs / 1000} s before the registration's end (${iso(registrationEnds / 1000)}) has ended`);
   }
-  return { start: end - windowMs, end };
+  return { start: Math.max(end - windowMs, now), end };
 }
 
 /** One tap time per bot, uniform over `window`, from `random` in [0, 1). */
@@ -119,6 +120,11 @@ const listCounts = (counts: Record<string, number>) =>
     .map(([key, count]) => `${key} ${count}`)
     .join(", ") || "none";
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19);
+/** Says how much of the planned window a machine that started late had left, else nothing. */
+export function lateWindowNote(window: { start: number; end: number }, windowMs: number): string | undefined {
+  const leftMs = window.end - window.start;
+  return leftMs < windowMs ? `started late: ${Math.round(leftMs / 1000)} s of the ${windowMs / 60_000} min window left` : undefined;
+}
 
 export function signUpMarkdown(run: SignUpRun): string {
   const { result, window } = run;
@@ -126,10 +132,12 @@ export function signUpMarkdown(run: SignUpRun): string {
   const bots = Object.values(signUp.outcomes).reduce((sum, count) => sum + count, 0);
   const tap = signUp.durationMs.summary();
   const open = run.openToTapMs.summary();
+  const late = lateWindowNote(window, run.windowMs);
   return [
     `### Sign-up · machine ${result.shard.index} of ${result.shard.count}`,
     "",
     `- ${bots} of ${result.players} bots on ${result.target}, one truapi-host each, up to ${run.concurrency} at once, tapping over ${clock(window.start)}–${clock(window.end)} UTC; game ${run.gameIndex}'s registration ends ${iso(run.registrationEnds / 1000)}`,
+    ...(late ? [`- ${late}`] : []),
     `- outcomes: ${listCounts(signUp.outcomes)}`,
     `- seat at the tap: ${listCounts(signUp.seatPaths)}`,
     `- tap to end p50 / p95 / max: ${[tap.p50, tap.p95, tap.max].map(seconds).join(" / ")} over ${tap.count} taps`,
@@ -157,7 +165,10 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   const taps = planTaps(offsets.length, window)
     .map((tapAt, position) => ({ tapAt, bot: options.firstBot + offsets[position] }))
     .sort((left, right) => left.tapAt - right.tapAt);
-  console.log(`[signup] ${taps.length} bots tap for game ${game.index} over ${clock(window.start)}–${clock(window.end)} UTC; registration ends ${iso(registrationEnds / 1000)}`);
+  const late = lateWindowNote(window, options.windowMs);
+  console.log(
+    `[signup] ${taps.length} bots tap for game ${game.index} over ${clock(window.start)}–${clock(window.end)} UTC; registration ends ${iso(registrationEnds / 1000)}${late ? `; ${late}` : ""}`,
+  );
 
   const workDir = resolve(options.outDir, "signup");
   const planDir = join(tmpdir(), "pop-e2e-load", options.runId, "signup");
@@ -182,7 +193,7 @@ export async function runSignUps(options: SignUpOptions): Promise<SignUpRun> {
   }
   const result: SignUpShardResult = { layer: "signup", target: target.label, players: options.players, shard, signUp: tallySignUps(results) };
   await writeFile(join(options.outDir, `signup.n${options.players}.shard${shard.index}.json`), JSON.stringify(result));
-  return { result, gameIndex: game.index, registrationEnds, window, openToTapMs, lateStarts, concurrency: options.concurrency };
+  return { result, gameIndex: game.index, registrationEnds, window, windowMs: options.windowMs, openToTapMs, lateStarts, concurrency: options.concurrency };
 }
 
 /** Bot `bot`'s host running signup-ghost.ts, resolving to its result once it exits or is killed at `endAt` and a grace. */
