@@ -147,19 +147,19 @@ importers:
     dependencies:
       '@individuality/game-outcome':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome
-        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.5.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/people-chain':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-people-chain
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/sign-up':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-sign-up
-        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@jollity/game-chain':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-game-chain
-        version: git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-game-chain(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-game-chain(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@jollity/protocol':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-protocol
-        version: git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)
+        version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)
       '@jollity/statement-core':
         specifier: github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-statement-core
         version: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-statement-core
@@ -167,11 +167,11 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@parity/product-sdk-individuality':
-        specifier: 0.13.1
-        version: 0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        specifier: 0.13.3
+        version: 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-nfts':
-        specifier: 0.4.1
-        version: 0.4.1
+        specifier: 0.5.1
+        version: 0.5.1
       '@polkadot-api/substrate-bindings':
         specifier: ^0.21.4
         version: 0.21.4
@@ -447,12 +447,8 @@ packages:
     resolution: {integrity: sha512-T2hsy18NNAUkIiQgvtrhKJXIkTjKcGHPJzp6mYp/tx4x0X9wedUTrCNADEP4hAS7Vy4/bJtc37eX4GSDFiKLhw==}
     engines: {node: '>=16.0.0', npm: '>=7.0.0'}
 
-  '@jollity/game-chain@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-game-chain':
-    resolution: {commit: 3e2c6ce35e9d351bdd89399aea8d138315786602, path: /packages/jollity-game-chain, repo: git@github.com:paritytech/individuality-apps.git, type: git}
-    version: 0.1.0
-
-  '@jollity/protocol@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-protocol':
-    resolution: {commit: 3e2c6ce35e9d351bdd89399aea8d138315786602, path: /packages/jollity-protocol, repo: git@github.com:paritytech/individuality-apps.git, type: git}
+  '@jollity/game-chain@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-game-chain':
+    resolution: {path: /packages/jollity-game-chain, tarball: https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602}
     version: 0.1.0
 
   '@jollity/protocol@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-protocol':
@@ -504,6 +500,10 @@ packages:
     resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
     engines: {node: '>= 20.19.0'}
 
+  '@noble/curves@2.5.1':
+    resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
+    engines: {node: '>= 20.19.0'}
+
   '@noble/ed25519@2.3.0':
     resolution: {integrity: sha512-M7dvXL2B92/M7dw9+gzuydL8qn/jiqNHaoR3Q+cb1q1GHV7uwE17WCyFMG+Y+TZb5izcaXk5TdJRrDUxHXL78A==}
 
@@ -525,6 +525,10 @@ packages:
 
   '@noble/hashes@2.5.0':
     resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/post-quantum@0.4.1':
@@ -615,9 +619,6 @@ packages:
 
   '@parity/product-sdk-logger@0.1.2':
     resolution: {integrity: sha512-cBPz337C+kLadv5UDa9TL8GyJlfGvIAilnWG9pkb2RVSC19lEDZf1zYj+fnAAjMx4aDS6hYSwFJ84qrV3mtipg==}
-
-  '@parity/product-sdk-nfts@0.4.1':
-    resolution: {integrity: sha512-utiHviIuXJBI1xbVNYA7xspnexsxb31zQbM197ZqnJ5df5g5erWS2OqbAbYER8zjS4BM2Qil1zOMONjkffy6Eg==}
 
   '@parity/product-sdk-nfts@0.5.1':
     resolution: {integrity: sha512-lmFYkpCKpfF/23dy4jAWGePb4vbDeLgqxiGF232R/y1VcPwmXsiphurQYQoP/FSMXQiwhiLlmL/3AFiOcgEyfg==}
@@ -2403,10 +2404,10 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@individuality/game-outcome@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.4.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+  '@individuality/game-outcome@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-game-outcome(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-nfts@0.5.1)(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@parity/product-sdk-nfts': 0.4.1
+      '@parity/product-sdk-nfts': 0.5.1
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     transitivePeerDependencies:
       - '@parity/product-sdk-descriptors'
@@ -2415,7 +2416,7 @@ snapshots:
   '@individuality/name-link@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@parity/product-sdk-individuality': 0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@polkadot-api/signers-common': 0.4.0(rxjs@7.8.2)
       '@scure/sr25519': 2.4.0
@@ -2423,11 +2424,22 @@ snapshots:
     transitivePeerDependencies:
       - '@parity/product-sdk-descriptors'
 
-  '@individuality/name-link@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+  '@individuality/name-link@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+    dependencies:
+      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@noble/hashes': 2.5.1
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@polkadot-api/signers-common': 0.4.0(rxjs@7.8.2)
+      '@scure/sr25519': 2.4.0
+      polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
+    transitivePeerDependencies:
+      - '@parity/product-sdk-descriptors'
+
+  '@individuality/name-link@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@noble/hashes': 2.5.0
-      '@parity/product-sdk-individuality': 0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@noble/hashes': 2.5.1
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       '@scure/sr25519': 2.4.0
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
@@ -2455,10 +2467,10 @@ snapshots:
       - '@parity/product-sdk-descriptors'
       - '@polkadot-api/signers-common'
 
-  '@individuality/prize@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+  '@individuality/prize@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
-      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@parity/product-sdk-individuality': 0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     transitivePeerDependencies:
       - '@parity/product-sdk-descriptors'
@@ -2480,14 +2492,28 @@ snapshots:
       - '@parity/product-sdk-descriptors'
       - '@polkadot-api/signers-common'
 
-  '@individuality/sign-up@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+  '@individuality/sign-up@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
     dependencies:
-      '@individuality/name-link': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/name-link': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/shared-records': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/shared-records
+      '@noble/curves': 2.4.0
+      '@noble/hashes': 2.4.0
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@scure/sr25519': 2.4.0
+      polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
+    transitivePeerDependencies:
+      - '@parity/product-sdk-descriptors'
+      - '@polkadot-api/signers-common'
+
+  '@individuality/sign-up@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))':
+    dependencies:
+      '@individuality/name-link': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-name-link(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/shared-records': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/shared-records
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
-      '@parity/product-sdk-individuality': 0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@scure/sr25519': 2.4.0
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     transitivePeerDependencies:
@@ -2498,7 +2524,7 @@ snapshots:
     dependencies:
       multiformats: 14.0.8
 
-  '@jollity/game-chain@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-game-chain(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@jollity/game-chain@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-game-chain(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/prize': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
@@ -2518,7 +2544,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@jollity/protocol@git+https://git@github.com:paritytech/individuality-apps.git#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)':
+  '@jollity/protocol@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)':
     dependencies:
       '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@individuality/prize': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
@@ -2535,13 +2561,13 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@jollity/protocol@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)':
+  '@jollity/protocol@https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/jollity-protocol(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(esbuild@0.28.2)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))(rxjs@7.8.2)':
     dependencies:
-      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@individuality/prize': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@individuality/sign-up': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.2(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/people-chain': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-people-chain(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/prize': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-prize(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
+      '@individuality/sign-up': https://codeload.github.com/paritytech/individuality-apps/tar.gz/3e2c6ce35e9d351bdd89399aea8d138315786602#path:/packages/individuality-sign-up(@parity/product-sdk-descriptors@0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2))(@polkadot-api/signers-common@0.4.0(rxjs@7.8.2))(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@parity/product-sdk-host': 0.35.0(esbuild@0.28.2)(rxjs@7.8.2)
-      '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
+      '@polkadot-api/signers-common': 0.4.0(rxjs@7.8.2)
     transitivePeerDependencies:
       - '@parity/product-sdk-descriptors'
       - '@parity/product-sdk-individuality'
@@ -2593,6 +2619,10 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.5.0
 
+  '@noble/curves@2.5.1':
+    dependencies:
+      '@noble/hashes': 2.5.1
+
   '@noble/ed25519@2.3.0': {}
 
   '@noble/hashes@1.8.0': {}
@@ -2604,6 +2634,8 @@ snapshots:
   '@noble/hashes@2.4.0': {}
 
   '@noble/hashes@2.5.0': {}
+
+  '@noble/hashes@2.5.1': {}
 
   '@noble/post-quantum@0.4.1':
     dependencies:
@@ -2824,7 +2856,7 @@ snapshots:
 
   '@parity/product-sdk-individuality@0.13.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
-      '@noble/curves': 2.5.0
+      '@noble/curves': 2.5.1
       '@parity/product-sdk-descriptors': 0.17.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
       '@parity/product-sdk-host': 0.37.2(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
@@ -2832,7 +2864,7 @@ snapshots:
       '@parity/product-sdk-utils': 0.2.1
       '@parity/result': 0.2.0
       '@polkadot-api/metadata-builders': 0.15.4
-      '@polkadot-api/signers-common': 0.4.0(rxjs@7.8.2)
+      '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       '@polkadot-api/substrate-bindings': 0.21.4
       '@polkadot-api/tx-creator': 0.2.0(rxjs@7.8.2)
       '@polkadot-api/utils': 0.4.0
@@ -2848,7 +2880,7 @@ snapshots:
 
   '@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
-      '@noble/curves': 2.5.0
+      '@noble/curves': 2.5.1
       '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
       '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
@@ -2933,12 +2965,6 @@ snapshots:
       - utf-8-validate
 
   '@parity/product-sdk-logger@0.1.2': {}
-
-  '@parity/product-sdk-nfts@0.4.1':
-    dependencies:
-      '@parity/product-sdk-errors': 0.2.0
-      '@parity/product-sdk-utils': 0.2.1
-      '@parity/result': 0.2.0
 
   '@parity/product-sdk-nfts@0.5.1':
     dependencies:
@@ -3042,7 +3068,7 @@ snapshots:
 
   '@parity/product-sdk-utils@0.2.1':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@parity/product-sdk-logger': 0.1.2
 
   '@parity/product-sdk@0.52.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
@@ -3085,13 +3111,13 @@ snapshots:
 
   '@parity/truapi@0.32.0':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       neverthrow: 8.2.0
       scale-ts: 1.6.1
 
   '@parity/truapi@0.33.0':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       neverthrow: 8.2.0
       scale-ts: 1.6.1
 
@@ -3324,7 +3350,7 @@ snapshots:
 
   '@polkadot-api/signer@0.3.3':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@polkadot-api/merkleize-metadata': 1.2.3
       '@polkadot-api/polkadot-signer': 0.1.6
       '@polkadot-api/signers-common': 0.2.3
@@ -3384,7 +3410,7 @@ snapshots:
 
   '@polkadot-api/substrate-bindings@0.20.1':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@polkadot-api/utils': 0.4.0
       '@scure/base': 2.5.1
       scale-ts: 1.6.1
@@ -3398,7 +3424,7 @@ snapshots:
 
   '@polkadot-api/substrate-bindings@0.21.2':
     dependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@polkadot-api/utils': 0.4.0
       '@scure/base': 2.5.1
       scale-ts: 1.6.1
@@ -3475,7 +3501,7 @@ snapshots:
 
   '@polkadot-labs/hdkd-helpers@0.0.30':
     dependencies:
-      '@noble/curves': 2.5.0
+      '@noble/curves': 2.5.1
       '@noble/hashes': 2.5.0
       '@scure/base': 2.5.1
       '@scure/sr25519': 1.0.0
@@ -3483,7 +3509,7 @@ snapshots:
 
   '@polkadot-labs/hdkd-helpers@0.0.34':
     dependencies:
-      '@noble/curves': 2.4.0
+      '@noble/curves': 2.5.1
       '@noble/hashes': 2.5.0
       '@scure/base': 2.4.0
       '@scure/sr25519': 2.4.0
