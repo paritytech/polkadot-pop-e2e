@@ -17,7 +17,7 @@ import { playerFromSecret, type Player } from "./keys.js";
 import { DEFAULT_THRESHOLDS, summarizeStep } from "./report.js";
 import { SignallingStats } from "./stats.js";
 import { sleep } from "./time.js";
-import { loadClip } from "./video/clip.js";
+import { loadClip, loadVp8Clip } from "./video/clip.js";
 import { videoMarkdown } from "./video/report.js";
 import { VideoGroups } from "./video/stats.js";
 
@@ -99,6 +99,7 @@ describe("SignallingBot", () => {
     const tableOf = (index: number, round: number) => Math.floor(((index * (round === 0 ? 1 : 7)) % 12) / 6);
     const matesOf = (index: number, round: number) => players.filter((_, other) => other !== index && tableOf(other, round) === tableOf(index, round)).map((other) => other.address);
     const clip = loadClip();
+    const vp8Clip = loadVp8Clip();
     const roomOpenAt = Date.now();
     const bots = players.map((player, index) => {
       const rounds = [
@@ -116,6 +117,7 @@ describe("SignallingBot", () => {
         video: {
           rounds,
           clip,
+          vp8Clip,
           ice: { stunUrls: [], turn: [], relay: false, interfaceAddress: "127.0.0.1" },
           stats: video,
           playerStats: groups.players,
@@ -130,6 +132,9 @@ describe("SignallingBot", () => {
 
     expect(stats.linksUp).toBe(stats.links);
     expect(video.linksWithVideo).toBe(stats.links);
+    // Two bots both list H.264 first, so every link between them sends it, and no VP8 camera runs.
+    expect(video.sendCodecs).toEqual({ H264: stats.links });
+    expect(groups.players.framesSent).toBe(0);
     expect(video.candidateTypes).toEqual({ host: stats.links });
     expect(video.linkPaths).toEqual({ direct: stats.links });
     // One loopback host candidate per link and side, sent in the description and received by the co-player.
@@ -163,7 +168,9 @@ describe("SignallingBot", () => {
       worker: {},
     };
     const summary = summarizeStep([JSON.parse(JSON.stringify(result)) as PhonesShardResult], DEFAULT_THRESHOLDS);
-    console.log(videoMarkdown("memory", [{ players: players.length, video: summary.video! }]));
+    const table = videoMarkdown("memory", [{ players: players.length, video: summary.video! }]);
+    console.log(table);
+    expect(table).toContain(`| ${stats.links}: H264 ${stats.links} |`);
     expect(summary.video?.all.linksUp).toBe(stats.linksUp);
     // Over 1 would mean frames from a co-player on standby, whose camera should be off.
     expect(summary.video?.all.frameShare).toBeGreaterThan(0.9);
