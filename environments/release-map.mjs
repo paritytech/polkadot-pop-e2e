@@ -333,6 +333,8 @@ export function platformAssetSuffix(platform = process.platform, arch = process.
   throw new Error(`no release assets exist for ${platform}/${arch}`);
 }
 
+export const isReleaseCandidate = (tag) => /-rc\d*$/.test(tag);
+
 /**
  * Parse a runtime or binary pin. Three forms:
  *
