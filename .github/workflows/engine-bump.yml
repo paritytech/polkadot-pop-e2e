@@ -15,15 +15,19 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Only main can read the App's secrets; other refs use the default token.
+    environment: main
+    env:
+      HAS_APP: ${{ secrets.POP_E2E_BOT_CLIENT_ID != '' }}
     steps:
       # On a PR the default token opens, the gate runs only after someone with write access
       # approves it.
       - uses: actions/create-github-app-token@v3
         id: app-token
-        if: vars.POP_E2E_APP_CLIENT_ID != ''
+        if: env.HAS_APP == 'true'
         with:
-          client-id: ${{ vars.POP_E2E_APP_CLIENT_ID }}
-          private-key: ${{ secrets.POP_E2E_APP_KEY }}
+          client-id: ${{ secrets.POP_E2E_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.POP_E2E_BOT_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
