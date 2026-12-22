@@ -42,6 +42,17 @@ jobs:
     # 2026-08-14..21, the sunset paseo-next-v1 hosts). Fail fast and red instead.
     timeout-minutes: 30
     steps:
+      # On a PR the default token opens, the checks run only after someone with write access
+      # approves them.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        if: vars.POP_E2E_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.POP_E2E_APP_CLIENT_ID }}
+          private-key: ${{ secrets.POP_E2E_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
@@ -84,11 +95,7 @@ jobs:
         if: steps.drift.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
-          # Prefer a PAT: PRs opened with the default token trigger NO workflows, so
-          # a refresh PR would arrive with an empty checks section. Falling back keeps
-          # the refresh working when it is unset instead of failing whenever it finds
-          # drift, which is the only time this step runs.
-          token: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
           commit-message: "papi: refresh metadata for ${{ steps.drift.outputs.networks }}"
           branch: automated/papi-refresh
           delete-branch: true

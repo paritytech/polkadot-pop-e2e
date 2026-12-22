@@ -16,6 +16,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # On a PR the default token opens, the gate runs only after someone with write access
+      # approves it.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        if: vars.POP_E2E_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.POP_E2E_APP_CLIENT_ID }}
+          private-key: ${{ secrets.POP_E2E_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v7
 
       - name: Point the gate at the latest engine release
@@ -31,8 +42,7 @@ jobs:
 
       - uses: peter-evans/create-pull-request@v8
         with:
-          # PRs opened with the default token trigger no workflows, so the gate would not run.
-          token: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
           commit-message: "Run the gate on previewnet-engine ${{ steps.bump.outputs.latest }}"
           branch: automated/engine-bump
           delete-branch: true
