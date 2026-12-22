@@ -20,7 +20,7 @@
     "compile-pop-counter": "tsx scripts/compile-pop-counter.ts"
   },
   "dependencies": {
-    "@noble/hashes": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
     "@novasamatech/statement-store": "^0.13.0",
     "@parity/bulletin-sdk": "0.5.0",
     "@parity/product-sdk": "0.52.0",
@@ -34,7 +34,7 @@
     "@polkadot-api/signers-common": "^0.4.2",
     "@polkadot-api/substrate-bindings": "^0.21.4",
     "@polkadot-api/utils": "^0.4.0",
-    "@polkadot-labs/hdkd-helpers": "^0.0.36",
+    "@polkadot-labs/hdkd-helpers": "^0.0.37",
     "@polkadot/api": "^17.0.2",
     "@polkadot/keyring": "^14.0.3",
     "@polkadot/util-crypto": "^14.0.3",
