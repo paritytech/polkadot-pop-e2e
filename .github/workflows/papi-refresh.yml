@@ -41,16 +41,11 @@ jobs:
     # job died daily at GitHub's 6h limit as a silent "cancelled" (observed
     # 2026-08-14..21, the sunset paseo-next-v1 hosts). Fail fast and red instead.
     timeout-minutes: 30
-    # Only main can read the App's secrets; other refs use the default token.
     environment: main
-    env:
-      HAS_APP: ${{ secrets.POP_E2E_BOT_CLIENT_ID != '' }}
     steps:
-      # On a PR the default token opens, the checks run only after someone with write access
-      # approves them.
+      # The PR is opened as the App, so its checks run without an approval.
       - uses: actions/create-github-app-token@v3
         id: app-token
-        if: env.HAS_APP == 'true'
         with:
           client-id: ${{ secrets.POP_E2E_BOT_CLIENT_ID }}
           private-key: ${{ secrets.POP_E2E_BOT_PRIVATE_KEY }}
@@ -99,7 +94,7 @@ jobs:
         if: steps.drift.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
+          token: ${{ steps.app-token.outputs.token }}
           commit-message: "papi: refresh metadata for ${{ steps.drift.outputs.networks }}"
           branch: automated/papi-refresh
           delete-branch: true
