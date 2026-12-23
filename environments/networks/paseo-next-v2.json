@@ -2,7 +2,7 @@
   "network": "paseo-next-v2",
   "base": "fork",
   "binaries": {
-    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2611",
+    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2612",
     "polkadot-omni-node": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
   },
   "chains": {
