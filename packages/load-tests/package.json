@@ -26,7 +26,7 @@
     "@parity/product-sdk-nfts": "0.4.1",
     "@polkadot-api/substrate-bindings": "^0.21.4",
     "@polkadot-labs/hdkd": "^0.0.34",
-    "@polkadot-labs/hdkd-helpers": "^0.0.36",
+    "@polkadot-labs/hdkd-helpers": "^0.0.37",
     "@pop-e2e/chain-tests": "workspace:*",
     "@pop-e2e/papi": "workspace:*",
     "@scure/sr25519": "^2.4.0",
