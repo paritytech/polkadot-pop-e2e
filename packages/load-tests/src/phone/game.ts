@@ -25,6 +25,8 @@ import { meterHostStatements, type HostStatementStore } from "./statements.js";
 import type { PhoneStats } from "./stats.js";
 
 const accountId = AccountId();
+/** A player's public key, lower-case hex, as `PhoneSetup.botKeys` holds them. */
+const keyOf = (id: PlayerId) => toHex(accountId.enc(id)).toLowerCase();
 
 /** What one phone plays, and where its counts go. */
 export interface PhoneSetup {
@@ -37,7 +39,10 @@ export interface PhoneSetup {
   stats: SignallingStats;
   phones: PhoneStats;
   window: { start: number; end: number };
-  /** The run's bots by public key, lower-case hex: deliveries count between them alone. */
+  /**
+   * The run's bots by public key, lower-case hex: deliveries count between them alone, and a
+   * co-player outside it is a real player, whom the bot files Person where the app takes the tap (confirmStage).
+   */
   botKeys: ReadonlySet<string>;
   /** The run's ICE settings, this bot's group of them, and the counts per group. */
   video: { ice: RunIce; group: VideoGroup; groups: VideoGroups };
@@ -160,7 +165,7 @@ export interface AppLib {
     presentedFrameAdmitted(input: { presented: boolean; sharedOpenTurn: boolean; inRoster: boolean; self: boolean; ghost: boolean; intakeClosed: boolean }): boolean;
     voteShown(input: ConfirmInput, id: PlayerId): Vote | undefined;
     votable(input: ConfirmInput, id: PlayerId): boolean;
-    playerProjection(input: ConfirmInput, id: PlayerId): { seen: boolean; neverShared: boolean };
+    playerProjection(input: ConfirmInput, id: PlayerId): { seen: boolean; neverShared: boolean; noVideo: boolean };
   };
   history: { markVideoRoleSeen(history: TurnBooks["videoRoleHistory"], id: PlayerId, fromTurn: number | null): { history: TurnBooks["videoRoleHistory"]; changed: boolean } };
   roster: {
@@ -903,7 +908,6 @@ export class PhoneGame {
     setup.phones.turnMs.add(Date.now() - fetchedFrom);
     const current = this.meshRound ?? round;
     const roster = this.rosterFrom(view, current);
-    const keyOf = (id: PlayerId) => toHex(accountId.enc(id)).toLowerCase();
     const bots = new Set(roster.filter((id) => setup.botKeys.has(keyOf(id))));
     const turn = servers.slice(1) as TurnServer[];
     const { ice, group, groups } = setup.video;
@@ -950,9 +954,29 @@ export class PhoneGame {
     this.evidence = app.evidence.evidenceProjection(this.evidence, { kind: "open-confirm-gate", ready: true, videoRoleHistory: this.books.videoRoleHistory });
     const input = () => this.projection(view, { confirming: true, hostId: null });
     const verdictOf = (id: PlayerId) => app.evidence.voteShown(input(), id);
-    for (const id of app.roster.coPlayers(view.seats, view.mySeat)) {
+    const coPlayers = app.roster.coPlayers(view.seats, view.mySeat);
+    // The run's bots are accounts: a full person's seat (`person:` id, game-source.ts playerIdOf) is a real player.
+    const accounts = new Set(view.seats.flat().flatMap((seat) => (seat.player?.type === "Account" ? [app.source.playerIdOf(seat.player)] : [])));
+    const isBot = (id: PlayerId) => accounts.has(id) && setup.botKeys.has(keyOf(id));
+    // A load bot doesn't judge a real player: a co-player outside the run's bots that the app files
+    // NotPerson, a no-video tile or a seen one that lost the turns' majority, is turned to Person with
+    // the tap a person has on that screen (game-session.ts voteFor: the `override` event, where
+    // `votable` allows it). Before the countdown starts, so there is no countdown for the change to
+    // restart. Bots keep the app's verdicts on each other, so their attendance still measures the
+    // video between them. `botKeys` holds this run's bots alone: another run's bots in the same game
+    // would count as real players.
+    const flipped = new Set<PlayerId>();
+    for (const id of coPlayers) {
+      if (isBot(id) || verdictOf(id) === "person" || !app.evidence.votable(input(), id)) continue;
+      const { noVideo } = app.evidence.playerProjection(input(), id);
+      this.evidence = app.evidence.evidenceProjection(this.evidence, { kind: "override", id, verdict: "person", changed: true, noVideo });
+      flipped.add(id);
+    }
+    // A real player's count says whether the bot turned them, so one the app wouldn't take the tap on shows.
+    for (const id of coPlayers) {
       const seen = app.evidence.playerProjection(input(), id);
-      bump(setup.phones.votes, `${verdictOf(id)} ${seen.seen ? "seen" : seen.neverShared ? "never shared" : "unseen"}`);
+      const real = isBot(id) ? "" : flipped.has(id) ? ", real player flipped" : ", real player";
+      bump(setup.phones.votes, `${verdictOf(id)} ${seen.seen ? "seen" : seen.neverShared ? "never shared" : "unseen"}${real}`);
     }
     const end: ReportEnd = await fileReport({
       source,
