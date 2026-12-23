@@ -2,18 +2,18 @@
   "network": "westend",
   "base": "fork",
   "binaries": {
-    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2612-rc3",
-    "polkadot-parachain": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
+    "polkadot": "paritytech/polkadot-sdk@polkadot-stable2612",
+    "polkadot-parachain": "paritytech/polkadot-sdk@polkadot-stable2612"
   },
   "chains": {
     "relay": {
-      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
+      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612"
     },
     "asset-hub": {
-      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
+      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612"
     },
     "people": {
-      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612-rc3"
+      "runtime": "paritytech/polkadot-sdk@polkadot-stable2612"
     }
   },
   "services": {
