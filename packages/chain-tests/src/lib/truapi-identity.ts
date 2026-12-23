@@ -8,7 +8,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { HDKD, getPublicKey, secretFromSeed, sign } from "@scure/sr25519";
 import { entropyToMiniSecret } from "@polkadot-labs/hdkd-helpers";
 import { AccountId, str } from "@polkadot-api/substrate-bindings";
-import { contextSuffixBytes } from "@parity/product-sdk-individuality";
+import { PERSONHOOD_PRODUCT_NAME, contextSuffixBytes } from "@parity/product-sdk-individuality";
 
 const blake2b256 = (message: Uint8Array, key?: Uint8Array) =>
   blake2b(message, { dkLen: 32, ...(key ? { key } : {}) });
@@ -25,7 +25,7 @@ function chainCode(junction: string): Uint8Array {
 const indexBytes = (value: number) => contextSuffixBytes({ tag: "Index", value });
 
 /** The personhood product's id: it owns the identity account and the ring-VRF keys. */
-export const personhoodProductId = (networkSuffix: string) => `peopl.${networkSuffix}`;
+export const personhoodProductId = (networkSuffix: string) => `${PERSONHOOD_PRODUCT_NAME}.${networkSuffix}`;
 
 export interface IdentityKey {
   secretKey: Uint8Array;
