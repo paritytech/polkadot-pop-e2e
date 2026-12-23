@@ -7,8 +7,9 @@ name: Baseline Scan
 # pin-bump commit on `baseline/bump` and one auto-PR, whose release-gate run
 # validates the new baseline; a later scan that reads every chain and node and
 # finds production matching main closes it. The job goes red only when a human
-# is needed: production running bytes no allow-listed release carries, or a
-# scan endpoint that fails twice, 15 s apart.
+# is needed: production running bytes no allow-listed release carries, a binary
+# slot whose live commit has no release with every file of the slot, or a scan
+# endpoint that fails twice, 15 s apart.
 
 on:
   schedule:
@@ -34,15 +35,20 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: main
     steps:
+      # The bump PR is pushed and opened as the App, so its checks run without an approval.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.POP_E2E_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.POP_E2E_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v7
         with:
-          # Prefer a PAT: on a PR the default token opens or updates, the release-gate
-          # run that validates it waits until someone with write access approves it.
-          # GH_PAT_REFRESH needs Contents + Pull requests read/write on THIS repo
-          # only. The github.token fallback lets the scan run when it is unset:
-          # checkout treats an empty token as a hard error.
-          token: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -67,7 +73,7 @@ jobs:
 
       - name: Open, update or close the pin-bump PR
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           SCAN_COMPLETE: ${{ steps.scan.outputs.complete }}
         run: |
           open_pr=$(gh pr list --head baseline/bump --state open --json number --jq '.[0].number // empty')
@@ -94,5 +100,5 @@ jobs:
       - name: Fail when a chain needs a human
         if: steps.scan.outcome == 'failure'
         run: |
-          echo "::error::the scan could not attribute every chain, see the scan step log"
+          echo "::error::the scan found a chain or binary slot that needs a human, see the scan step log"
           exit 1

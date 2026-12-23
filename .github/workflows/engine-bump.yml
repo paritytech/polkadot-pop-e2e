@@ -15,7 +15,17 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: main
     steps:
+      # The PR is opened as the App, so its checks run without an approval.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.POP_E2E_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.POP_E2E_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v7
 
       - name: Point the gate at the latest engine release
@@ -31,8 +41,7 @@ jobs:
 
       - uses: peter-evans/create-pull-request@v8
         with:
-          # PRs opened with the default token trigger no workflows, so the gate would not run.
-          token: ${{ secrets.GH_PAT_REFRESH || github.token }}
+          token: ${{ steps.app-token.outputs.token }}
           commit-message: "Run the gate on previewnet-engine ${{ steps.bump.outputs.latest }}"
           branch: automated/engine-bump
           delete-branch: true
