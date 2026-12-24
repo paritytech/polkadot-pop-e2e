@@ -16,7 +16,7 @@ Every bot is a phone: a lite person with a wallet of its own, whose own `truapi-
 | `game_at` | the play time of the game to join; empty joins the closest scheduled one |
 | `signup_window` | minutes before the registration's end, less a 30 s margin, over which the bots tap Register (default 4) |
 | `chain_backend` | how the bots' truapi-host connects to People: `rpc` (default) or `light-client`, its embedded smoldot |
-| `host_log` | truapi-host's log level; `debug` records why each connection ended |
+| `host_log` | truapi-host's log level; `debug` records why each connection ended. With `light-client`, `--light-debug <n>` in `args` has bots `--lite-from`..`--lite-from`+n-1 also log their light client's network at debug: each light request and its error, each peer the client drops and why, each statement link and broadcast. That is tens of MB a bot per game, so keep n to 10 or 20; the first n bots fall on n different machines |
 | `args` | more CLI options, such as `--stay 600`; changing `--seed` or `--lite-from` plays other lite bots |
 | `people_only` | runs `load people --players <players>` alone, on one parity-large for up to 12 h, to make lite bots `--lite-from`.. lite people (see [Lite people](#lite-people)); a rerun continues where the last one stopped, and a game run on the same network doesn't wait for it |
 | `start_at` | a UTC time at which the run starts its work; the target game is checked against the chain's schedule at once |
