@@ -125,6 +125,19 @@ export interface PhoneRun {
   video: VideoRun;
   /** How long each phone's worker runs after the app is put away. */
   workerStayMs: number;
+  /** Bots `firstBot` to `firstBot + lightDebugBots - 1` log their light client's network at debug (`lightDebugFilter`). */
+  lightDebugBots: number;
+}
+
+/**
+ * `RUST_LOG` for a bot whose light client logs its network: smoldot's `network` target at debug, which logs
+ * each light request and its error, each peer the client drops and why (`slot-unassigned`, `reason=user-ban`
+ * with the failed request kind), and each statement link and broadcast. truapi-host takes `RUST_LOG` over
+ * `TRUAPI_HOST_LOG`, so the filter restates truapi's own level from it, as truapi-host builds it without one.
+ */
+export function lightDebugFilter(hostLog: string | undefined): string {
+  const level = hostLog?.trim() || "info";
+  return `warn,truapi=${level},truapi_host=${level},network=debug`;
 }
 
 const SCRIPT = resolve(import.meta.dirname, "phone/worker-ghost.ts");
@@ -304,7 +317,11 @@ export async function runPhones(run: PhoneRun): Promise<PhonesShardResult> {
         basePath: join(planDir, name),
         logPath: join(workDir, `${name}.log`),
         // The chat transcript carries the bot's icons, so it stays with the plans, out of the uploaded results.
-        env: { PHONE_PLAN: planPath, TRUAPI_CHAT_LOG: join(planDir, `${name}.chat.jsonl`) },
+        env: {
+          PHONE_PLAN: planPath,
+          TRUAPI_CHAT_LOG: join(planDir, `${name}.chat.jsonl`),
+          ...(offset < run.lightDebugBots ? { RUST_LOG: lightDebugFilter(process.env.TRUAPI_HOST_LOG) } : {}),
+        },
         executionKind: "worker",
       }),
     );

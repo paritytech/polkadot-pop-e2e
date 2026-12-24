@@ -75,6 +75,9 @@ Phones (host; truapi-host from TRUAPI_HOST_BIN or PATH, with bun on PATH):
                         network where only TURN works; at most --turn-bots (default 0)
   --ice-address <ip>    Gather host candidates on this address alone, such as 127.0.0.1 when every
                         bot runs on one machine
+  --light-debug <n>     Bots --lite-from..--lite-from+n-1 log their light client's network at debug in their host
+                        log: each light request and its error, each peer dropped and why, each statement link
+                        and broadcast (default 0). Light-client chain backend only; tens of MB a bot per game
 `;
 
 const { positionals, values } = parseArgs({
@@ -100,6 +103,7 @@ const { positionals, values } = parseArgs({
     "turn-bots": { type: "string" },
     "relay-bots": { type: "string" },
     "ice-address": { type: "string" },
+    "light-debug": { type: "string", default: "0" },
     "signup-window": { type: "string", default: "4" },
     "signup-margin": { type: "string", default: "30" },
     "signup-concurrency": { type: "string", default: "100" },
@@ -111,6 +115,12 @@ const list = (entries: string[]) => entries.flatMap((entry) => entry.split(","))
 function positiveInteger(name: string, text: string | undefined): number {
   const value = Number(text);
   if (!Number.isInteger(value) || value <= 0) throw new Error(`--${name} must be a positive integer, not '${text}'`);
+  return value;
+}
+
+function nonNegativeInteger(name: string, text: string): number {
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`--${name} must be a whole number, not '${text}'`);
   return value;
 }
 
@@ -230,6 +240,13 @@ switch (values.help ? undefined : command) {
       const video: VideoRun = { ice: { stunUrls: values.stun === undefined ? APP_STUN_URLS : list([values.stun]), interfaceAddress: values["ice-address"] }, split };
       const count = (group: VideoGroup) => own.filter((offset) => videoGroupOf(offset, split) === group).length;
       console.log(`[host] of ${own.length} bots: ${count("relayOnly")} relay-only, ${count("turnAndDirect")} with TURN and direct, ${count("stunOnly")} STUN only`);
+      const lightDebugBots = nonNegativeInteger("light-debug", values["light-debug"]);
+      const debugged = own.filter((offset) => offset < lightDebugBots).length;
+      if (debugged > 0) {
+        const backend = process.env.TRUAPI_CHAIN_BACKEND ?? "rpc";
+        console.log(`[host] ${debugged} of this machine's bots log their light client's network at debug`);
+        if (backend !== "light-client") console.warn(`[host] --light-debug logs nothing more with the ${backend} chain backend`);
+      }
       const { seed, from } = liteRange(target);
       await runPhones({
         runId: values["run-id"],
@@ -246,6 +263,7 @@ switch (values.help ? undefined : command) {
         outDir,
         video,
         workerStayMs: seconds("worker-stay", values["worker-stay"]),
+        lightDebugBots,
       });
       if (shard.count === 1) console.log((await writeSummary(outDir, DEFAULT_THRESHOLDS)).text);
     } catch (error) {

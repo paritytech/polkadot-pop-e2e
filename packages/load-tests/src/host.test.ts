@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { phaseUsage, phoneProcesses, type ProcessTable } from "./host.js";
+import { lightDebugFilter, phaseUsage, phoneProcesses, type ProcessTable } from "./host.js";
 
 const table: ProcessTable = new Map([
   [10, { parent: 1, cpuSeconds: 3, rssKb: 30_720 }], // truapi-host
@@ -30,5 +30,16 @@ describe("phaseUsage", () => {
     expect(usage.parts.app).toEqual({ cpuPercentPerBot: 11, rssMbPerBot: 250 });
     expect(usage.parts.worker).toEqual({ cpuPercentPerBot: 0, rssMbPerBot: 100 });
     expect(usage).toMatchObject({ cpuPercentPerBot: 11, rssMbPerBot: 380 });
+  });
+});
+
+describe("lightDebugFilter", () => {
+  it("adds smoldot's network at debug to truapi's own filter at info when no level is set", () => {
+    expect(lightDebugFilter(undefined)).toBe("warn,truapi=info,truapi_host=info,network=debug");
+    expect(lightDebugFilter(" ")).toBe("warn,truapi=info,truapi_host=info,network=debug");
+  });
+
+  it("keeps truapi's level from TRUAPI_HOST_LOG, which RUST_LOG would otherwise override", () => {
+    expect(lightDebugFilter("debug")).toBe("warn,truapi=debug,truapi_host=debug,network=debug");
   });
 });
