@@ -15,16 +15,6 @@
       "esbuild"
     ],
     "overrides": {
-      "@individuality/game-outcome": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-game-outcome",
-      "@individuality/name-link": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-name-link",
-      "@individuality/people-chain": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-people-chain",
-      "@individuality/prize": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-prize",
-      "@individuality/shared-records": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/shared-records",
-      "@individuality/sign-up": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/individuality-sign-up",
-      "@jollity/collectables": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-collectables",
-      "@jollity/game-chain": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-game-chain",
-      "@jollity/protocol": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-protocol",
-      "@jollity/statement-core": "github:paritytech/individuality-apps#3e2c6ce35e9d351bdd89399aea8d138315786602&path:/packages/jollity-statement-core",
       "@polkadot-api/json-rpc-provider": "^0.2.0"
     }
   },
