@@ -96,8 +96,8 @@ importers:
         specifier: workspace:*
         version: link:../papi
       '@scure/sr25519':
-        specifier: ^2.4.0
-        version: 2.4.0
+        specifier: ^2.5.0
+        version: 2.5.0
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -2433,7 +2433,7 @@ snapshots:
       '@polkadot-api/substrate-bindings': 0.21.4
       '@polkadot-api/tx-creator': 0.2.0(rxjs@7.8.2)
       '@polkadot-api/utils': 0.4.0
-      '@scure/sr25519': 2.4.0
+      '@scure/sr25519': 2.5.0
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     transitivePeerDependencies:
       - '@parity/trinity-stack'
