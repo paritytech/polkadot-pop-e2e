@@ -49,25 +49,25 @@ importers:
         version: 0.5.0(multiformats@14.0.8)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
       '@parity/product-sdk':
         specifier: 0.52.0
-        version: 0.52.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
+        version: 0.52.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
       '@parity/product-sdk-cloud-storage':
         specifier: 0.14.4
-        version: 0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        version: 0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-contracts':
         specifier: 0.12.4
-        version: 0.12.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
+        version: 0.12.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
       '@parity/product-sdk-individuality':
         specifier: 0.13.3
-        version: 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        version: 0.13.3(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-statement-store':
         specifier: 0.7.17
-        version: 0.7.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        version: 0.7.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-tx':
         specifier: 0.5.17
-        version: 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+        version: 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/trinity-stack':
-        specifier: ^0.4.1
-        version: 0.4.1
+        specifier: ^0.5.0
+        version: 0.5.0
       '@polkadot-api/metadata-builders':
         specifier: ^0.15.4
         version: 0.15.4
@@ -118,8 +118,8 @@ importers:
         version: 2.58.15(typescript@7.1.2)
     devDependencies:
       '@parity/truapi':
-        specifier: 0.34.0
-        version: 0.34.0
+        specifier: 0.35.0
+        version: 0.35.0
       solc:
         specifier: ^0.9.0
         version: 0.9.0
@@ -494,13 +494,16 @@ packages:
   '@parity/result@0.2.0':
     resolution: {integrity: sha512-QCrhYPeVVaPIjnlsfBIk5GHPRqfuCjy6MjqKkoCP4kwS1LIo5YtJCSFeB5mGtvMG7hiaRNl4lHQcd5YqDfJ1tQ==}
 
-  '@parity/trinity-stack@0.4.1':
-    resolution: {integrity: sha512-Wj7YBXQlx6VCNjaRd8v0JAx9FAmOxEF4t/uP0tLS7+fqcOgtb9gRK+iyqgFFskzGZg3aKennoKuPnrNL1mx70w==}
+  '@parity/trinity-stack@0.5.0':
+    resolution: {integrity: sha512-WSYU6jntr5dM3ca4YJsuNEX3ZDALmgmudH6817LDzKRWSVQn/iod2D6sJlyvzyu21lFxrO5ZTdp/BLS7iQZTmg==}
     engines: {node: '>=22.3'}
     hasBin: true
 
   '@parity/truapi@0.34.0':
     resolution: {integrity: sha512-eXVFza7QOLhYuZvKfDifiFNPtofn2JXB+cGedBRHnvkKhjhzk3v+lBXknlfGlVfVyjz1impUFMAFH2tYQ1D45A==}
+
+  '@parity/truapi@0.35.0':
+    resolution: {integrity: sha512-wcrt0FeFekLCNmsRmH1WbkKD4k2IIgI718i5bq8OX9kRnjMF+GMBhyFYn6e54dKQQswdiJtPQKXxxZ9Op5FvOg==}
 
   '@polkadot-api/cli@0.21.10':
     resolution: {integrity: sha512-i2Z1Xv6BJOAhdzRKfTGao4WMo+Zv2UsHiKz9CDcaYL290ueYM6T9k32l043opBDQT1EdcUQH7I7hDiwP125neA==}
@@ -1040,12 +1043,6 @@ packages:
 
   '@rollup/rollup-linux-x64-gnu@4.68.2':
     resolution: {integrity: sha512-3Btp4Lca/WzsmbaKu9Lh9d/XwyRDIegd/5khRBusHGw/Ll6SoF5Shn63OrjPdkLcpNi2PGDApXzNmxriRxGYjA==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@rollup/rollup-linux-x64-gnu@4.68.8':
-    resolution: {integrity: sha512-mDufoUJ6fnKZnCyjV3sGEDvXQQkM6j1UmINHheGX4Emau3TZWJzX3sCVmbzkNB+W2G84BiFQdDCcF09lv0i0VA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -2317,10 +2314,10 @@ snapshots:
       '@noble/hashes': 2.5.1
       '@polkadot-api/substrate-bindings': 0.21.4
 
-  '@parity/product-sdk-chain-client@0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-chain-client@0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
-      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     transitivePeerDependencies:
@@ -2331,15 +2328,15 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-cloud-storage@0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-cloud-storage@0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@parity/bulletin-sdk': 0.5.0(multiformats@14.0.8)(polkadot-api@3.3.2(esbuild@0.28.2)(rxjs@7.8.2))
-      '@parity/product-sdk-chain-client': 0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-chain-client': 0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
-      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/result': 0.2.0
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       multiformats: 14.0.8
@@ -2352,14 +2349,14 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-contracts@0.12.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
+  '@parity/product-sdk-contracts@0.12.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
     dependencies:
       '@parity/product-sdk-address': 0.3.1
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
-      '@parity/product-sdk-signer': 0.18.2(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-signer': 0.18.2(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/result': 0.2.0
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       '@polkadot-labs/hdkd-helpers': 0.0.30
@@ -2384,11 +2381,11 @@ snapshots:
       '@noble/hashes': 1.8.2
       tweetnacl: 1.0.3
 
-  '@parity/product-sdk-descriptors@0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-descriptors@0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
     optionalDependencies:
-      '@parity/trinity-stack': 0.4.1
+      '@parity/trinity-stack': 0.5.0
     transitivePeerDependencies:
       - bufferutil
       - esbuild
@@ -2398,9 +2395,9 @@ snapshots:
 
   '@parity/product-sdk-errors@0.3.0': {}
 
-  '@parity/product-sdk-host@0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-host@0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
-      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
       '@parity/product-sdk-logger': 0.1.2
       '@parity/result': 0.2.0
@@ -2419,13 +2416,13 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-individuality@0.13.3(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@noble/curves': 2.5.0
-      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-utils': 0.2.1
       '@parity/result': 0.2.0
       '@polkadot-api/metadata-builders': 0.15.4
@@ -2443,11 +2440,11 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-keys@0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-keys@0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@parity/product-sdk-address': 0.3.1
       '@parity/product-sdk-crypto': 0.1.1
-      '@parity/product-sdk-local-storage': 0.3.33(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-local-storage': 0.3.33(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-utils': 0.2.1
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       '@polkadot-labs/hdkd': 0.0.28
@@ -2462,9 +2459,9 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-local-storage@0.3.33(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-local-storage@0.3.33(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
     transitivePeerDependencies:
       - '@parity/trinity-stack'
@@ -2486,11 +2483,11 @@ snapshots:
     dependencies:
       '@parity/truapi': 0.34.0
 
-  '@parity/product-sdk-reputation@0.4.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
+  '@parity/product-sdk-reputation@0.4.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
     dependencies:
-      '@parity/product-sdk-contracts': 0.12.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
+      '@parity/product-sdk-contracts': 0.12.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-utils': 0.2.1
       '@parity/result': 0.2.0
       '@parity/truapi': 0.34.0
@@ -2507,12 +2504,12 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@parity/product-sdk-signer@0.18.2(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-signer@0.18.2(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@parity/product-sdk-address': 0.3.1
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
       '@parity/result': 0.2.0
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
@@ -2525,10 +2522,10 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-statement-store@0.7.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-statement-store@0.7.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
       '@parity/product-sdk-utils': 0.2.1
       '@parity/result': 0.2.0
@@ -2542,10 +2539,10 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@parity/product-sdk-tx@0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)':
+  '@parity/product-sdk-tx@0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)':
     dependencies:
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
       '@parity/result': 0.2.0
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
@@ -2564,25 +2561,25 @@ snapshots:
       '@noble/hashes': 2.5.1
       '@parity/product-sdk-logger': 0.1.2
 
-  '@parity/product-sdk@0.52.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
+  '@parity/product-sdk@0.52.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)':
     dependencies:
       '@parity/product-sdk-address': 0.3.1
-      '@parity/product-sdk-chain-client': 0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-cloud-storage': 0.14.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-contracts': 0.12.4(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
+      '@parity/product-sdk-chain-client': 0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-cloud-storage': 0.14.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-contracts': 0.12.4(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
       '@parity/product-sdk-crypto': 0.1.1
-      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-descriptors': 0.18.0(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-errors': 0.3.0
-      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-local-storage': 0.3.33(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-host': 0.38.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-individuality': 0.13.3(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-keys': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-local-storage': 0.3.33(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/product-sdk-logger': 0.1.2
       '@parity/product-sdk-nfts': 0.5.1
       '@parity/product-sdk-renderer': 0.15.0
-      '@parity/product-sdk-reputation': 0.4.1(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
-      '@parity/product-sdk-signer': 0.18.2(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
-      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.4.1)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-reputation': 0.4.1(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)(typescript@7.1.2)
+      '@parity/product-sdk-signer': 0.18.2(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
+      '@parity/product-sdk-tx': 0.5.17(@parity/trinity-stack@0.5.0)(esbuild@0.28.2)(rxjs@7.8.2)
       '@parity/result': 0.2.0
       '@polkadot-api/substrate-bindings': 0.21.4
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
@@ -2600,9 +2597,15 @@ snapshots:
 
   '@parity/result@0.2.0': {}
 
-  '@parity/trinity-stack@0.4.1': {}
+  '@parity/trinity-stack@0.5.0': {}
 
   '@parity/truapi@0.34.0':
+    dependencies:
+      '@noble/hashes': 2.5.1
+      neverthrow: 8.2.0
+      scale-ts: 1.6.1
+
+  '@parity/truapi@0.35.0':
     dependencies:
       '@noble/hashes': 2.5.1
       neverthrow: 8.2.0
@@ -3370,9 +3373,6 @@ snapshots:
   '@rollup/rollup-linux-x64-gnu@4.68.2':
     optional: true
 
-  '@rollup/rollup-linux-x64-gnu@4.68.8':
-    optional: true
-
   '@rollup/rollup-linux-x64-gnu@4.71.1':
     optional: true
 
@@ -3836,7 +3836,7 @@ snapshots:
 
   neverthrow@8.2.0:
     optionalDependencies:
-      '@rollup/rollup-linux-x64-gnu': 4.68.8
+      '@rollup/rollup-linux-x64-gnu': 4.71.1
 
   node-domexception@1.0.0: {}
 
