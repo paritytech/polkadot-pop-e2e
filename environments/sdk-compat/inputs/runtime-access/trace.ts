@@ -20,8 +20,13 @@ export interface Found {
 
 const MAX_DEPTH = 12;
 
-const NO_CALLS: Carried = { calls: [], complete: true };
-const UNKNOWN: Carried = { calls: [], complete: false };
+/** A trace in progress. `changeable`: the value is, or came out of, a list or object that code can still add to. */
+interface Trace extends Carried {
+  changeable: boolean;
+}
+
+const NO_CALLS: Trace = { calls: [], complete: true, changeable: false };
+const UNKNOWN: Trace = { calls: [], complete: false, changeable: false };
 
 /**
  * Set `wraps` on each transaction the SDK builds, grouped by argument field.
@@ -40,7 +45,7 @@ export function recordWraps(found: Found): void {
 
       // A builder saved in a variable can be called more than once.
       const previous = wraps[field];
-      wraps[field] = previous ? merge([previous, result]) : result;
+      wraps[field] = previous ? combine([previous, result]) : result;
     }
   }
 
@@ -48,7 +53,7 @@ export function recordWraps(found: Found): void {
   for (const [builder, transaction] of found.builders) {
     if (!isHandedOn(builder, found)) continue;
     const wraps = (transaction.wraps ??= {});
-    wraps["*"] = merge([wraps["*"] ?? UNKNOWN, UNKNOWN]);
+    wraps["*"] = combine([wraps["*"] ?? UNKNOWN, UNKNOWN]);
   }
 }
 
@@ -78,6 +83,10 @@ const COMPARES: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
 ]);
 
 /** True when a value is only checked, as in `if (!x)`, `x && run()`, `typeof x` or `x == null`, or not used at all. */
@@ -137,40 +146,76 @@ function propertyValue(property: ts.ObjectLiteralElementLike): ts.Expression | u
 }
 
 /** Keep each call once. If any source is unknown, the combined trace is incomplete. */
-function merge(results: Carried[]): Carried {
+function combine(results: Carried[]): Carried {
   return {
     calls: [...new Set(results.flatMap((result) => result.calls))],
     complete: results.every((result) => result.complete),
   };
 }
 
-type Follow = (source: ts.Expression | undefined) => Carried;
+/** Combine traces in progress. The value is changeable if any source is. */
+function merge(results: Trace[]): Trace {
+  return { ...combine(results), changeable: results.some((result) => result.changeable) };
+}
+
+/** Mark a list or object: `[a, b]`, `{ call }` or what `list.map(...)` gives. */
+function asChangeable(trace: Trace): Trace {
+  return { ...trace, changeable: true };
+}
+
+type Follow = (source: ts.Expression | undefined) => Trace;
+
+/** Each expression a trace went through, with whether it gave a list or object. */
+type Visited = Map<ts.Expression, boolean>;
 
 /**
  * Trace one field back to all the transactions that could supply its value.
  * If we lose track of a value, keep the calls we found and set `complete` to false.
  */
 function traceField(field: ts.Expression, found: Found): Carried {
-  const visited = new Set<ts.Expression>();
+  const visited: Visited = new Map();
+  // What the trace met that gives a list or object: the names that hold one and the helpers that return one.
+  const names = new Set<ts.Symbol>();
+  const helpers = new Set<ts.FunctionLikeDeclaration>();
 
   /** Visit each expression once per field to avoid cycles. */
-  function visit(expression: ts.Expression | undefined, depth: number): Carried {
+  function visit(expression: ts.Expression | undefined, depth: number): Trace {
     if (!expression || depth > MAX_DEPTH) return UNKNOWN;
     const value = unwrap(expression);
 
-    if (visited.has(value)) return NO_CALLS;
-    visited.add(value);
+    // Its calls are counted already. Whether it is a list still matters to the name that reaches it now.
+    const seen = visited.get(value);
+    if (seen !== undefined) return seen ? asChangeable(NO_CALLS) : NO_CALLS;
+    visited.set(value, false);
 
-    const follow: Follow = (source) => visit(source, depth + 1);
-    if (ts.isCallExpression(value)) return traceCall(value, found, follow);
-    if (ts.isIdentifier(value)) return traceName(value, found, follow);
+    const trace = traceValue(value, (source) => visit(source, depth + 1));
+    visited.set(value, trace.changeable);
+    return trace;
+  }
+
+  /** Trace an expression by its kind, and note the names and helpers that give a list or object. */
+  function traceValue(value: ts.Expression, follow: Follow): Trace {
+    if (ts.isCallExpression(value)) {
+      const trace = traceCall(value, found, follow);
+      const helper = trace.changeable ? helperOf(value, found) : undefined;
+      if (helper) helpers.add(helper);
+      return trace;
+    }
+    if (ts.isIdentifier(value)) {
+      const trace = traceName(value, found, follow);
+      const symbol = variableSymbol(value, found.checker);
+      if (trace.changeable && symbol) names.add(symbol);
+      return trace;
+    }
     if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) return follow(value.expression);
     if (ts.isAwaitExpression(value) || ts.isSpreadElement(value)) return follow(value.expression);
 
     if (ts.isConditionalExpression(value)) return merge([follow(value.whenTrue), follow(value.whenFalse)]);
     if (ts.isBinaryExpression(value)) return traceBinary(value, follow);
-    if (ts.isArrayLiteralExpression(value)) return merge(value.elements.map(follow));
-    if (ts.isObjectLiteralExpression(value)) return merge(value.properties.map((prop) => follow(propertyValue(prop))));
+    if (ts.isArrayLiteralExpression(value)) return asChangeable(merge(value.elements.map(follow)));
+    if (ts.isObjectLiteralExpression(value)) {
+      return asChangeable(merge(value.properties.map((prop) => follow(propertyValue(prop)))));
+    }
 
     if (ts.isLiteralExpression(value) || ts.isTemplateExpression(value)) return NO_CALLS;
     if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(value.kind)) {
@@ -179,14 +224,94 @@ function traceField(field: ts.Expression, found: Found): Carried {
     return UNKNOWN;
   }
 
-  return visit(field, 0);
+  const { calls, complete } = visit(field, 0);
+  // A list or object can be added to wherever it is reached, so the trace must account for each of those places.
+  const allSeen =
+    [...names].every((name) => everyMentionSeen(name, visited, found)) &&
+    [...helpers].every((helper) => everyCallSeen(helper, visited, found));
+  return { calls, complete: complete && allSeen };
 }
 
-/** Trace whichever side can supply the result. For `a ?? b` and `a ??= b`, either side can. */
-function traceBinary(value: ts.BinaryExpression, follow: Follow): Carried {
+/**
+ * True when the trace accounts for every mention of a name that holds a list or object: it went through
+ * the mention, follows the write made there, or the value is only read there.
+ * Anywhere else, as in `addMore(calls)` or `const more = calls`, code can add to it unseen.
+ */
+function everyMentionSeen(symbol: ts.Symbol, visited: Visited, found: Found): boolean {
+  const declarations = symbol.declarations ?? [];
+  // Another file can add to an exported list.
+  if (declarations.some(hasExportKeyword)) return false;
+  const declared = new Set<ts.Node | undefined>(declarations.map((declaration) => ts.getNameOfDeclaration(declaration)));
+
+  return found.references.every((node) => {
+    const isMention = ts.isIdentifier(node) && node.text === symbol.name && variableSymbol(node, found.checker) === symbol;
+    if (!isMention || declared.has(node) || visited.has(node)) return true;
+    return startsWrite(node, found) || isOnlyRead(node, found);
+  });
+}
+
+/** The same for a helper that returns a list or object: each of its callers gets it, as in `pending().push(tx)`. */
+function everyCallSeen(helper: ts.FunctionLikeDeclaration, visited: Visited, found: Found): boolean {
+  const callers = callersOf(helper, found);
+  return callers.length > 0 && callers.every((call) => visited.has(call) || isOnlyRead(call, found));
+}
+
+/** True when a value, or a part taken from it, is kept nowhere: it is only tested, or goes into a built call. */
+function isOnlyRead(expression: ts.Expression, found: Found): boolean {
+  const value = outermost(wholeAccess(expression));
+  return isOnlyTested(value) || goesIntoBuiltCall(value, found);
+}
+
+/** The longest access an expression starts: `list.items[0]` for `list`. */
+function wholeAccess(start: ts.Expression): ts.Expression {
+  let access = start;
+  for (;;) {
+    const value = outermost(access);
+    const { parent } = value;
+    if (!ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent)) return access;
+    if (parent.expression !== value) return access;
+    access = parent;
+  }
+}
+
+/** True when a write that `writesTo` follows starts at this mention: `list` in `list[0] = tx` or `list.push(tx)`. */
+function startsWrite(mention: ts.Expression, { assignments, calls }: Found): boolean {
+  const startsHere = (target: ts.Expression): boolean => rootOf(target) === mention;
+  if (assignments.some(({ target }) => matchesTarget(target, startsHere))) return true;
+  return calls.some((call) => {
+    const callee = unwrap(call.expression);
+    return isAdd(callee) && startsHere(callee.expression);
+  });
+}
+
+/** True when a value goes straight into a call the SDK builds, as in `batch({ calls })`. Building only reads it. */
+function goesIntoBuiltCall(value: ts.Node, found: Found): boolean {
+  for (;;) {
+    const { parent } = value;
+    if (ts.isCallExpression(parent)) {
+      return parent.arguments.some((argument) => argument === value) && transactionFor(parent, found) !== undefined;
+    }
+    const isInsideLiteral =
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isSpreadAssignment(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      (ts.isPropertyAssignment(parent) && parent.initializer === value);
+    if (!isInsideLiteral) return false;
+    value = outermost(parent);
+  }
+}
+
+/**
+ * Trace whichever side can supply the result. For `a ?? b` and `a ??= b`, either side can.
+ * `(kept = list)` gives the list a second name, so what `kept` is given counts too.
+ */
+function traceBinary(value: ts.BinaryExpression, follow: Follow): Trace {
   const operator = value.operatorToken.getText();
-  if (["??", "||", "&&", "??=", "||=", "&&="].includes(operator)) return merge([follow(value.left), follow(value.right)]);
-  if (operator === "," || operator === "=") return follow(value.right);
+  const eitherSide = ["??", "||", "&&", "??=", "||=", "&&=", "="];
+  if (eitherSide.includes(operator)) return merge([follow(value.left), follow(value.right)]);
+  if (operator === ",") return follow(value.right);
   return NO_CALLS;
 }
 
@@ -194,28 +319,36 @@ function traceBinary(value: ts.BinaryExpression, follow: Follow): Carried {
  * Stop at a transaction builder or follow what a local helper returns.
  * For methods like `map` and `concat`, trace both the list and the arguments.
  */
-function traceCall(call: ts.CallExpression, found: Found, follow: Follow): Carried {
+function traceCall(call: ts.CallExpression, found: Found, follow: Follow): Trace {
   const transaction = transactionFor(call, found);
-  if (transaction) return { calls: [transaction], complete: true };
+  // A built call is not changed after it is built.
+  if (transaction) return { calls: [transaction], complete: true, changeable: false };
 
   const callee = unwrap(call.expression);
-  if (ts.isIdentifier(callee)) return traceReturns(localFunction(callee, found), follow);
-  if (!ts.isPropertyAccessExpression(callee)) return UNKNOWN;
-  if (unwrap(callee.expression).kind === ts.SyntaxKind.ThisKeyword) {
-    return traceReturns(classMethod(callee, found), follow);
-  }
+  if (!ts.isPropertyAccessExpression(callee) || isThis(callee.expression)) return traceReturns(helperOf(call, found), follow);
 
   const inputs = call.arguments.map((arg) => (isFunctionLiteral(arg) ? traceReturns(arg, follow) : follow(arg)));
-  return merge([follow(callee.expression), ...inputs]);
+  return asChangeable(merge([follow(callee.expression), ...inputs]));
+}
+
+/** The local function or method of the same class that a call runs: `wrap(tx)` or `this.wrap(tx)`. */
+function helperOf(call: ts.CallExpression, found: Found): ts.FunctionLikeDeclaration | undefined {
+  const callee = unwrap(call.expression);
+  if (ts.isIdentifier(callee)) return localFunction(callee, found);
+  return ts.isPropertyAccessExpression(callee) && isThis(callee.expression) ? classMethod(callee, found) : undefined;
+}
+
+function isThis(expression: ts.Expression): boolean {
+  return unwrap(expression).kind === ts.SyntaxKind.ThisKeyword;
 }
 
 /** Trace every value a function can return, including the implicit return of an arrow function. */
-function traceReturns(fn: ts.FunctionLikeDeclaration | undefined, follow: Follow): Carried {
+function traceReturns(fn: ts.FunctionLikeDeclaration | undefined, follow: Follow): Trace {
   // A generator supplies the values it yields. Its return value can be different.
   if (!fn?.body || fn.asteriskToken) return UNKNOWN;
   if (!ts.isBlock(fn.body)) return follow(fn.body);
 
-  const results: Carried[] = [];
+  const results: Trace[] = [];
 
   /** Collect returns from this function only, skipping nested functions. */
   function visit(node: ts.Node): void {
@@ -242,7 +375,7 @@ function singleDeclaration(symbol: ts.Symbol | undefined): ts.Declaration | unde
 }
 
 /** Trace a variable or parameter to its initial value, defaults and later writes. */
-function traceName(name: ts.Identifier, found: Found, follow: Follow): Carried {
+function traceName(name: ts.Identifier, found: Found, follow: Follow): Trace {
   if (name.text === "undefined") return NO_CALLS;
   const symbol = variableSymbol(name, found.checker);
   let declaration = singleDeclaration(symbol);
@@ -255,7 +388,7 @@ function traceName(name: ts.Identifier, found: Found, follow: Follow): Carried {
     declaration = declaration.parent.parent;
   }
 
-  const sources: Carried[] = [];
+  const sources: Trace[] = [];
   if (ts.isParameter(declaration)) {
     sources.push(traceArguments(declaration, found, follow));
   } else if (ts.isVariableDeclaration(declaration)) {
@@ -289,12 +422,23 @@ function matchesTarget(target: ts.Expression, matches: (value: ts.Expression) =>
   return matches(pattern);
 }
 
+/** The name an access starts from: `list` in `list.items[0]`. */
+function rootOf(target: ts.Expression): ts.Expression {
+  let root = unwrap(target);
+  while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+  return root;
+}
+
+/** `list.push` and `list.unshift`: the calls that add to a list which the trace follows. */
+function isAdd(callee: ts.Expression): callee is ts.PropertyAccessExpression {
+  return ts.isPropertyAccessExpression(callee) && ["push", "unshift"].includes(callee.name.text);
+}
+
 /** Find values assigned to a variable or added to its contents, as in `list[0] = tx` and `list.push(tx)`. */
 function writesTo(symbol: ts.Symbol, { checker, assignments, calls }: Found): ts.Expression[] {
   /** Match the variable itself or one of its properties, such as `list[0]`. */
   function isVariableOrMember(target: ts.Expression): boolean {
-    let root = unwrap(target);
-    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
+    const root = rootOf(target);
     return ts.isIdentifier(root) && variableSymbol(root, checker) === symbol;
   }
 
@@ -304,8 +448,7 @@ function writesTo(symbol: ts.Symbol, { checker, assignments, calls }: Found): ts
   }
   for (const call of calls) {
     const callee = unwrap(call.expression);
-    if (!ts.isPropertyAccessExpression(callee) || !["push", "unshift"].includes(callee.name.text)) continue;
-    if (isVariableOrMember(callee.expression)) values.push(...call.arguments);
+    if (isAdd(callee) && isVariableOrMember(callee.expression)) values.push(...call.arguments);
   }
   return values;
 }
@@ -314,7 +457,7 @@ function writesTo(symbol: ts.Symbol, { checker, assignments, calls }: Found): ts
  * Trace the arguments that callers pass to a parameter.
  * For an inline callback like `list.map(tx => tx.decodedCall)`, follow `list` to find `tx`.
  */
-function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow: Follow): Carried {
+function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow: Follow): Trace {
   const fn = parameter.parent;
   if (isFunctionLiteral(fn) && ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn)) {
     const callee = unwrap(fn.parent.expression);
@@ -364,7 +507,7 @@ function callersOf(fn: ts.SignatureDeclaration, found: Found): ts.CallExpression
 }
 
 /** True for `export function wrap` and `export const wrap = ...`, including `export default`. */
-function hasExportKeyword(declaration: ts.FunctionDeclaration | ts.VariableDeclaration): boolean {
+function hasExportKeyword(declaration: ts.Declaration): boolean {
   return (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
 }
 
