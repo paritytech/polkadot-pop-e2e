@@ -31,18 +31,24 @@ export async function getRelease(repo, tag) {
       : `${API}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
   const res = await fetchWithRetry(url, { headers: ghHeaders('application/vnd.github+json') });
   if (res.status === 404) {
-    throw new Error(`GET ${url} -> 404. ${repo} has no release ${tag}, or the repo is misspelt or private`);
+    throw Object.assign(new Error(`GET ${url} -> 404. ${repo} has no release ${tag}, or the repo is misspelt or private`), { status: 404 });
   }
   if (!res.ok) throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
   return res.json();
 }
 
-/** Newest-first releases of a repo (one page — the scan only walks recent history). */
+/** The release, or null when the repo has no release under the tag. */
+export const findRelease = (repo, tag) => getRelease(repo, tag).catch((err) => (err.status === 404 ? null : Promise.reject(err)));
+
+/**
+ * Newest-first published releases of a repo (one page — the scan only walks recent history).
+ * Drafts are left out: GitHub doesn't serve a draft under its tag, so a pin to one fails.
+ */
 export async function listReleases(repo, perPage = 15) {
   const url = `${API}/repos/${repo}/releases?per_page=${perPage}`;
   const res = await fetchWithRetry(url, { headers: ghHeaders('application/vnd.github+json') });
   if (!res.ok) throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
-  return res.json();
+  return (await res.json()).filter((release) => !release.draft);
 }
 
 /** The full SHA of the commit a tag or branch of a repo is at. */

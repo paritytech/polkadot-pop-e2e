@@ -21,8 +21,8 @@
 // endpoints and GitHub releases; GITHUB_TOKEN is needed for private pinned repos.
 
 import fs from 'node:fs';
-import { CHAINS, SERVICES, findAsset, runtimePlan, validateManifest } from './release-map.mjs';
-import { getCommitSha, getRelease, listReleases, downloadAssetBytes } from './github.mjs';
+import { CHAINS, SERVICES, findAsset, isReleaseCandidate, runtimePlan, validateManifest } from './release-map.mjs';
+import { getCommitSha, findRelease, listReleases, downloadAssetBytes } from './github.mjs';
 import { runtimeSpecOf } from './wasm-spec.mjs';
 import { parseCommit, scanNodes, renderNodeSummary, sdkTagLoader } from './node-scan.mjs';
 
@@ -124,7 +124,7 @@ function specMatches(artifact, live) {
 /** Scan one manifest against production. Returns per-chain verdicts; mutates nothing. */
 export async function scanManifest(
   manifest,
-  io = { observeChain: (ws) => readWithRetry(ws, observeChain), getRelease, downloadAssetBytes, attribute }
+  io = { observeChain: (ws) => readWithRetry(ws, observeChain), findRelease, downloadAssetBytes, attribute }
 ) {
   const known = CHAINS[manifest.network];
   const results = [];
@@ -147,22 +147,26 @@ export async function scanManifest(
       continue;
     }
     const policy = known[entry.chain].scanPolicy ?? 'bytes';
-    const release = await io.getRelease(entry.repo, entry.tag);
-    const asset = findAsset(release, entry.asset);
+    const release = await io.findRelease(entry.repo, entry.tag);
+    const asset = release && findAsset(release, entry.asset);
     const pinned = asset ? await io.downloadAssetBytes(asset) : null;
     const base = {
       chain: entry.chain,
       policy,
       pin: `${entry.repo}@${entry.tag}`,
+      pinMissing: !release,
       observed: { specName: live.specName, specVersion: live.specVersion, block: live.block },
     };
     const pinIsCurrent =
       pinned && (policy === 'bytes' ? pinned.equals(live.code) : specMatches(pinned, live));
-    if (pinIsCurrent) {
+    const attributed =
+      pinIsCurrent && !isReleaseCandidate(entry.tag) ? null : await io.attribute(known[entry.chain].runtime, live, policy);
+    // A final release replaces a current candidate pin, since polkadot-sdk deletes the
+    // candidate's release once the final one is out.
+    if (pinIsCurrent && (!attributed || isReleaseCandidate(attributed.tag))) {
       results.push({ ...base, verdict: 'match' });
       continue;
     }
-    const attributed = await io.attribute(known[entry.chain].runtime, live, policy);
     results.push(
       attributed
         ? { ...base, verdict: 'drift', attributed: `${attributed.repo}@${attributed.tag}` }
@@ -248,10 +252,11 @@ export function renderSummary(network, results) {
   for (const r of results) {
     const obs = r.observed ? ` (live: ${r.observed.specName}/${r.observed.specVersion} @ #${r.observed.block})` : '';
     const how = r.policy === 'spec' ? ' [spec]' : '';
+    const missingNote = r.pinMissing ? ' (the pinned release no longer exists)' : '';
     if (r.verdict === 'match') lines.push(`  ${mark.match} ${r.chain}: ${r.pin}${how}${obs}`);
-    else if (r.verdict === 'drift') lines.push(`  ${mark.drift} ${r.chain}: ${r.pin} → ${r.attributed}${obs}`);
+    else if (r.verdict === 'drift') lines.push(`  ${mark.drift} ${r.chain}: ${r.pin}${missingNote} → ${r.attributed}${obs}`);
     else if (r.verdict === 'unattributed')
-      lines.push(`  ${mark.unattributed} ${r.chain}: production runs bytes NO allow-listed release carries${obs} — pinned ${r.pin}`);
+      lines.push(`  ${mark.unattributed} ${r.chain}: production runs bytes NO allow-listed release carries${obs} — pinned ${r.pin}${missingNote}`);
     else if (r.verdict === 'unreachable') lines.push(`  ${mark.unreachable} ${r.chain}: endpoint unreachable — ${r.error}`);
     else lines.push(`  ${mark['no-endpoint']} ${r.chain}: no scan endpoint mapped (release-map.mjs)`);
   }
@@ -305,6 +310,10 @@ if (isMain) {
       });
       console.log(renderNodeSummary(manifest.network, nodes.lines));
       if (nodes.hasReadFailure) hasReadFailure = true;
+      for (const slot of nodes.slotsWithoutRelease) {
+        sawBroken = true;
+        console.log(`  ✗ ${slot}: the releases at the live commit, ${manifest.binaries[slot]} among them, don't carry every file of the slot`);
+      }
       const slots = Object.keys(nodes.pins);
       for (const slot of slots) console.log(`  ↻ ${slot}: ${manifest.binaries[slot]} → ${nodes.pins[slot]}`);
       if (slots.length) {

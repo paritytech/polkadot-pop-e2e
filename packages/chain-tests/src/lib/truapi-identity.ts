@@ -8,7 +8,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { HDKD, getPublicKey, secretFromSeed, sign } from "@scure/sr25519";
 import { entropyToMiniSecret } from "@polkadot-labs/hdkd-helpers";
 import { AccountId, str } from "@polkadot-api/substrate-bindings";
-import { contextSuffixBytes } from "@parity/product-sdk-individuality";
+import { PERSONHOOD_PRODUCT_NAME, contextSuffixBytes } from "@parity/product-sdk-individuality";
 
 const blake2b256 = (message: Uint8Array, key?: Uint8Array) =>
   blake2b(message, { dkLen: 32, ...(key ? { key } : {}) });
@@ -25,7 +25,7 @@ function chainCode(junction: string): Uint8Array {
 const indexBytes = (value: number) => contextSuffixBytes({ tag: "Index", value });
 
 /** The personhood product's id: it owns the identity account and the ring-VRF keys. */
-export const personhoodProductId = (networkSuffix: string) => `peopl.${networkSuffix}`;
+export const personhoodProductId = (networkSuffix: string) => `${PERSONHOOD_PRODUCT_NAME}.${networkSuffix}`;
 
 export interface IdentityKey {
   secretKey: Uint8Array;
@@ -34,17 +34,12 @@ export interface IdentityKey {
   sign: (message: Uint8Array) => Uint8Array;
 }
 
-/** The `//product//<productId>` hard secret of `entropy`, which every account of that product derives from. */
-export function deriveProductSecret(entropy: Uint8Array, productId: string): Uint8Array {
+/** `//product//<productId>` hard, then the soft `index_bytes(index)`: a product account truapi derives. */
+export function productAccountKey(entropy: Uint8Array, productId: string, index: number): IdentityKey {
   let secret: Uint8Array = secretFromSeed(entropyToMiniSecret(entropy));
   for (const junction of ["product", productId]) {
     secret = HDKD.secretHard(secret, chainCode(junction));
   }
-  return secret;
-}
-
-/** Product account `index` under a product secret: its soft `index_bytes(index)`. */
-export function deriveProductAccount(secret: Uint8Array, index: number): IdentityKey {
   const secretKey = HDKD.secretSoft(secret, indexBytes(index));
   const publicKey = getPublicKey(secretKey);
   return {
@@ -53,11 +48,6 @@ export function deriveProductAccount(secret: Uint8Array, index: number): Identit
     address: AccountId().dec(publicKey),
     sign: (message) => sign(secretKey, message),
   };
-}
-
-/** `//product//<productId>` hard, then the soft `index_bytes(index)`: a product account truapi derives. */
-export function productAccountKey(entropy: Uint8Array, productId: string, index: number): IdentityKey {
-  return deriveProductAccount(deriveProductSecret(entropy, productId), index);
 }
 
 /** The `peopl.<suffix>` product account at index 0: the person's identity account (RFC-0028). */

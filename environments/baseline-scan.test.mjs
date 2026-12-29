@@ -92,15 +92,10 @@ function fakeIo({ liveCode, releasesByRepo }) {
         return { name, size: bytes.length, url: key };
       }),
     }));
-  const getRelease = async (repo, tag) => {
-    const all = await listReleases(repo);
-    const hit = all.find((r) => r.tag_name === tag);
-    if (!hit) throw new Error(`no release ${repo}@${tag}`);
-    return hit;
-  };
+  const findRelease = async (repo, tag) => (await listReleases(repo)).find((r) => r.tag_name === tag) ?? null;
   const downloadAssetBytes = async (asset) => assetBytes.get(asset.url);
   const observeChain = async () => ({ specName: 'spec', specVersion: 9, block: 42, code: liveCode });
-  const io = { listReleases, getRelease, downloadAssetBytes, observeChain };
+  const io = { listReleases, findRelease, downloadAssetBytes, observeChain };
   io.attribute = (sources, live, policy) => attribute(sources, live, policy, io);
   return io;
 }
@@ -180,6 +175,45 @@ describe('scanManifest', () => {
     assert.equal(byChain.relay.attributed, 'paseo-network/runtimes@v2.4.5');
     assert.equal(byChain['asset-hub'].attributed, 'paritytech/individuality-community@v0.12.1-previewnet');
     assert.equal(byChain.people.observed.block, 42);
+  });
+
+  it('re-attributes a chain whose pinned release was deleted', async () => {
+    const io = fakeIo({
+      liveCode: CODE_LIVE,
+      releasesByRepo: {
+        ...releasesByRepo,
+        'paritytech/polkadot-bulletin-chain': [
+          { tag: 'v0.0.26-paseo', assets: { 'bulletin_paseo_runtime.compact.compressed.wasm': CODE_LIVE } },
+        ],
+      },
+    });
+    const results = await scanManifest(previewnetManifest(), io);
+    const bulletin = results.find((r) => r.chain === 'bulletin');
+    assert.equal(bulletin.verdict, 'drift');
+    assert.equal(bulletin.attributed, 'paritytech/polkadot-bulletin-chain@v0.0.26-paseo');
+    assert.match(renderSummary('previewnet', [bulletin]), /v0\.0\.25-paseo \(the pinned release no longer exists\) → /);
+  });
+
+  const candidateManifest = () => ({ ...previewnetManifest(), chains: { bulletin: { runtime: 'paritytech/polkadot-bulletin-chain@v0.0.26-rc1' } } });
+  const candidate = { tag: 'v0.0.26-rc1', assets: { 'bulletin_paseo_runtime.compact.compressed.wasm': CODE_LIVE } };
+
+  it('moves a candidate pin to the final release that carries the same runtime', async () => {
+    const final = { tag: 'v0.0.26', assets: candidate.assets };
+    const io = fakeIo({ liveCode: CODE_LIVE, releasesByRepo: { 'paritytech/polkadot-bulletin-chain': [final, candidate] } });
+    const [bulletin] = await scanManifest(candidateManifest(), io);
+    assert.equal(bulletin.attributed, 'paritytech/polkadot-bulletin-chain@v0.0.26');
+  });
+
+  it('reports a match for a candidate pin that production runs while no final release carries it', async () => {
+    const io = fakeIo({ liveCode: CODE_LIVE, releasesByRepo: { 'paritytech/polkadot-bulletin-chain': [candidate] } });
+    const [bulletin] = await scanManifest(candidateManifest(), io);
+    assert.equal(bulletin.verdict, 'match');
+  });
+
+  it('fails when the pinned release cannot be read for a reason other than a missing release', async () => {
+    const io = fakeIo({ liveCode: CODE_LIVE, releasesByRepo });
+    io.findRelease = async () => Promise.reject(new Error('GET x -> 503 Service Unavailable'));
+    await assert.rejects(scanManifest(previewnetManifest(), io), /503/);
   });
 
   it('reports unattributed when no allow-listed release carries the live bytes', async () => {

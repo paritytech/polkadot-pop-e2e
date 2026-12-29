@@ -4,8 +4,8 @@
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { getRelease } from './github.mjs';
-import { CHAINS, NODE_BINARIES, SERVICES, findAsset, parseReleaseRef } from './release-map.mjs';
+import { findRelease } from './github.mjs';
+import { CHAINS, NODE_BINARIES, SERVICES, findAsset, isReleaseCandidate, parseReleaseRef } from './release-map.mjs';
 
 const SDK_REPO_URL = 'https://github.com/paritytech/polkadot-sdk';
 const DEADLINE_MS = 60_000; // per read
@@ -58,11 +58,13 @@ async function ethClientVersion(url, fetchFn) {
 /**
  * One line per chain the manifest lists, plus eth-rpc when it is pinned, and one for the pinned
  * services it cannot read; a failed read is its own line. `pins` holds the new pin of each
- * binary slot whose live nodes run a release other than the pinned one; `hasReadFailure` is
- * true when a chain's node read failed, whose slot `pins` then skips. Fails when a release
- * lookup fails for a reason other than a missing release.
+ * binary slot whose preferred release at the live commit differs from the pin;
+ * `slotsWithoutRelease` lists the slots whose pinned tag is at the live commit while the
+ * releases there don't carry the slot. `hasReadFailure` is true when a chain's node read
+ * failed, whose slot is then left out of both. Fails when a release lookup fails for a reason
+ * other than a missing release.
  */
-export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetch: fetchFn = fetch, releaseOf = getRelease }) {
+export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetch: fetchFn = fetch, releaseOf = findRelease }) {
   const known = CHAINS[manifest.network];
   const targets = Object.keys(manifest.chains ?? {}).map((chain) => ({
     name: `${chain} (${known[chain].node})`,
@@ -80,10 +82,12 @@ export async function scanNodes(manifest, { rpc, loadTags = sdkTagLoader(), fetc
   );
   const [tags, ...versions] = await Promise.all([loadTags(), ...targets.map((target) => target.read().catch((err) => err))]);
   const rows = targets.map((target, index) => ({ ...target, version: versions[index], live: liveTags(versions[index], tags) }));
-  const lines = rows.map(line);
+  const { pins, slotsWithoutRelease } = await slotPins(manifest, rows, releaseOf);
+  const lines = rows.map((row) => line(row, row.slot in pins || slotsWithoutRelease.includes(row.slot)));
   return {
     lines: notScanned.length ? [...lines, `- not scanned: ${notScanned.join(', ')}`] : lines,
-    pins: await slotPins(manifest, rows, releaseOf),
+    pins,
+    slotsWithoutRelease,
     hasReadFailure: rows.some((row) => row.slot && row.version instanceof Error),
   };
 }
@@ -94,7 +98,7 @@ function liveTags(version, tags) {
   return commit && [...tags].filter(([sha]) => sha.startsWith(commit)).flatMap(([, names]) => names);
 }
 
-function line({ name, pin, version, live }) {
+function line({ name, pin, version, live }, pinStale) {
   const pinned = `pinned ${pin ?? 'nothing'}`;
   if (version instanceof Error) return `- ${name}: ${pinned}, unreachable: ${version.message}`;
   if (!live) return `- ${name}: ${pinned}, unrecognised version "${version}"`;
@@ -103,33 +107,32 @@ function line({ name, pin, version, live }) {
   try {
     tag = parseReleaseRef(pin).tag;
   } catch {}
-  if (live.includes(tag)) return `- ${name}: ${pinned}, live ${version}, match`;
+  if (live.includes(tag) && !pinStale) return `- ${name}: ${pinned}, live ${version}, match`;
   return `- ${name}: ${pinned}, live ${live.join(', ')} (${version})`;
 }
 
-/**
- * For each pinned slot whose chains all run one tagged commit other than the pinned tag: a
- * release under that tag carrying every file of the slot, from the pinned repo first.
- */
 async function slotPins(manifest, rows, releaseOf) {
   const pins = {};
+  const slotsWithoutRelease = [];
   for (const [slot, pin] of Object.entries(manifest.binaries ?? {})) {
     const { repo, tag: pinnedTag } = parseReleaseRef(pin);
     const lives = rows.filter((row) => row.slot === slot).map((row) => row.live);
     if (!repo || lives.length === 0 || lives.some((live) => !live?.length)) continue;
     const common = lives.reduce((left, right) => left.filter((tag) => right.includes(tag)));
-    if (common.includes(pinnedTag)) continue;
+    // Finals first: polkadot-sdk deletes a candidate's release once the final one is out.
+    const orderedTags = common.toSorted((left, right) => isReleaseCandidate(left) - isReleaseCandidate(right));
     const repos = [repo, ...NODE_BINARIES[slot].repos.filter((other) => other !== repo)];
-    const found = await publishedPin(slot, repos, common, releaseOf);
-    if (found) pins[slot] = found;
+    const found = await publishedPin(slot, repos, orderedTags, releaseOf);
+    if (!found && common.includes(pinnedTag)) slotsWithoutRelease.push(slot);
+    else if (found && found !== pin) pins[slot] = found;
   }
-  return pins;
+  return { pins, slotsWithoutRelease };
 }
 
 async function publishedPin(slot, repos, tags, releaseOf) {
   for (const repo of repos) {
     for (const tag of tags) {
-      const release = await releaseOf(repo, tag).catch((err) => (/-> 404\b/.test(err.message) ? null : Promise.reject(err)));
+      const release = await releaseOf(repo, tag);
       if (release && NODE_BINARIES[slot].assets.every((name) => findAsset(release, name))) return `${repo}@${tag}`;
     }
   }
