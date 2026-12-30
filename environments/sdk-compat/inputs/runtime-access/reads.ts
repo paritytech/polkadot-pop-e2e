@@ -6,13 +6,17 @@
 //                 -> query:Game.Players on individuality, optional
 //
 // It parses the file with TypeScript but checks no types: the program exists only so
-// the checker can say which declaration a local name refers to.
+// the checker can say which declaration a local name refers to. The compiler runs as a
+// child process: walking the parsed file is local, asking the checker is a call to it.
 //
 // A third step, in trace.ts, notes on each call the SDK builds which built calls it is given.
 
-import ts from "typescript";
+import { resolve } from "node:path";
+import * as ts from "typescript/ast";
+import { createFileSystem } from "typescript/fs";
+import { API, type Checker, type Symbol as TsSymbol } from "typescript/sync";
 import { CHAIN_KEYS, KINDS } from "../../model/selector.ts";
-import { recordWraps, type Assignment } from "./trace.ts";
+import { declarationsOf, recordWraps, type Assignment, type NameChecker } from "./trace.ts";
 import type { RuntimeAccess } from "./types.ts";
 
 /** In `Game?.Players`, `Players` is marked optional. */
@@ -36,8 +40,8 @@ const ASSIGNS: ReadonlySet<ts.SyntaxKind> = new Set([
 
 /** `reportedAs`: the path the accesses carry, when it is not the one the file was read from. */
 export function readsIn(fileName: string, text: string, reportedAs = fileName): RuntimeAccess[] {
-  const { program, file } = singleFileProgram(fileName, text);
-  const checker = program.getTypeChecker();
+  using snapshot = singleFileSnapshot(resolve(fileName), text);
+  const { checker, file } = snapshot;
   const reads: RuntimeAccess[] = [];
   // Collect references alongside calls so both exclude in-source tests.
   const builders = new Map<ts.Node, RuntimeAccess>();
@@ -69,10 +73,10 @@ export function readsIn(fileName: string, text: string, reportedAs = fileName): 
       assignments.push({ target: node.initializer, source: node.expression });
     }
     // In `({ call = fallback } = options)`, the default is another possible source.
-    if (ts.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer) {
+    if (ts.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer && ts.isIdentifier(node.name)) {
       assignments.push({ target: node.name, source: node.objectAssignmentInitializer });
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(file);
   recordWraps({ checker, builders, references, calls, assignments });
@@ -84,7 +88,7 @@ export function readsIn(fileName: string, text: string, reportedAs = fileName): 
  * `query.Game.Players`, then `players.getValue` stands for `query.Game.Players.getValue`.
  * Calls and bracket accesses cannot be expanded as paths.
  */
-function fullPath(checker: ts.TypeChecker, expression: ts.Expression, aliasDepth = 0): AccessPath | null {
+function fullPath(checker: NameChecker, expression: ts.Expression, aliasDepth = 0): AccessPath | null {
   if (ts.isPropertyAccessExpression(expression)) {
     const before = fullPath(checker, expression.expression, aliasDepth);
     return before && [...before, { name: expression.name.text, optional: expression.questionDotToken !== undefined }];
@@ -105,9 +109,9 @@ function fullPath(checker: ts.TypeChecker, expression: ts.Expression, aliasDepth
  * Look up the value assigned to a const alias. Treat `const { query } = chain.individuality`
  * like `const query = chain.individuality.query`. Don't follow `let`: it can be reassigned.
  */
-function aliasedPath(checker: ts.TypeChecker, name: ts.Identifier, aliasDepth: number): AccessPath | null {
+function aliasedPath(checker: NameChecker, name: ts.Identifier, aliasDepth: number): AccessPath | null {
   if (aliasDepth >= MAX_ALIAS_DEPTH) return null;
-  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  const declaration = declarationsOf(checker.getSymbolAtLocation(name))[0];
   if (!declaration) return null;
 
   if (ts.isVariableDeclaration(declaration)) {
@@ -134,7 +138,7 @@ function destructuredNames(element: ts.BindingElement): { from: ts.VariableDecla
   while (ts.isBindingElement(node)) {
     if (!ts.isObjectBindingPattern(node.parent)) return null;
     const key = node.propertyName ?? node.name;
-    if (!ts.isIdentifier(key)) return null;
+    if (!key || !ts.isIdentifier(key)) return null;
     names.unshift({ name: key.text, optional: false });
     node = node.parent.parent;
   }
@@ -164,15 +168,39 @@ function findEntry(path: AccessPath): (Pick<RuntimeAccess, "selector" | "chain" 
   return null;
 }
 
+// One compiler process serves every file. The first file starts it, and it ends with this process.
+let compiler: API | undefined;
+
 /** Give TypeScript just this file so it can resolve local names without following imports. */
-function singleFileProgram(fileName: string, text: string): { program: ts.Program; file: ts.SourceFile } {
-  const options: ts.CompilerOptions = { noLib: true, noResolve: true, allowJs: true, noEmit: true, types: [] };
-  const file = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  const host = ts.createCompilerHost(options);
-  host.getSourceFile = (name) => (name === fileName ? file : undefined);
-  host.fileExists = (name) => name === fileName;
-  host.readFile = (name) => (name === fileName ? text : undefined);
-  return { program: ts.createProgram([fileName], options, host), file };
+function singleFileSnapshot(fileName: string, text: string): Disposable & { checker: NameChecker; file: ts.SourceFile } {
+  compiler ??= new API();
+  const snapshot = compiler.createSnapshot({
+    fileSystem: createFileSystem([[fileName, text]]),
+    createPrograms: [
+      { rootFiles: [fileName], compilerOptions: { noLib: true, noResolve: true, allowJs: true, noEmit: true, types: [] } },
+    ],
+  });
+  const [program] = snapshot.operation.createdPrograms;
+  const checker = snapshot.getProject(program.id)?.checker;
+  const file = program.getSourceFile(fileName);
+  if (!checker || !file) throw new Error(`${fileName}: TypeScript did not open the file`);
+  return { checker: remembering(checker), file, [Symbol.dispose]: () => snapshot.dispose() };
+}
+
+/** Ask the compiler process about each node once: the trace needs the same answers many times. */
+function remembering(checker: Checker): NameChecker {
+  const once = (ask: (node: ts.Node) => TsSymbol | undefined) => {
+    const answers = new Map<ts.Node, TsSymbol | undefined>();
+    return (node: ts.Node): TsSymbol | undefined => {
+      if (!answers.has(node)) answers.set(node, ask(node));
+      return answers.get(node);
+    };
+  };
+  return {
+    getSymbolAtLocation: once((node) => checker.getSymbolAtLocation(node)),
+    getShorthandAssignmentValueSymbol: once((node) => checker.getShorthandAssignmentValueSymbol(node)),
+    getExportSpecifierLocalTargetSymbol: once((node) => checker.getExportSpecifierLocalTargetSymbol(node)),
+  };
 }
 
 function isConst(declaration: ts.VariableDeclaration): boolean {

@@ -1,4 +1,5 @@
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import type { Symbol } from "typescript/sync";
 import type { Carried, RuntimeAccess } from "./types.ts";
 
 /** Both `tx = value` and `for (tx of list)` give an existing target a new value. */
@@ -7,9 +8,16 @@ export interface Assignment {
   source: ts.Expression;
 }
 
+/** What the scanner asks TypeScript's checker. */
+export interface NameChecker {
+  getSymbolAtLocation(node: ts.Node): Symbol | undefined;
+  getShorthandAssignmentValueSymbol(node: ts.Node): Symbol | undefined;
+  getExportSpecifierLocalTargetSymbol(node: ts.Node): Symbol | undefined;
+}
+
 /** What reads.ts found in one source file. */
 export interface Found {
-  checker: ts.TypeChecker;
+  checker: NameChecker;
   /** Transaction builders such as api.tx.Sudo.sudo, indexed by their source expression. */
   builders: ReadonlyMap<ts.Node, RuntimeAccess>;
   /** Names, property accesses and bracket accesses that could refer to a helper. */
@@ -129,7 +137,7 @@ function argumentFields(argument: ts.Expression | undefined): Field[] {
 
   const fields: Field[] = [];
   for (const property of object.properties) {
-    const { name } = property;
+    const name = ts.isSpreadAssignment(property) ? undefined : property.name;
     const value = propertyValue(property);
     if (!name || !value || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) return [["*", argument]];
     fields.push([name.text, value]);
@@ -140,7 +148,7 @@ function argumentFields(argument: ts.Expression | undefined): Field[] {
 /** Extract the value from an object property, including shorthand `{ call }` and spreads `{ ...args }`. */
 function propertyValue(property: ts.ObjectLiteralElementLike): ts.Expression | undefined {
   if (ts.isPropertyAssignment(property)) return property.initializer;
-  if (ts.isShorthandPropertyAssignment(property)) return property.name;
+  if (ts.isShorthandPropertyAssignment(property)) return ts.isIdentifier(property.name) ? property.name : undefined;
   if (ts.isSpreadAssignment(property)) return property.expression;
   return undefined;
 }
@@ -175,7 +183,7 @@ type Visited = Map<ts.Expression, boolean>;
 function traceField(field: ts.Expression, found: Found): Carried {
   const visited: Visited = new Map();
   // What the trace met that gives a list or object: the names that hold one and the helpers that return one.
-  const names = new Set<ts.Symbol>();
+  const names = new Set<Symbol>();
   const helpers = new Set<ts.FunctionLikeDeclaration>();
 
   /** Visit each expression once per field to avoid cycles. */
@@ -237,8 +245,8 @@ function traceField(field: ts.Expression, found: Found): Carried {
  * the mention, follows the write made there, or the value is only read there.
  * Anywhere else, as in `addMore(calls)` or `const more = calls`, code can add to it unseen.
  */
-function everyMentionSeen(symbol: ts.Symbol, visited: Visited, found: Found): boolean {
-  const declarations = symbol.declarations ?? [];
+function everyMentionSeen(symbol: Symbol, visited: Visited, found: Found): boolean {
+  const declarations = declarationsOf(symbol);
   // Another file can add to an exported list.
   if (declarations.some(hasExportKeyword)) return false;
   const declared = new Set<ts.Node | undefined>(declarations.map((declaration) => ts.getNameOfDeclaration(declaration)));
@@ -354,31 +362,36 @@ function traceReturns(fn: ts.FunctionLikeDeclaration | undefined, follow: Follow
   function visit(node: ts.Node): void {
     if (ts.isFunctionLike(node)) return;
     if (ts.isReturnStatement(node) && node.expression) results.push(follow(node.expression));
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
-  ts.forEachChild(fn.body, visit);
+  fn.body.forEachChild(visit);
   return merge(results);
 }
 
 /** Resolve the variable behind a name. In `{ call }` and `export { call }` the name itself is not the variable. */
-function variableSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+function variableSymbol(name: ts.Identifier, checker: NameChecker): Symbol | undefined {
   if (ts.isExportSpecifier(name.parent)) return checker.getExportSpecifierLocalTargetSymbol(name.parent);
   return ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
     ? checker.getShorthandAssignmentValueSymbol(name.parent)
     : checker.getSymbolAtLocation(name);
 }
 
+/** The nodes that declare a symbol. The checker names them by handle; each handle gives the node in this file. */
+export function declarationsOf(symbol: Symbol | undefined): ts.Declaration[] {
+  return (symbol?.declarations ?? []).flatMap((handle) => handle.resolve() ?? []);
+}
+
 /** With multiple declarations like `var tx = a; var tx = b;`, we can't rely on the first one. */
-function singleDeclaration(symbol: ts.Symbol | undefined): ts.Declaration | undefined {
-  const declarations = symbol?.declarations;
-  return declarations?.length === 1 ? declarations[0] : undefined;
+function singleDeclaration(symbol: Symbol | undefined): ts.Declaration | undefined {
+  const declarations = declarationsOf(symbol);
+  return declarations.length === 1 ? declarations[0] : undefined;
 }
 
 /** Trace a variable or parameter to its initial value, defaults and later writes. */
 function traceName(name: ts.Identifier, found: Found, follow: Follow): Trace {
   if (name.text === "undefined") return NO_CALLS;
   const symbol = variableSymbol(name, found.checker);
-  let declaration = singleDeclaration(symbol);
+  let declaration: ts.Node | undefined = singleDeclaration(symbol);
   if (!symbol || !declaration) return UNKNOWN;
 
   // Keep the original symbol for writes to `call` in `let { call = fallback } = options`.
@@ -389,7 +402,7 @@ function traceName(name: ts.Identifier, found: Found, follow: Follow): Trace {
   }
 
   const sources: Trace[] = [];
-  if (ts.isParameter(declaration)) {
+  if (ts.isParameterDeclaration(declaration)) {
     sources.push(traceArguments(declaration, found, follow));
   } else if (ts.isVariableDeclaration(declaration)) {
     if (ts.isCatchClause(declaration.parent) || isDeclaredElsewhere(declaration)) return UNKNOWN;
@@ -435,7 +448,7 @@ function isAdd(callee: ts.Expression): callee is ts.PropertyAccessExpression {
 }
 
 /** Find values assigned to a variable or added to its contents, as in `list[0] = tx` and `list.push(tx)`. */
-function writesTo(symbol: ts.Symbol, { checker, assignments, calls }: Found): ts.Expression[] {
+function writesTo(symbol: Symbol, { checker, assignments, calls }: Found): ts.Expression[] {
   /** Match the variable itself or one of its properties, such as `list[0]`. */
   function isVariableOrMember(target: ts.Expression): boolean {
     const root = rootOf(target);
@@ -466,6 +479,7 @@ function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow
     return merge([callee.expression, ...otherArgs].map(follow));
   }
 
+  if (!ts.isFunctionLikeDeclaration(fn)) return UNKNOWN;
   const callers = callersOf(fn, found);
   if (callers.length === 0) return UNKNOWN;
   const index = fn.parameters.indexOf(parameter);
@@ -516,7 +530,7 @@ function namedAccess(node: ts.Expression): { object: ts.Expression; key: string 
   if (ts.isPropertyAccessExpression(node)) return { object: unwrap(node.expression), key: node.name.text };
   if (!ts.isElementAccessExpression(node)) return undefined;
   const key = unwrap(node.argumentExpression);
-  return ts.isStringLiteralLike(key) ? { object: unwrap(node.expression), key: key.text } : undefined;
+  return ts.isStringLiteralLikeNode(key) ? { object: unwrap(node.expression), key: key.text } : undefined;
 }
 
 /**
@@ -550,7 +564,7 @@ function reachedAnotherWay(key: string, { calls, references }: Found): boolean {
   const hasUnknownKey = (node: ts.Expression): node is ts.ElementAccessExpression => {
     if (!ts.isElementAccessExpression(node)) return false;
     const index = unwrap(node.argumentExpression);
-    return !ts.isStringLiteralLike(index) && !ts.isNumericLiteral(index);
+    return !ts.isStringLiteralLikeNode(index) && !ts.isNumericLiteral(index);
   };
   const isPatternKey = (node: ts.Expression): boolean => {
     if (!ts.isIdentifier(node) || node.text !== key || !ts.isBindingElement(node.parent)) return false;
@@ -587,11 +601,11 @@ function localFunction(name: ts.Identifier, found: Found): ts.FunctionLikeDeclar
 }
 
 /** Read a class member's name when it is written directly or as a string literal. */
-function memberName(name: ts.PropertyName | undefined): string | undefined {
+function memberName(name: ts.DeclarationName | undefined): string | undefined {
   if (!name) return undefined;
   if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) return name.text;
   const key = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
-  return ts.isStringLiteralLike(key) ? key.text : undefined;
+  return ts.isStringLiteralLikeNode(key) ? key.text : undefined;
 }
 
 /** Match writes to `x.build` or `x["build"]` on any object in the file. */
@@ -604,13 +618,13 @@ function writesProperty(name: string, assignments: readonly Assignment[]): boole
  * A subclass can still override the method at runtime.
  */
 function classMethod(callee: ts.PropertyAccessExpression, { assignments }: Found): ts.FunctionLikeDeclaration | undefined {
-  const owner = ts.findAncestor(callee, ts.isClassLike);
+  const owner = ts.findAncestor(callee, ts.isClassLikeDeclaration);
   if (!owner) return undefined;
 
   const name = callee.name.text;
   const members = owner.members.filter((member) => {
     if (ts.isMethodDeclaration(member) && !member.body) return false; // Overload signature.
-    return memberName(member.name) === name;
+    return memberName(ts.getNameOfDeclaration(member)) === name;
   });
   const [member] = members;
   if (members.length !== 1 || !member || writesProperty(name, assignments)) return undefined;
@@ -626,7 +640,7 @@ function classMethod(callee: ts.PropertyAccessExpression, { assignments }: Found
 function isDeclaredElsewhere(declaration: ts.VariableDeclaration): boolean {
   const hasDeclare = (node: ts.Node): boolean => {
     if (!ts.canHaveModifiers(node)) return false;
-    return ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword) ?? false;
+    return node.getModifiers()?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword) ?? false;
   };
   return ts.findAncestor(declaration, hasDeclare) !== undefined;
 }
