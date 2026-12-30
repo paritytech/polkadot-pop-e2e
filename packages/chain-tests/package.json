@@ -39,18 +39,18 @@
     "@polkadot/keyring": "^14.0.3",
     "@polkadot/util-crypto": "^14.0.3",
     "@pop-e2e/papi": "workspace:*",
-    "@scure/sr25519": "^2.4.0",
+    "@scure/sr25519": "^2.5.0",
     "dotenv": "^18.0.10",
     "hop-sdk": "^0.2.1",
     "multiformats": "^14.0.8",
     "polkadot-api": "^3.3.2",
     "verifiablejs": "1.6.0",
-    "viem": "^2.58.15"
+    "viem": "^2.58.16"
   },
   "devDependencies": {
     "@parity/truapi": "0.35.0",
     "solc": "^0.9.0",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
