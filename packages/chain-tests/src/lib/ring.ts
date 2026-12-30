@@ -16,7 +16,7 @@ import { compact } from "@polkadot-api/substrate-bindings";
 
 /** 32-byte ASCII identifiers for the on-chain Members collections. */
 export const PEOPLE_IDENTIFIER = new TextEncoder().encode(
-  "people                          ",
+  "pop:polkadot.network/people     ",
 );
 export const LITE_PEOPLE_IDENTIFIER = new TextEncoder().encode(
   "pop:polkadot.network/people-lite",
@@ -207,11 +207,24 @@ export async function waitForInclusion(
   peopleApi: PeopleApi,
   collection: Collection,
   verifiableEntropy: Uint8Array,
-  opts?: {
-    timeoutMs?: number;
-    pollMs?: number;
-    peopleClient?: PolkadotClient;
-  },
+  opts?: InclusionOptions,
+): Promise<MemberLocation> {
+  const { member_from_entropy } = verifiableFor();
+  return waitForMemberInclusion(peopleApi, collection, member_from_entropy(verifiableEntropy), opts);
+}
+
+interface InclusionOptions {
+  timeoutMs?: number;
+  pollMs?: number;
+  peopleClient?: PolkadotClient;
+}
+
+/** `waitForInclusion` for a member known by its key, such as one a host derived. */
+export async function waitForMemberInclusion(
+  peopleApi: PeopleApi,
+  collection: Collection,
+  ownKey: Uint8Array,
+  opts?: InclusionOptions,
 ): Promise<MemberLocation> {
   const timeoutMs = opts?.timeoutMs ?? 300_000; // 5 min
   const pollMs = opts?.pollMs ?? 5_000;
@@ -221,8 +234,6 @@ export async function waitForInclusion(
   // same hash and the "stability" check is a no-op).
   const stabilityWaitMs = 18_000;
   const collectionId = Binary.toHex(identifierFor(collection));
-  const { member_from_entropy } = verifiableFor();
-  const ownKey = member_from_entropy(verifiableEntropy);
   const ownKeyHex = Binary.toHex(ownKey);
   // Captured once so both the initial finalized read and the stability
   // recheck below use the same client reference — narrows out the

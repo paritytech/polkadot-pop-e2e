@@ -89,8 +89,7 @@ describe.skipIf(!getNetworkConfig().features.dotns)("DotNS: reads beyond resolut
     }
   });
 
-  // Previewnet has no dispatcher to walk, see dotnsDiscovery in config/stack-config.ts.
-  describe.skipIf(!getNetworkConfig().features.dotnsDiscovery)("address discovery", () => {
+  describe("address discovery", () => {
     // The SDK's pinned addresses for this chain, read through resolveDotNsAddresses because
     // DOTNS_ADDRESSES is flat up to product-sdk 0.47 and keyed by network from 0.48.
     async function readPinnedAddresses() {

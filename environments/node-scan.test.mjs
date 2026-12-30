@@ -34,7 +34,14 @@ const ethOk = async (_url, init) => {
   assert.equal(JSON.parse(init.body).method, 'web3_clientVersion');
   return { ok: true, json: async () => ({ result: 'eth-rpc/HEAD-deadbee/x86_64-unknown-linux-gnu/rustc1.93.0' }) };
 };
-const scan = (io = {}) => scanNodes(manifest, { rpc, loadTags: async () => TAGS, fetch: ethOk, ...io });
+// A release publishes the slot only when it carries every file the engine delivers for it.
+const release = (...missing) => async (repo, tag) => ({
+  tag_name: tag,
+  assets: ['polkadot', 'polkadot-execute-worker', 'polkadot-prepare-worker', 'polkadot-omni-node']
+    .filter((name) => !missing.includes(name))
+    .map((name) => ({ name })),
+});
+const scan = (io = {}) => scanNodes(manifest, { rpc, loadTags: async () => TAGS, fetch: ethOk, releaseOf: release(), ...io });
 
 describe('node-scan', () => {
   it('parses the commit from node and eth-rpc versions', () => {
@@ -83,30 +90,25 @@ describe('node-scan', () => {
     assert.match(lines[2], /eth-rpc: .*unreachable: HTTP 502$/);
   });
 
-  // A release publishes the slot only when it carries every file the engine delivers for it.
-  const release = (...missing) => async (repo, tag) => ({
-    tag_name: tag,
-    assets: ['polkadot', 'polkadot-execute-worker', 'polkadot-prepare-worker', 'polkadot-omni-node']
-      .filter((name) => !missing.includes(name))
-      .map((name) => ({ name })),
-  });
   const stable2512 = `1.21.0-${STABLE2512_COMMIT.slice(0, 11)}`;
-  const pinScan = (chainVersions, releaseOf) =>
+  const pinScan = (chainVersions, releaseOf, pinnedTag = 'polkadot-stable2509', tags = TAGS) =>
     scanNodes(
       {
         network: 'previewnet',
         chains: Object.fromEntries(Object.keys(chainVersions).map((chain) => [chain, {}])),
         binaries: {
-          polkadot: 'paritytech/release-automation@polkadot-stable2509',
-          'polkadot-omni-node': 'paritytech/release-automation@polkadot-stable2509',
+          polkadot: `paritytech/release-automation@${pinnedTag}`,
+          'polkadot-omni-node': `paritytech/release-automation@${pinnedTag}`,
         },
       },
       {
         rpc: async (url) => chainVersions[Object.keys(chainVersions).find((chain) => url.includes(chain))],
-        loadTags: async () => TAGS,
+        loadTags: async () => tags,
         releaseOf,
       },
     );
+  // The candidate and the final release of 2512 are tags of one commit, the candidate listed first.
+  const candidateTags = new Map([...TAGS, [STABLE2512_COMMIT, ['polkadot-stable2512-rc3', 'polkadot-stable2512']]]);
 
   it('pins each slot to the release its nodes run, from the pinned repo', async () => {
     const { pins } = await pinScan({ relay: stable2512, people: stable2512 }, release());
@@ -121,9 +123,32 @@ describe('node-scan', () => {
     assert.deepEqual(pins, { 'polkadot-omni-node': 'paritytech/release-automation@polkadot-stable2512' });
   });
 
+  it('leaves a pin unchanged when the nodes run its release', async () => {
+    const { pins } = await pinScan({ relay: stable2512, people: stable2512 }, release(), 'polkadot-stable2512');
+    assert.deepEqual(pins, {});
+  });
+
+  it('moves a pin whose release was deleted to the release of another tag at the live commit', async () => {
+    const withoutCandidate = async (repo, tag) => (tag.endsWith('-rc3') ? null : release()(repo, tag));
+    const { pins, lines } = await pinScan({ relay: stable2512 }, withoutCandidate, 'polkadot-stable2512-rc3', candidateTags);
+    assert.deepEqual(pins, { polkadot: 'paritytech/release-automation@polkadot-stable2512' });
+    assert.doesNotMatch(lines[0], /match$/);
+  });
+
+  it('reports a slot whose pinned release was deleted when no release at the live commit replaces it', async () => {
+    const onlyCandidate = new Map([...TAGS, [STABLE2512_COMMIT, ['polkadot-stable2512-rc3']]]);
+    const { pins, slotsWithoutRelease } = await pinScan({ relay: stable2512 }, async () => null, 'polkadot-stable2512-rc3', onlyCandidate);
+    assert.deepEqual(pins, {});
+    assert.deepEqual(slotsWithoutRelease, ['polkadot']);
+  });
+
+  it('pins the final release over a candidate at the same commit', async () => {
+    const { pins } = await pinScan({ relay: stable2512 }, release(), 'polkadot-stable2512-rc3', candidateTags);
+    assert.deepEqual(pins, { polkadot: 'paritytech/release-automation@polkadot-stable2512' });
+  });
+
   it("takes the release from the slot's other repo when the pinned repo doesn't publish it", async () => {
-    const missing = new Error(`GET https://api.github.com/repos/paritytech/release-automation/releases/tags/x -> 404. no release`);
-    const onlySdk = async (repo, tag) => (repo === 'paritytech/polkadot-sdk' ? release()(repo, tag) : Promise.reject(missing));
+    const onlySdk = async (repo, tag) => (repo === 'paritytech/polkadot-sdk' ? release()(repo, tag) : null);
     const { pins } = await pinScan({ relay: stable2512 }, onlySdk);
     assert.deepEqual(pins, { polkadot: 'paritytech/polkadot-sdk@polkadot-stable2512' });
   });
