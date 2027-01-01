@@ -9,14 +9,16 @@
 // the checker can say which declaration a local name refers to. The compiler runs as a
 // child process: walking the parsed file is local, asking the checker is a call to it.
 //
-// A third step, in trace.ts, notes on each call the SDK builds which built calls it is given.
+// A third step, recordWraps in trace/index.ts, links each transaction to the calls it wraps.
 
 import { resolve } from "node:path";
 import * as ts from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
 import { API, type Checker, type Symbol as TsSymbol } from "typescript/sync";
 import { CHAIN_KEYS, KINDS } from "../../model/selector.ts";
-import { declarationsOf, recordWraps, type Assignment, type NameChecker } from "./trace.ts";
+import { declarationsOf } from "./trace/ast.ts";
+import { recordWraps } from "./trace/index.ts";
+import type { Assignment, NameChecker } from "./trace/types.ts";
 import type { RuntimeAccess } from "./types.ts";
 
 /** In `Game?.Players`, `Players` is marked optional. */

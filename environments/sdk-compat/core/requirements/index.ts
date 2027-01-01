@@ -4,7 +4,7 @@
 //
 // A call that is given calls, as `api.tx.Sudo.sudo({ call })`, runs where they run. So
 // without a chain of its own it goes where the calls it wraps go, when the scanner followed
-// them all (see inputs/runtime-access/trace.ts); otherwise by its pallet, like any other.
+// them all (see inputs/runtime-access/trace/index.ts). Otherwise it goes by its pallet, like any other.
 
 import type SdkDescriptor from "../../inputs/descriptor/index.ts";
 import { CHAIN_KEYS, DIRECTION, parseSelector } from "../../model/selector.ts";

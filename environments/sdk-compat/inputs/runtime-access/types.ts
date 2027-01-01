@@ -1,6 +1,6 @@
 import type { ChainKey, Selector } from "../../model/types.ts";
 
-/** What reaches one field of a built call's argument: see trace.ts. */
+/** What reaches one field of a built call's argument. See FieldTracer in trace/field-tracer.ts. */
 export interface Carried {
   /** The built calls the field's value may come from. */
   calls: RuntimeAccess[];
