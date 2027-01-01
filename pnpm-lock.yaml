@@ -114,8 +114,8 @@ importers:
         specifier: 1.6.0
         version: 1.6.0
       viem:
-        specifier: ^2.58.16
-        version: 2.58.16(typescript@7.1.2)
+        specifier: ^2.58.18
+        version: 2.58.18(typescript@7.1.2)
     devDependencies:
       '@parity/truapi':
         specifier: 0.35.0
@@ -1928,8 +1928,8 @@ packages:
   verifiablejs@1.6.0:
     resolution: {integrity: sha512-JFkmQQsf4NHNng10cUl+0G+Hkb0W722r7BbDI7iheXG3o3Ux0XawNKYxh3rXiBmUCbRw3AcZHx+Rcw1a+xW6GQ==}
 
-  viem@2.58.16:
-    resolution: {integrity: sha512-Fitjo4F1+8wCfT7N/Qd8tx9dPCXmaWJbGdN3vbdMnRgNhNZ4bhkypj5RtfsNfsAjByzr9ZvebOs24aXU+XqdAg==}
+  viem@2.58.18:
+    resolution: {integrity: sha512-/vx1/laIZc9BIiO3846inv0odvmCOCPDblNSL0/aRR7cR5DN0GadRoRN36e9nG1RRwPGz/xFk/ewMDjqDYrW9w==}
     peerDependencies:
       mppx: '>=0.17.0'
       typescript: '>=5.0.4'
@@ -2361,7 +2361,7 @@ snapshots:
       '@polkadot-api/signers-common': 0.4.2(rxjs@7.8.2)
       '@polkadot-labs/hdkd-helpers': 0.0.30
       polkadot-api: 3.3.2(esbuild@0.28.2)(rxjs@7.8.2)
-      viem: 2.58.16(typescript@7.1.2)
+      viem: 2.58.18(typescript@7.1.2)
     transitivePeerDependencies:
       - '@parity/trinity-stack'
       - bufferutil
@@ -2491,7 +2491,7 @@ snapshots:
       '@parity/product-sdk-utils': 0.2.1
       '@parity/result': 0.2.0
       '@parity/truapi': 0.34.0
-      viem: 2.58.16(typescript@7.1.2)
+      viem: 2.58.18(typescript@7.1.2)
     transitivePeerDependencies:
       - '@parity/trinity-stack'
       - bufferutil
@@ -4296,7 +4296,7 @@ snapshots:
 
   verifiablejs@1.6.0: {}
 
-  viem@2.58.16(typescript@7.1.2):
+  viem@2.58.18(typescript@7.1.2):
     dependencies:
       '@noble/curves': 1.9.1
       '@noble/hashes': 1.8.0
