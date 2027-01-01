@@ -208,7 +208,7 @@ export default class FunctionResolver {
    * None of these shows what the member is called with.
    */
   #reachedAnotherWay(key: string): boolean {
-    const { calls, references } = this.#found;
+    const { functionCalls, references } = this.#found;
     const hasUnknownKey = (node: ts.Expression): node is ts.ElementAccessExpression => {
       if (!ts.isElementAccessExpression(node)) return false;
       const index = unwrap(node.argumentExpression);
@@ -219,7 +219,7 @@ export default class FunctionResolver {
       return ts.isObjectBindingPattern(node.parent.parent) && (node.parent.propertyName ?? node.parent.name) === node;
     };
 
-    if (calls.some((call) => hasUnknownKey(unwrap(call.expression)))) return true;
+    if (functionCalls.some((call) => hasUnknownKey(unwrap(call.expression)))) return true;
     return references.some(
       (node) => isPatternKey(node) || (hasUnknownKey(node) && unwrap(node.expression).kind === ts.SyntaxKind.ThisKeyword),
     );
@@ -230,7 +230,7 @@ export default class FunctionResolver {
    * Even `const alias = wrap` can hide arguments passed through `alias`.
    */
   #directCalls(matches: (node: ts.Expression) => boolean): ts.CallExpression[] {
-    const sites = this.#found.calls.filter((call) => matches(unwrap(call.expression)));
+    const sites = this.#found.functionCalls.filter((call) => matches(unwrap(call.expression)));
     if (sites.length === 0) return [];
 
     const callees = new Set(sites.map((call) => unwrap(call.expression)));

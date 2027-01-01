@@ -20,7 +20,7 @@ export default class WriteTracker {
   readonly #assignedProperties = new Set<string>();
   readonly #assignmentSources = new Set<ts.Node>();
 
-  constructor({ assignments, calls, checker }: Found) {
+  constructor({ assignments, functionCalls, checker }: Found) {
     for (const { target, source } of assignments) {
       this.#assignmentSources.add(source);
       for (const written of assignmentTargets(target)) {
@@ -29,7 +29,7 @@ export default class WriteTracker {
         this.#record({ target: written, values: [source] }, checker);
       }
     }
-    for (const call of calls) {
+    for (const call of functionCalls) {
       const addition = additionOf(call, checker);
       if (addition) this.#record(addition, checker);
     }

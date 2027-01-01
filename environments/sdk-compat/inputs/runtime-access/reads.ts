@@ -1,16 +1,3 @@
-// The runtime accesses in one source file, found in two steps:
-//
-//   1. fullPath   what an expression stands for, with const aliases replaced by what they hold:
-//                 `players.getValue` -> chain.individuality.query.Game?.Players.getValue
-//   2. findEntry  the `<kind>.<Pallet>.<entry>` in that path:
-//                 -> query:Game.Players on individuality, optional
-//
-// It parses the file with TypeScript but checks no types: the program exists only so
-// the checker can say which declaration a local name refers to. The compiler runs as a
-// child process: walking the parsed file is local, asking the checker is a call to it.
-//
-// A third step, recordWraps in trace/index.ts, links each transaction to the calls it wraps.
-
 import { resolve } from "node:path";
 import * as ts from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
@@ -18,8 +5,97 @@ import { API, type Checker, type Symbol as TsSymbol } from "typescript/sync";
 import { CHAIN_KEYS, KINDS } from "../../model/selector.ts";
 import { declarationsOf } from "./trace/ast.ts";
 import { recordWraps } from "./trace/index.ts";
-import type { Assignment, NameChecker } from "./trace/types.ts";
+import type { Assignment, Found, NameChecker } from "./trace/types.ts";
 import type { RuntimeAccess } from "./types.ts";
+
+/**
+ * Find the runtime APIs used in one SDK source file without executing it.
+ * `reportedAs` is the path to show in the report when it differs from the path on disk.
+ */
+export function readsIn(fileName: string, text: string, reportedAs = fileName): RuntimeAccess[] {
+  // 1. Parse the source into a syntax tree. The checker tells us where each name was declared.
+  using source = parseSourceCode(resolve(fileName), text);
+
+  // 2. Prepare fresh collections for this file's runtime accesses and the code that uses them.
+  const scanner = new RuntimeAccessScanner(source, reportedAs);
+
+  // 3. Walk the tree once, inspecting each piece of code as we go.
+  const found = scanner.scan();
+
+  // 4. Trace the calls inside each transaction now that we have seen the whole file.
+  recordWraps(found);
+  return scanner.accesses;
+}
+
+interface ParsedSource extends Disposable {
+  file: ts.SourceFile;
+  checker: NameChecker;
+}
+
+/** Collect runtime accesses for the report and the information needed to trace their arguments. */
+class RuntimeAccessScanner {
+  readonly accesses: RuntimeAccess[] = [];
+  readonly #builders = new Map<ts.Node, RuntimeAccess>();
+  readonly #references: ts.Expression[] = [];
+  readonly #functionCalls: ts.CallExpression[] = [];
+  readonly #assignments: Assignment[] = [];
+  readonly #source: ParsedSource;
+  readonly #reportedAs: string;
+
+  constructor(source: ParsedSource, reportedAs: string) {
+    this.#source = source;
+    this.#reportedAs = reportedAs;
+  }
+
+  scan(): Found {
+    const visit = (node: ts.Node): void => {
+      if (isInSourceTest(node)) return;
+      this.#inspect(node);
+      node.forEachChild(visit);
+    };
+    visit(this.#source.file);
+
+    return {
+      checker: this.#source.checker,
+      builders: this.#builders,
+      references: this.#references,
+      functionCalls: this.#functionCalls,
+      assignments: this.#assignments,
+    };
+  }
+
+  /** One node can serve several purposes. A builder such as `api.tx.Sudo.sudo` is also a reference. */
+  #inspect(node: ts.Node): void {
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      this.#references.push(node);
+    }
+    if (ts.isPropertyAccessExpression(node) && !isInsideLongerAccess(node)) this.#recordAccess(node);
+    if (ts.isCallExpression(node)) this.#functionCalls.push(node);
+
+    const assignment = assignmentOf(node);
+    if (assignment) this.#assignments.push(assignment);
+  }
+
+  /**
+   * Expand aliases, then find the runtime entry in the resulting path.
+   * For example, `players.getValue` can expand to `chain.individuality.query.Game?.Players.getValue`,
+   * which gives us `query:Game.Players` on `individuality` with optional chaining.
+   */
+  #recordAccess(node: ts.PropertyAccessExpression): void {
+    const { checker, file } = this.#source;
+    const path = fullPath(checker, node);
+    const found = path && findEntry(path);
+    if (!found) return;
+
+    const { endsPath, ...entry } = found;
+    const line = file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    const access = { ...entry, file: this.#reportedAs, line };
+    this.accesses.push(access);
+
+    // Keep the same object so recordWraps can add the trace to the reported access.
+    if (endsPath && entry.selector.startsWith("tx:")) this.#builders.set(node, access);
+  }
+}
 
 /** In `Game?.Players`, `Players` is marked optional. */
 interface PathPart {
@@ -40,49 +116,20 @@ const ASSIGNS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
 ]);
 
-/** `reportedAs`: the path the accesses carry, when it is not the one the file was read from. */
-export function readsIn(fileName: string, text: string, reportedAs = fileName): RuntimeAccess[] {
-  using snapshot = singleFileSnapshot(resolve(fileName), text);
-  const { checker, file } = snapshot;
-  const reads: RuntimeAccess[] = [];
-  // Collect references alongside calls so both exclude in-source tests.
-  const builders = new Map<ts.Node, RuntimeAccess>();
-  const references: ts.Expression[] = [];
-  const calls: ts.CallExpression[] = [];
-  const assignments: Assignment[] = [];
-
-  const visit = (node: ts.Node): void => {
-    if (isInSourceTest(node)) return;
-    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      references.push(node);
-    }
-    if (ts.isPropertyAccessExpression(node) && !isInsideLongerAccess(node)) {
-      const path = fullPath(checker, node);
-      const found = path && findEntry(path);
-      if (found) {
-        const { endsPath, ...entry } = found;
-        const read = { ...entry, file: reportedAs, line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1 };
-        reads.push(read);
-        if (endsPath && entry.selector.startsWith("tx:")) builders.set(node, read);
-      }
-    }
-    if (ts.isCallExpression(node)) calls.push(node);
-    if (ts.isBinaryExpression(node) && ASSIGNS.has(node.operatorToken.kind)) {
-      assignments.push({ target: node.left, source: node.right });
-    }
-    // A loop that declares its own variable is already traced through the declaration.
-    if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer)) {
-      assignments.push({ target: node.initializer, source: node.expression });
-    }
-    // In `({ call = fallback } = options)`, the default is another possible source.
-    if (ts.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer && ts.isIdentifier(node.name)) {
-      assignments.push({ target: node.name, source: node.objectAssignmentInitializer });
-    }
-    node.forEachChild(visit);
-  };
-  visit(file);
-  recordWraps({ checker, builders, references, calls, assignments });
-  return reads;
+/** Identify where an existing variable or property gets a new value. */
+function assignmentOf(node: ts.Node): Assignment | undefined {
+  if (ts.isBinaryExpression(node) && ASSIGNS.has(node.operatorToken.kind)) {
+    return { target: node.left, source: node.right };
+  }
+  // A loop that declares its own variable is already traced through the declaration.
+  if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer)) {
+    return { target: node.initializer, source: node.expression };
+  }
+  // In `({ call = fallback } = options)`, the default is another possible source.
+  if (ts.isShorthandPropertyAssignment(node) && node.objectAssignmentInitializer && ts.isIdentifier(node.name)) {
+    return { target: node.name, source: node.objectAssignmentInitializer };
+  }
+  return undefined;
 }
 
 /**
@@ -173,8 +220,11 @@ function findEntry(path: AccessPath): (Pick<RuntimeAccess, "selector" | "chain" 
 // One compiler process serves every file. The first file starts it, and it ends with this process.
 let compiler: API | undefined;
 
-/** Give TypeScript just this file so it can resolve local names without following imports. */
-function singleFileSnapshot(fileName: string, text: string): Disposable & { checker: NameChecker; file: ts.SourceFile } {
+/**
+ * Parse just this file. We use TypeScript to resolve local names without following imports
+ * or checking types. Walking the tree is local, but each checker query calls the compiler process.
+ */
+function parseSourceCode(fileName: string, text: string): ParsedSource {
   compiler ??= new API();
   const snapshot = compiler.createSnapshot({
     fileSystem: createFileSystem([[fileName, text]]),

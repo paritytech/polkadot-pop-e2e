@@ -59,9 +59,9 @@ export default function buildRequirements(
     const chains = new Set<ChainKey>();
     for (const { wraps = {} } of sites) {
       const given = "*" in wraps ? Object.values(wraps) : fields.map((field) => wraps[field]);
-      for (const carried of given) {
-        if (!carried?.complete || carried.calls.length === 0) return null;
-        for (const call of carried.calls) {
+      for (const result of given) {
+        if (!result?.complete || result.calls.length === 0) return null;
+        for (const call of result.calls) {
           const inner = chainsOf(call, within);
           // Both calls go out on one chain. A chain guessed from the inner call's pallet must have this call's pallet too.
           for (const chain of inner.chains) {

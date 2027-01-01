@@ -17,7 +17,7 @@ export function recordWraps(found: Found): void {
   const functions = new FunctionResolver(found, writes);
   const context = { found, writes, functions };
 
-  for (const call of found.calls) {
+  for (const call of found.functionCalls) {
     const transaction = transactionFor(call, found, writes);
     if (!transaction) continue;
 

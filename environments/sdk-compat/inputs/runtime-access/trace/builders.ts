@@ -50,7 +50,7 @@ export function isHandedOn(builder: ts.Node, found: Found, writes: WriteTracker)
   const { name } = parent;
   const symbol = found.checker.getSymbolAtLocation(name);
   if (!symbol || hasExportKeyword(parent) || writes.hasWritesTo(symbol)) return true;
-  const callees = new Set(found.calls.map((call) => unwrap(call.expression)));
+  const callees = new Set(found.functionCalls.map((call) => unwrap(call.expression)));
   return found.references.some(
     (node) => ts.isIdentifier(node) && node !== name && !callees.has(node) && variableSymbol(node, found.checker) === symbol,
   );

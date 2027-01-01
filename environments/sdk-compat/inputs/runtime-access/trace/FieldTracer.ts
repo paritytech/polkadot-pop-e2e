@@ -1,6 +1,6 @@
 import * as ts from "typescript/ast";
 import type { Symbol } from "typescript/sync";
-import type { Carried } from "../types.ts";
+import type { TraceResult } from "../types.ts";
 import {
   declarationsOf,
   hasExportKeyword,
@@ -56,7 +56,7 @@ export default class FieldTracer {
     this.#context = context;
   }
 
-  static trace(field: ts.Expression, context: TraceContext): Carried {
+  static trace(field: ts.Expression, context: TraceContext): TraceResult {
     const tracer = new FieldTracer(context);
     const initial = tracer.#traceBackward(field);
     const allUsesKnown = tracer.#followMutableUses();

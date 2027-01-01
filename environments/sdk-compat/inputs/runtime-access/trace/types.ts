@@ -1,6 +1,6 @@
 import type * as ts from "typescript/ast";
 import type { Symbol } from "typescript/sync";
-import type { Carried, RuntimeAccess } from "../types.ts";
+import type { RuntimeAccess, TraceResult } from "../types.ts";
 
 /** Both `tx = value` and `for (tx of list)` give an existing target a new value. */
 export interface Assignment {
@@ -15,18 +15,26 @@ export interface NameChecker {
   getExportSpecifierLocalTargetSymbol(node: ts.Node): Symbol | undefined;
 }
 
-/** What reads.ts found in one source file. */
+/** The information collected in one source file before tracing any transaction arguments. */
 export interface Found {
+  /** Resolves a name in the source to the variable or function it refers to. */
   checker: NameChecker;
-  /** Transaction builders such as api.tx.Sudo.sudo, indexed by their source expression. */
+
+  /** Transaction builders such as `api.tx.Sudo.sudo`, indexed by their source expression. */
   builders: ReadonlyMap<ts.Node, RuntimeAccess>;
-  /** Names, property accesses and bracket accesses that could refer to a helper. */
+
+  /** Names and property accesses, such as `list`, `list.push` and `list[0]`. */
   references: readonly ts.Expression[];
-  calls: readonly ts.CallExpression[];
+
+  /** All JavaScript function calls, including helpers and methods such as `calls.push(tx)`. */
+  functionCalls: readonly ts.CallExpression[];
+
+  /** Places where an existing variable or property receives a new value. */
   assignments: readonly Assignment[];
 }
 
-/** A trace in progress. `changeable`: the value is, or came out of, a list or object that code can still add to. */
-export interface Trace extends Carried {
+/** A trace in progress, while we still need to check for changes through other names. */
+export interface Trace extends TraceResult {
+  /** The value is, or came from, a list or object that other code can still add to. */
   changeable: boolean;
 }

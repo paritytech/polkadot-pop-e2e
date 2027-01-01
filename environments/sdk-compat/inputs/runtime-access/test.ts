@@ -403,7 +403,7 @@ describe("readsIn: the calls a built call is given", () => {
   const wraps = (source: string, file = "snippet.ts"): string[] =>
     readsIn(file, source).flatMap((read) =>
       Object.entries(read.wraps ?? {})
-        .filter(([, carried]) => carried.calls.length > 0)
+        .filter(([, result]) => result.calls.length > 0)
         .map(([field, { calls, complete }]) => {
           const inner = calls.map((call) => `${call.selector}@${call.line}`).join(", ");
           return `${read.selector}@${read.line} ${field}: ${inner}${complete ? "" : " (not followed)"}`;
@@ -537,6 +537,21 @@ describe("readsIn: the calls a built call is given", () => {
       `),
       ["tx:Sudo.sudo false", "tx:System.remark true", "query:System.Number false"],
     );
+  });
+
+  it("distinguishes a known whole argument from a builder passed to other code", () => {
+    const [remark, named, whole, handedOn] = readsIn("snippet.ts", `
+      const tx = api.tx.System.remark({ remark: "hello" });
+      api.tx.Sudo.sudo({ call: tx.decodedCall });
+      const args = { call: tx.decodedCall };
+      api.tx.Sudo.sudo(args);
+      submit(api.tx.Sudo.sudo);
+    `);
+
+    assert.deepEqual(remark?.wraps, {});
+    assert.deepEqual(named?.wraps, { call: { calls: [remark], complete: true } });
+    assert.deepEqual(whole?.wraps, { "*": { calls: [remark], complete: true } });
+    assert.deepEqual(handedOn?.wraps, { "*": { calls: [], complete: false } });
   });
 
   it("follows a value taken out by destructuring, from a name or from a helper's parameter", () => {
