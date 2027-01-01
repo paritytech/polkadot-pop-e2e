@@ -1,5 +1,5 @@
-// Tests use fixture descriptors and small SDK packages written for each test.
-// Fixture setup: see Testing in sdk-compat/README.md.
+// Tests use the descriptors the chain tests install and small SDK packages written for each test.
+// The last test also needs fixtures/: see Testing in sdk-compat/README.md.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,16 +9,18 @@ import { describe, it } from "node:test";
 import SdkDescriptor from "../../inputs/descriptor/index.ts";
 import type { ChainKey } from "../../model/types.ts";
 import RuntimeAccesses from "../../inputs/runtime-access/index.ts";
+import locateSdk from "../../inputs/sdk/index.ts";
 import buildRequirements from "./index.ts";
 import type { RequirementSet } from "./types.ts";
 
+const CHAIN_TESTS = path.join(import.meta.dirname, "..", "..", "..", "..", "packages", "chain-tests");
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures");
 const skip = fs.existsSync(FIXTURES) ? false : "fixtures/ not downloaded";
-const packagesOf = (sdk: string) => path.join(FIXTURES, `product-sdk-${sdk}`, "product-sdk", "packages");
 
-describe("buildRequirements", { skip }, () => {
-  const paseo = async (sdk = "0.42.0"): Promise<Record<ChainKey, SdkDescriptor>> => {
-    const load = (chain: string) => SdkDescriptor.load(path.join(packagesOf(sdk), "descriptors", "chains", chain));
+describe("buildRequirements", () => {
+  /** The Paseo descriptors of a descriptors package: by default the one the chain tests install, which CI has. */
+  const paseo = async (descriptors = locateSdk(CHAIN_TESTS).descriptors): Promise<Record<ChainKey, SdkDescriptor>> => {
+    const load = (chain: string) => SdkDescriptor.load(path.join(descriptors, "chains", chain));
     return { individuality: await load("paseo-individuality"), assetHub: await load("paseo-asset-hub"), bulletin: await load("paseo-bulletin") };
   };
 
@@ -95,7 +97,25 @@ describe("buildRequirements", { skip }, () => {
         maybeSudo(tx) { return this.api.tx.Sudo.sudo({ call: tx.decodedCall }); }
         authorize(x) { return this.maybeSudo(this.${AUTHORIZE}); }
       }`;
-      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(helper))).individuality, []);
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(helper))), {
+        individuality: [],
+        assetHub: [],
+        bulletin: ["tx:Sudo.sudo wrapped", "tx:TransactionStorage.authorize_account pallet"],
+      });
+    });
+
+    it("goes to every chain of a list of calls, also a call that a helper in the file adds", async () => {
+      // Coinage is only on People and TransactionStorage only on Bulletin, so the batch is checked on both.
+      const batch = `function addAuthorization(api, list) { list.push(${AUTHORIZE}.decodedCall); }
+        const calls = [];
+        if (onPeople) calls.push(api.tx.Coinage.transfer(x).decodedCall);
+        else addAuthorization(api, calls);
+        api.tx.Utility.batch_all({ calls });`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(batch))), {
+        individuality: ["tx:Coinage.transfer pallet", "tx:Utility.batch_all wrapped"],
+        assetHub: [],
+        bulletin: ["tx:TransactionStorage.authorize_account pallet", "tx:Utility.batch_all wrapped"],
+      });
     });
 
     it("keeps the chain its code names", async () => {
@@ -211,8 +231,9 @@ describe("buildRequirements", { skip }, () => {
     assert.equal(people.usesTransactions, false);
   });
 
-  it("builds R for the fixture SDKs", async () => {
-    const set = buildRequirements(await paseo("0.42.0"), RuntimeAccesses.scan(packagesOf("0.42.0")));
+  it("builds R for the fixture SDKs", { skip }, async () => {
+    const packages = path.join(FIXTURES, "product-sdk-0.42.0", "product-sdk", "packages");
+    const set = buildRequirements(await paseo(path.join(packages, "descriptors")), RuntimeAccesses.scan(packages));
     assert.deepEqual(
       set.chains.map((c) => `${c.chain} ${c.entries.length}`),
       ["individuality 52", "assetHub 17", "bulletin 6"],

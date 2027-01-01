@@ -403,7 +403,7 @@ describe("readsIn: the calls a built call is given", () => {
   const wraps = (source: string, file = "snippet.ts"): string[] =>
     readsIn(file, source).flatMap((read) =>
       Object.entries(read.wraps ?? {})
-        .filter(([, carried]) => carried.calls.length > 0)
+        .filter(([, result]) => result.calls.length > 0)
         .map(([field, { calls, complete }]) => {
           const inner = calls.map((call) => `${call.selector}@${call.line}`).join(", ");
           return `${read.selector}@${read.line} ${field}: ${inner}${complete ? "" : " (not followed)"}`;
@@ -455,6 +455,24 @@ describe("readsIn: the calls a built call is given", () => {
       [
         "tx:Sudo.sudo@5 call: tx:TransactionStorage.authorize_account@8, tx:TransactionStorage.refresh_account_authorization@12",
         "tx:Sudo.sudo@16 call: tx:System.remark@18",
+      ],
+    );
+  });
+
+  it("keeps the traces of two parameters independent when they share the same callers", () => {
+    assert.deepEqual(
+      wraps(`
+        import { other } from "./other";
+        function wrap(first, second) {
+          api.tx.Sudo.sudo({ call: first.decodedCall });
+          api.tx.Sudo.sudo({ call: second.decodedCall });
+        }
+        wrap(api.tx.Coinage.transfer(x), api.tx.System.remark(y));
+        wrap(api.tx.Game.report(z), other);
+      `),
+      [
+        "tx:Sudo.sudo@4 call: tx:Coinage.transfer@7, tx:Game.report@8",
+        "tx:Sudo.sudo@5 call: tx:System.remark@7 (not followed)",
       ],
     );
   });
@@ -519,6 +537,21 @@ describe("readsIn: the calls a built call is given", () => {
       `),
       ["tx:Sudo.sudo false", "tx:System.remark true", "query:System.Number false"],
     );
+  });
+
+  it("distinguishes a known whole argument from a builder passed to other code", () => {
+    const [remark, named, whole, handedOn] = readsIn("snippet.ts", `
+      const tx = api.tx.System.remark({ remark: "hello" });
+      api.tx.Sudo.sudo({ call: tx.decodedCall });
+      const args = { call: tx.decodedCall };
+      api.tx.Sudo.sudo(args);
+      submit(api.tx.Sudo.sudo);
+    `);
+
+    assert.deepEqual(remark?.wraps, {});
+    assert.deepEqual(named?.wraps, { call: { calls: [remark], complete: true } });
+    assert.deepEqual(whole?.wraps, { "*": { calls: [remark], complete: true } });
+    assert.deepEqual(handedOn?.wraps, { "*": { calls: [], complete: false } });
   });
 
   it("follows a value taken out by destructuring, from a name or from a helper's parameter", () => {
@@ -1036,5 +1069,324 @@ describe("readsIn: the calls a built call is given", () => {
     `;
     // Bound and passed to `map`, `wrap` gets arguments no call in the file shows.
     assert.deepEqual([followed(client("")), followed(client("list.map(this.wrap.bind(this));"))], [[true], [false]]);
+  });
+
+  it("follows a list into a helper of the same file that adds to it", () => {
+    // The helper's call goes to another chain, so the batch must not be placed by the one call found.
+    assert.deepEqual(
+      wraps(`
+        function addAuthorization(api, list, who) {
+          list.push(api.tx.TransactionStorage.authorize_account({ who }).decodedCall);
+        }
+        const calls = [];
+        if (onPeople) calls.push(api.tx.Coinage.transfer(x).decodedCall);
+        else addAuthorization(api, calls, who);
+        api.tx.Utility.batch_all({ calls });
+      `),
+      ["tx:Utility.batch_all@8 calls: tx:Coinage.transfer@6, tx:TransactionStorage.authorize_account@3"],
+    );
+  });
+
+  const REMARK = "api.tx.System.remark(y).decodedCall";
+  /** A batch of one transfer, with a helper before the list and a use of the list after it. */
+  const batchOf = (use: string, helper = ""): string => `
+    import { addMore, other } from "./other";
+    ${helper}
+    const calls = [api.tx.Coinage.transfer(x).decodedCall];
+    ${use}
+    api.tx.Utility.batch_all({ calls });
+  `;
+  const TRANSFER_ONLY = "tx:Utility.batch_all@6 calls: tx:Coinage.transfer@4";
+
+  it("follows the list into any helper it can read: an arrow function, a method, an exported one, one that hands it on", () => {
+    for (const [helper, use] of [
+      [`const add = (list) => { list.push(${REMARK}); };`, "add(calls);"],
+      [`export function add(list) { list.push(${REMARK}); }`, "add(calls);"],
+      [`function add(list) { last(list); } function last(same) { same.push(${REMARK}); }`, "add(calls);"],
+      [`function add(list, times) { list.push(${REMARK}); if (times) add(list, times - 1); }`, "add(calls, 3);"],
+      [`function add(this: Client, list) { list.push(${REMARK}); }`, "add(calls);"],
+      [`function add(list) { return () => list.push(${REMARK}); }`, "add(calls)();"],
+      [`function add(list, tx) { list.push(tx); }`, `add(calls, api.tx.System.remark(y).decodedCall);`],
+    ] as const) {
+      const remark = helper.includes("remark") ? 3 : 5;
+      assert.deepEqual(wraps(batchOf(use, helper)), [`${TRANSFER_ONLY}, tx:System.remark@${remark}`], helper);
+    }
+    const method = `
+      class Client {
+        add(list) { list.push(${REMARK}); }
+        run() {
+          const calls = [this.api.tx.Coinage.transfer(x).decodedCall];
+          this.add(calls);
+          return this.api.tx.Utility.batch_all({ calls });
+        }
+      }
+    `;
+    assert.deepEqual(wraps(method), ["tx:Utility.batch_all@7 calls: tx:Coinage.transfer@5, tx:System.remark@3"]);
+  });
+
+  it("skips the TypeScript `this` parameter when tracing the call a helper pushes", () => {
+    const helper = "function add(this: void, list, tx) { list.push(tx); }";
+    assert.deepEqual(wraps(batchOf(`add(calls, ${REMARK});`, helper)), [`${TRANSFER_ONLY}, tx:System.remark@5`]);
+  });
+
+  it("marks the list incomplete when a helper has a declaration but no body", () => {
+    const helper = "declare function add(list: unknown[]): void;";
+    assert.deepEqual(wraps(batchOf("add(calls);", helper)), [`${TRANSFER_ONLY} (not followed)`]);
+  });
+
+  it("does not follow the list into a helper where it cannot tell the parameter, or where the list goes on out of sight", () => {
+    for (const [helper, use] of [
+      [`function add(list) { arguments[0].push(other); }`, "add(calls);"],
+      [`function add(...lists) { lists[0].push(${REMARK}); }`, "add(calls);"],
+      [`function add({ list }) { list.push(other); }`, "add({ list: calls });"],
+      [`function add(first, list) { list.push(${REMARK}); }`, "add(...rest, calls);"],
+      [`function add(list) { list.push(${REMARK}); }`, "add.call(null, calls);"],
+      [`let add = (list) => { list.push(${REMARK}); }; add = other;`, "add(calls);"],
+      [`function add(list) { addMore(list); }`, "add(calls);"],
+      [`function add(list) { this.kept = list; }`, "add(calls);"],
+      // Another file can call an exported helper with a call of its own.
+      [`export function add(list, tx) { list.push(tx); }`, `add(calls, ${REMARK});`],
+    ] as const) {
+      assert.deepEqual(wraps(batchOf(use, helper)), [`${TRANSFER_ONLY} (not followed)`], helper);
+    }
+  });
+
+  it("follows a list that a helper hands back, while each caller keeps it in sight", () => {
+    const fill = `function fill(list) { list.push(${REMARK}); return list; }`;
+    const both = `${TRANSFER_ONLY}, tx:System.remark@3`;
+    for (const use of ["fill(calls);", "if (fill(calls).length > 9) throw new Error();"]) {
+      assert.deepEqual(wraps(batchOf(use, fill)), [both], use);
+    }
+    assert.deepEqual(wraps(batchOf("await fill(calls);", `async ${fill}`)), [both]);
+    const kept = "const all = fill(calls); all.push(api.tx.Game.report(z).decodedCall);";
+    assert.deepEqual(wraps(batchOf(kept, fill)), [`${both}, tx:Game.report@5`]);
+
+    for (const use of ["fill(calls).push(other);", "addMore(fill(calls));"]) {
+      assert.deepEqual(wraps(batchOf(use, fill)), [`${both} (not followed)`], use);
+    }
+    // Callers of an exported helper, or of a generator, are not all in this file or get something else.
+    assert.deepEqual(wraps(batchOf("fill(calls);", `export ${fill}`)), [`${both} (not followed)`]);
+    assert.deepEqual(wraps(batchOf("gen(calls);", "function* gen(list) { return list; }")), [`${TRANSFER_ONLY} (not followed)`]);
+  });
+
+  it("follows a list under a second name, and stops when that name goes out of sight", () => {
+    for (const use of [
+      `const more = calls; more.push(${REMARK});`,
+      `let more; more = calls; more.unshift(${REMARK});`,
+      `const more = calls; const third = more; third.push(${REMARK});`,
+      `let more; if ((more = calls)) more[0] = ${REMARK};`,
+    ]) {
+      assert.deepEqual(wraps(batchOf(use)), [`${TRANSFER_ONLY}, tx:System.remark@5`], use);
+    }
+    for (const use of [
+      "const more = calls; addMore(more);",
+      "let more; addMore((more = calls));",
+      "export const more = calls;",
+      "declare let shared: unknown[]; shared = calls;",
+      "undeclared = calls;",
+      "const [first] = calls;",
+    ]) {
+      assert.deepEqual(wraps(batchOf(use)), [`${TRANSFER_ONLY} (not followed)`], use);
+    }
+  });
+
+  it("follows what `splice`, `fill` and `Object.assign` add, while what they give back is not kept", () => {
+    // `at` is no value of the list: only what comes after the start and the count is.
+    for (const use of [`calls.splice(at, 0, ${REMARK});`, `calls.fill(${REMARK});`, `if (calls.fill(${REMARK}).length) run();`]) {
+      assert.deepEqual(wraps(batchOf(use)), [`${TRANSFER_ONLY}, tx:System.remark@5`], use);
+    }
+    for (const use of [`const removed = calls.splice(0, 1, ${REMARK});`, `const same = calls.fill(${REMARK});`]) {
+      assert.deepEqual(wraps(batchOf(use)), [`${TRANSFER_ONLY}, tx:System.remark@5 (not followed)`], use);
+    }
+    // Removing items adds no new calls, but the removed items can still escape.
+    assert.deepEqual(wraps(batchOf("calls.splice(0, 1);")), [TRANSFER_ONLY]);
+    assert.deepEqual(wraps(batchOf("const removed = calls.splice(0, 1);")), [`${TRANSFER_ONLY} (not followed)`]);
+
+    const options = (use: string): string => `
+      const options = { call: api.tx.Coinage.transfer(x).decodedCall };
+      ${use}
+      api.tx.Sudo.sudo(options);
+    `;
+    assert.deepEqual(wraps(options(`Object.assign(options, { call: ${REMARK} });`)), [
+      "tx:Sudo.sudo@4 *: tx:Coinage.transfer@2, tx:System.remark@3",
+    ]);
+    assert.deepEqual(wraps(options(`const merged = Object.assign(options, { call: ${REMARK} });`)), [
+      "tx:Sudo.sudo@4 *: tx:Coinage.transfer@2, tx:System.remark@3 (not followed)",
+    ]);
+    // A local `Object` is not the built-in one.
+    assert.deepEqual(wraps(options(`const Object = { assign: keep }; Object.assign(options, { call: ${REMARK} });`)), [
+      "tx:Sudo.sudo@4 *: tx:Coinage.transfer@2 (not followed)",
+    ]);
+  });
+
+  it("follows the first value passed to `fill` past empty spreads, ignoring the start and end", () => {
+    const both = `${TRANSFER_ONLY}, tx:System.remark@5`;
+    assert.deepEqual(wraps(batchOf(`const empty: [] = []; calls.fill(...empty, ${REMARK}, start, end);`)), [both]);
+    assert.deepEqual(wraps(batchOf(`calls.fill(...[], ...[${REMARK}]);`)), [both]);
+    assert.deepEqual(wraps(batchOf(`calls.fill(...other, ${REMARK});`)), [`${both} (not followed)`]);
+  });
+
+  it("does not follow a list that other code can add to", () => {
+    const list = (use: string): string => `
+      import { addMore, other } from "./other";
+      const calls = [api.tx.Coinage.transfer(x).decodedCall];
+      ${use}
+      api.tx.Utility.batch_all({ calls });
+    `;
+    assert.deepEqual(wraps(list("")), ["tx:Utility.batch_all@5 calls: tx:Coinage.transfer@3"]);
+    for (const use of [
+      "addMore(calls);",
+      "const more = calls; more.push(other);",
+      "calls.splice(0, 0, other);",
+      "calls.fill(other);",
+      "calls.push.apply(calls, [other]);",
+      `calls["push"](other);`,
+      "const job = { calls }; job.calls.push(other);",
+      "this.calls = calls;",
+      "others.forEach((who) => addMore(calls, who));",
+      "function all() { return calls; }",
+      "export { calls };",
+    ]) {
+      assert.deepEqual(wraps(list(use)), ["tx:Utility.batch_all@5 calls: tx:Coinage.transfer@3 (not followed)"], use);
+    }
+    const exported = `export const calls = [api.tx.Coinage.transfer(x).decodedCall];\napi.tx.Utility.batch_all({ calls });`;
+    assert.deepEqual(wraps(exported), ["tx:Utility.batch_all@2 calls: tx:Coinage.transfer@1 (not followed)"]);
+  });
+
+  it("reuses writes across batches while keeping shadowed lists separate", () => {
+    assert.deepEqual(
+      wraps(`
+        const calls = [];
+        calls[0] = api.tx.Coinage.transfer(x).decodedCall;
+        api.tx.Utility.batch({ calls });
+        {
+          const calls = [];
+          calls.push(api.tx.System.remark(y).decodedCall);
+          api.tx.Utility.batch({ calls });
+        }
+        api.tx.Utility.batch_all({ calls });
+      `),
+      [
+        "tx:Utility.batch@4 calls: tx:Coinage.transfer@3",
+        "tx:Utility.batch@8 calls: tx:System.remark@7",
+        "tx:Utility.batch_all@10 calls: tx:Coinage.transfer@3",
+      ],
+    );
+  });
+
+  it("watches every name of a list, also one that reaches it a second time", () => {
+    assert.deepEqual(
+      wraps(`
+        import { addMore } from "./other";
+        const shared = [api.tx.Coinage.transfer(x).decodedCall];
+        const first = shared;
+        const second = shared;
+        addMore(second);
+        api.tx.Utility.batch_all({ calls: [...first, ...second] });
+      `),
+      ["tx:Utility.batch_all@7 calls: tx:Coinage.transfer@3 (not followed)"],
+    );
+  });
+
+  it("does not follow an object that other code can add to, or one a part was taken out of", () => {
+    const object = (use: string): string => `
+      import { other } from "./other";
+      const options = { call: api.tx.Coinage.transfer(x).decodedCall };
+      ${use}
+      api.tx.Sudo.sudo(options);
+    `;
+    assert.deepEqual(wraps(object("")), ["tx:Sudo.sudo@5 *: tx:Coinage.transfer@3"]);
+    for (const use of [
+      "Object.assign(options, { call: other });",
+      "const { ...rest } = options; rest.call = other;",
+      "const inner = options.call; inner.value = other;",
+    ]) {
+      assert.deepEqual(wraps(object(use)), ["tx:Sudo.sudo@5 *: tx:Coinage.transfer@3 (not followed)"], use);
+    }
+  });
+
+  it("follows a list when it accounts for every mention: a write, a test, or another built call", () => {
+    assert.deepEqual(
+      wraps(`
+        const calls = [];
+        for (const item of items) calls.push(api.tx.System.remark(item).decodedCall);
+        calls.unshift(api.tx.Coinage.transfer(a).decodedCall);
+        if (!calls || calls.length === 0 || calls.length > 10) throw new Error("nothing to send");
+        const tx = atomic ? api.tx.Utility.batch_all({ calls }) : api.tx.Utility.batch({ calls: [...calls] });
+      `),
+      [
+        "tx:Utility.batch_all@6 calls: tx:System.remark@3, tx:Coinage.transfer@4",
+        "tx:Utility.batch@6 calls: tx:System.remark@3, tx:Coinage.transfer@4",
+      ],
+    );
+  });
+
+  it("follows a list through a second name and a helper's parameter when the trace goes that way", () => {
+    assert.deepEqual(
+      wraps(`
+        function wrap(list) { return api.tx.Utility.batch({ calls: list }); }
+        const calls = [api.tx.Coinage.transfer(a).decodedCall];
+        const more = calls;
+        more.push(api.tx.System.remark(b).decodedCall);
+        wrap(more);
+      `),
+      ["tx:Utility.batch@2 calls: tx:Coinage.transfer@3, tx:System.remark@5"],
+    );
+  });
+
+  it("follows the name that an assignment used as a value writes to", () => {
+    assert.deepEqual(
+      wraps(`
+        const calls = [api.tx.Coinage.transfer(a).decodedCall];
+        let kept;
+        api.tx.Utility.batch({ calls: (kept = calls) });
+        kept.push(api.tx.System.remark(b).decodedCall);
+      `),
+      ["tx:Utility.batch@4 calls: tx:Coinage.transfer@2, tx:System.remark@5"],
+    );
+  });
+
+  it("does not follow a list a helper returns when another caller of the helper can add to it", () => {
+    const helper = (use: string): string => `
+      import { other } from "./other";
+      const queue = [api.tx.Coinage.transfer(x).decodedCall];
+      function pending() { return queue; }
+      ${use}
+      api.tx.Utility.batch_all({ calls: pending() });
+    `;
+    assert.deepEqual(wraps(helper("")), ["tx:Utility.batch_all@6 calls: tx:Coinage.transfer@3"]);
+    // Read by another built call, or only tested, the list stays as it is.
+    assert.deepEqual(wraps(helper("if (pending().length > 0) api.tx.Utility.batch({ calls: pending() });")), [
+      "tx:Utility.batch@5 calls: tx:Coinage.transfer@3",
+      "tx:Utility.batch_all@6 calls: tx:Coinage.transfer@3",
+    ]);
+    for (const use of ["pending().push(other);", "const same = pending(); same.push(other);", "const get = pending; get().push(other);"]) {
+      assert.deepEqual(wraps(helper(use)), ["tx:Utility.batch_all@6 calls: tx:Coinage.transfer@3 (not followed)"], use);
+    }
+    // Kept under a name, the list is followed there.
+    assert.deepEqual(wraps(helper("const same = pending(); same.push(api.tx.System.remark(y).decodedCall);")), [
+      "tx:Utility.batch_all@6 calls: tx:Coinage.transfer@3, tx:System.remark@5",
+    ]);
+    // A helper that hands back its argument gives each caller the caller's own list.
+    const same = `
+      import { other } from "./other";
+      const calls = [api.tx.Coinage.transfer(x).decodedCall];
+      function same(list) { return list; }
+      same(calls).push(other);
+      api.tx.Utility.batch_all({ calls: same(calls) });
+    `;
+    assert.deepEqual(wraps(same), ["tx:Utility.batch_all@6 calls: tx:Coinage.transfer@3 (not followed)"]);
+  });
+
+  it("follows a built call however it is handed around: it is not changed once built", () => {
+    assert.deepEqual(
+      wraps(`
+        import { submit } from "./submit";
+        const authorize = api.tx.TransactionStorage.authorize_account({ who });
+        const tx = useSudo ? api.tx.Sudo.sudo({ call: authorize.decodedCall }) : authorize;
+        submit(tx, authorize);
+      `),
+      ["tx:Sudo.sudo@4 call: tx:TransactionStorage.authorize_account@3"],
+    );
   });
 });

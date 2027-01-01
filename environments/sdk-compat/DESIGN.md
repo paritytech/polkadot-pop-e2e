@@ -40,7 +40,7 @@ const access = {
 };
 ```
 
-For `Sudo.sudo({ call: tx.decodedCall })`, [the tracer](inputs/runtime-access/trace.ts) looks for the calls that produced `tx`.
+For `Sudo.sudo({ call: tx.decodedCall })`, [the tracer](inputs/runtime-access/trace/README.md) uses [FieldTracer](inputs/runtime-access/trace/FieldTracer.ts) to find the calls that produced `tx`.
 It scans one file at a time, so it can miss callers of an exported helper in other files.
 It resolves `this.build()` in the enclosing class, even when a subclass overrides `build`.
 

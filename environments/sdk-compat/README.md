@@ -85,39 +85,24 @@ It catches the mismatch between what the **existing SDK expects** and what the c
 
 ## Testing
 
-Run `pnpm test:environments` from the repository root after installing dependencies. Tests that use real runtimes and SDK sources are skipped when `environments/sdk-compat/fixtures/` is absent.
+Run `pnpm test:sdk-compat` from the repository root after installing dependencies.
+`pnpm test:environments` also runs this suite. Tests that need real runtimes and SDK sources
+skip when the local `fixtures/` directory is absent.
 
-To run those tests too, populate the ignored fixture directory using Git, the GitHub CLI, and npm. The SDK source tags don't include the `.scale` files, so use the pinned metadata from the published descriptor packages rather than regenerating it from a live chain.
+For the full suite, sign in to the GitHub CLI and run these commands from the repository root.
 
 ```sh
-fixtures="$PWD/environments/sdk-compat/fixtures"
-mkdir -p "$fixtures"
-
-download_runtime() {
-  gh release download "$1" --repo paritytech/individuality-community \
-    --pattern 'next_people_paseo_runtime.compact.compressed.wasm' \
-    --pattern 'next_asset_hub_paseo_runtime.compact.compressed.wasm' \
-    --dir "$fixtures/runtime-$2"
-}
-download_runtime v0.3.1 0.3.1
-download_runtime v0.3.4 0.3.4
-download_runtime nightly-2026-10-29-3004007 nightly-3004007
-
-git clone --depth 1 --branch '@parity/product-sdk@0.28.0' \
-  https://github.com/paritytech/product-sdk.git "$fixtures/product-sdk-0.28.0"
-git clone --depth 1 --branch '@parity/product-sdk@0.42.0' \
-  https://github.com/paritytech/product-sdk.git "$fixtures/product-sdk-0.42.0"
-
-extract_descriptors() {
-  descriptors="$fixtures/product-sdk-$1/product-sdk/packages/descriptors"
-  archive=$(npm pack --ignore-scripts --loglevel=error --pack-destination "$fixtures" \
-    "@parity/product-sdk-descriptors@$2") || return
-  tar -xf "$fixtures/$archive" -C "$descriptors" --strip-components 1 \
-    package/chains/paseo-individuality/generated/dist \
-    package/chains/paseo-asset-hub/generated/dist
-}
-extract_descriptors 0.28.0 0.12.0
-extract_descriptors 0.42.0 0.14.0
-
-pnpm test:environments
+bash environments/sdk-compat/fetch-fixtures.sh
+pnpm test:sdk-compat
 ```
+
+The [fixture script](fetch-fixtures.sh) downloads three pinned Paseo runtime releases
+and two product-sdk source snapshots with their original metadata. It uses `gh`, `curl`
+and `tar`. The fixtures are gitignored.
+
+The [`sdk-compat` CI job](../../.github/workflows/ci.yml) runs the full suite on pull
+requests and pushes to `main`. It caches the fixtures and checks the required files on
+every run. Changing the fixture script invalidates the cache.
+
+These tests check the compatibility tool against known outcomes. The Release Gate's
+comparison of a new runtime candidate with SDK consumers remains advisory.
