@@ -45,7 +45,7 @@
     "multiformats": "^14.0.8",
     "polkadot-api": "^3.3.2",
     "verifiablejs": "1.6.0",
-    "viem": "^2.58.16"
+    "viem": "^2.58.18"
   },
   "devDependencies": {
     "@parity/truapi": "0.35.0",
