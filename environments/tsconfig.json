@@ -15,6 +15,9 @@
     ]
   },
   "include": [
-    "runtime-diff/*.ts"
+    "sdk-compat/**/*.ts"
+  ],
+  "exclude": [
+    "sdk-compat/fixtures"
   ]
 }
