@@ -459,6 +459,24 @@ describe("readsIn: the calls a built call is given", () => {
     );
   });
 
+  it("keeps the traces of two parameters independent when they share the same callers", () => {
+    assert.deepEqual(
+      wraps(`
+        import { other } from "./other";
+        function wrap(first, second) {
+          api.tx.Sudo.sudo({ call: first.decodedCall });
+          api.tx.Sudo.sudo({ call: second.decodedCall });
+        }
+        wrap(api.tx.Coinage.transfer(x), api.tx.System.remark(y));
+        wrap(api.tx.Game.report(z), other);
+      `),
+      [
+        "tx:Sudo.sudo@4 call: tx:Coinage.transfer@7, tx:Game.report@8",
+        "tx:Sudo.sudo@5 call: tx:System.remark@7 (not followed)",
+      ],
+    );
+  });
+
   it("follows arrays, a list built up later, `?:`, and a call inside a call inside a call", () => {
     assert.deepEqual(
       wraps(`
@@ -1165,6 +1183,9 @@ describe("readsIn: the calls a built call is given", () => {
     for (const use of [`const removed = calls.splice(0, 1, ${REMARK});`, `const same = calls.fill(${REMARK});`]) {
       assert.deepEqual(wraps(batchOf(use)), [`${TRANSFER_ONLY}, tx:System.remark@5 (not followed)`], use);
     }
+    // Removing items adds no new calls, but the removed items can still escape.
+    assert.deepEqual(wraps(batchOf("calls.splice(0, 1);")), [TRANSFER_ONLY]);
+    assert.deepEqual(wraps(batchOf("const removed = calls.splice(0, 1);")), [`${TRANSFER_ONLY} (not followed)`]);
 
     const options = (use: string): string => `
       const options = { call: api.tx.Coinage.transfer(x).decodedCall };
@@ -1215,6 +1236,27 @@ describe("readsIn: the calls a built call is given", () => {
     }
     const exported = `export const calls = [api.tx.Coinage.transfer(x).decodedCall];\napi.tx.Utility.batch_all({ calls });`;
     assert.deepEqual(wraps(exported), ["tx:Utility.batch_all@2 calls: tx:Coinage.transfer@1 (not followed)"]);
+  });
+
+  it("reuses writes across batches while keeping shadowed lists separate", () => {
+    assert.deepEqual(
+      wraps(`
+        const calls = [];
+        calls[0] = api.tx.Coinage.transfer(x).decodedCall;
+        api.tx.Utility.batch({ calls });
+        {
+          const calls = [];
+          calls.push(api.tx.System.remark(y).decodedCall);
+          api.tx.Utility.batch({ calls });
+        }
+        api.tx.Utility.batch_all({ calls });
+      `),
+      [
+        "tx:Utility.batch@4 calls: tx:Coinage.transfer@3",
+        "tx:Utility.batch@8 calls: tx:System.remark@7",
+        "tx:Utility.batch_all@10 calls: tx:Coinage.transfer@3",
+      ],
+    );
   });
 
   it("watches every name of a list, also one that reaches it a second time", () => {
