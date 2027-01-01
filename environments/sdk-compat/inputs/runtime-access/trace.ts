@@ -176,15 +176,24 @@ type Follow = (source: ts.Expression | undefined) => Trace;
 /** Each expression a trace went through, with whether it gave a list or object. */
 type Visited = Map<ts.Expression, boolean>;
 
+/** Says whether the trace accounts for one place that holds a list or object. */
+type AccountsFor = (place: ts.Expression) => boolean;
+
 /**
  * Trace one field back to all the transactions that could supply its value.
  * If we lose track of a value, keep the calls we found and set `complete` to false.
  */
 function traceField(field: ts.Expression, found: Found): Carried {
   const visited: Visited = new Map();
-  // What the trace met that gives a list or object: the names that hold one and the helpers that return one.
-  const names = new Set<Symbol>();
-  const helpers = new Set<ts.FunctionLikeDeclaration>();
+  const traces: Trace[] = [];
+  // One check per name that holds a list or object, and per helper that returns one.
+  const checks = new Map<Symbol | ts.FunctionLikeDeclaration, () => boolean>();
+  const checkMentions = (name: Symbol): void => {
+    if (!checks.has(name)) checks.set(name, () => everyMentionSeen(name, found, accountsFor));
+  };
+  const checkCallers = (helper: ts.FunctionLikeDeclaration): void => {
+    if (!checks.has(helper)) checks.set(helper, () => everyCallSeen(helper, found, accountsFor));
+  };
 
   /** Visit each expression once per field to avoid cycles. */
   function visit(expression: ts.Expression | undefined, depth: number): Trace {
@@ -206,13 +215,13 @@ function traceField(field: ts.Expression, found: Found): Carried {
     if (ts.isCallExpression(value)) {
       const trace = traceCall(value, found, follow);
       const helper = trace.changeable ? helperOf(value, found) : undefined;
-      if (helper) helpers.add(helper);
+      if (helper) checkCallers(helper);
       return trace;
     }
     if (ts.isIdentifier(value)) {
       const trace = traceName(value, found, follow);
       const symbol = variableSymbol(value, found.checker);
-      if (trace.changeable && symbol) names.add(symbol);
+      if (trace.changeable && symbol) checkMentions(symbol);
       return trace;
     }
     if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) return follow(value.expression);
@@ -232,36 +241,108 @@ function traceField(field: ts.Expression, found: Found): Carried {
     return UNKNOWN;
   }
 
-  const { calls, complete } = visit(field, 0);
-  // A list or object can be added to wherever it is reached, so the trace must account for each of those places.
-  const allSeen =
-    [...names].every((name) => everyMentionSeen(name, visited, found)) &&
-    [...helpers].every((helper) => everyCallSeen(helper, visited, found));
+  /** Give a list or object one more name: follow what is added through that name, and check its mentions too. */
+  function watch(name: ts.Node): boolean {
+    const symbol = ts.isIdentifier(name) ? variableSymbol(name, found.checker) : undefined;
+    if (!symbol) return false;
+    if (!checks.has(symbol)) traces.push(...writesTo(symbol, found).map((source) => visit(source, 0)));
+    checkMentions(symbol);
+    return true;
+  }
+
+  /**
+   * True when the trace accounts for a place that holds a list or object: it went through the place,
+   * the value is only read there, or it follows where the value goes next.
+   */
+  function accountsFor(place: ts.Expression): boolean {
+    if (visited.has(place) || isOnlyRead(place, found)) return true;
+    const value = outermost(place);
+    const { parent } = value;
+    if (ts.isAwaitExpression(parent)) return accountsFor(parent);
+    // A second name: `const more = calls`, or `more = calls`, which is itself a value that holds the list.
+    if (ts.isVariableDeclaration(parent) && parent.initializer === value) return watch(parent.name);
+    if (ts.isBinaryExpression(parent) && found.assignments.some(({ source }) => source === value)) {
+      return watch(unwrap(parent.left)) && accountsFor(parent);
+    }
+    // The parameter of a helper in this file.
+    if (ts.isCallExpression(parent)) {
+      const parameter = parameterGiven(value, parent, found);
+      return parameter !== undefined && watch(parameter.name);
+    }
+    // Handed back by a helper: each of its callers has it.
+    const helper = returnedBy(value);
+    if (helper) checkCallers(helper);
+    return helper !== undefined;
+  }
+
+  traces.push(visit(field, 0));
+  // A list or object can be added to wherever it is reached, so each of those places gets checked.
+  // Every check runs, also after one fails: it can lead to more calls. The checks grow while they run.
+  let allSeen = true;
+  for (const check of checks.values()) allSeen = check() && allSeen;
+  const { calls, complete } = merge(traces);
   return { calls, complete: complete && allSeen };
 }
 
 /**
- * True when the trace accounts for every mention of a name that holds a list or object: it went through
- * the mention, follows the write made there, or the value is only read there.
- * Anywhere else, as in `addMore(calls)` or `const more = calls`, code can add to it unseen.
+ * True when the trace accounts for every mention of a name that holds a list or object:
+ * the mention starts a write the trace follows, or `accountsFor` says so.
+ * Anywhere else, as in `submit(calls)` with `submit` from another file, code can add to it unseen.
  */
-function everyMentionSeen(symbol: Symbol, visited: Visited, found: Found): boolean {
+function everyMentionSeen(symbol: Symbol, found: Found, accountsFor: AccountsFor): boolean {
   const declarations = declarationsOf(symbol);
-  // Another file can add to an exported list.
-  if (declarations.some(hasExportKeyword)) return false;
+  // Another file can add to a list that is exported, or declared elsewhere.
+  const isShared = (declaration: ts.Declaration): boolean =>
+    hasExportKeyword(declaration) || (ts.isVariableDeclaration(declaration) && isDeclaredElsewhere(declaration));
+  if (declarations.some(isShared)) return false;
   const declared = new Set<ts.Node | undefined>(declarations.map((declaration) => ts.getNameOfDeclaration(declaration)));
 
-  return found.references.every((node) => {
-    const isMention = ts.isIdentifier(node) && node.text === symbol.name && variableSymbol(node, found.checker) === symbol;
-    if (!isMention || declared.has(node) || visited.has(node)) return true;
-    return startsWrite(node, found) || isOnlyRead(node, found);
-  });
+  const isMention = (node: ts.Expression): boolean =>
+    ts.isIdentifier(node) &&
+    node.text === symbol.name &&
+    !declared.has(node) &&
+    variableSymbol(node, found.checker) === symbol;
+  const mentions = found.references.filter(isMention);
+  return mentions.map((mention) => startsWrite(mention, found) || accountsFor(mention)).every(Boolean);
 }
 
 /** The same for a helper that returns a list or object: each of its callers gets it, as in `pending().push(tx)`. */
-function everyCallSeen(helper: ts.FunctionLikeDeclaration, visited: Visited, found: Found): boolean {
+function everyCallSeen(helper: ts.FunctionLikeDeclaration, found: Found, accountsFor: AccountsFor): boolean {
   const callers = callersOf(helper, found);
-  return callers.length > 0 && callers.every((call) => visited.has(call) || isOnlyRead(call, found));
+  return callers.length > 0 && callers.map(accountsFor).every(Boolean);
+}
+
+/** The parameter of a helper in this file that an argument goes to: `list` for `calls` in `addTo(calls)`. */
+function parameterGiven(argument: ts.Node, call: ts.CallExpression, found: Found): ts.ParameterDeclaration | undefined {
+  const index = call.arguments.findIndex((each) => each === argument);
+  const helper = index < 0 ? undefined : helperOf(call, found);
+  // A spread shifts the arguments after it, and `arguments` reaches them without their names.
+  if (!helper || call.arguments.slice(0, index).some(ts.isSpreadElement) || readsArguments(helper, found)) return undefined;
+  const parameter = runtimeParameters(helper)[index];
+  return parameter?.dotDotDotToken ? undefined : parameter;
+}
+
+/** In `function add(this: Client, list)`, the first argument goes to `list`. */
+function runtimeParameters(fn: ts.FunctionLikeDeclaration): readonly ts.ParameterDeclaration[] {
+  const [first] = fn.parameters;
+  return first && ts.isIdentifier(first.name) && first.name.text === "this" ? fn.parameters.slice(1) : fn.parameters;
+}
+
+/** True when a function's own body names `arguments`. An arrow function has none of its own. */
+function readsArguments(fn: ts.FunctionLikeDeclaration, { references }: Found): boolean {
+  const hasOwn = (node: ts.Node): boolean => ts.isFunctionLikeDeclaration(node) && !ts.isArrowFunction(node);
+  const names = references.filter((node) => ts.isIdentifier(node) && node.text === "arguments");
+  return names.some((name) => ts.findAncestor(name, hasOwn) === fn);
+}
+
+/** The function that hands a value back: with `return list`, or as the body of an arrow function. */
+function returnedBy(value: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  const { parent } = value;
+  if (ts.isArrowFunction(parent)) return parent.body === value ? parent : undefined;
+  if (!ts.isReturnStatement(parent)) return undefined;
+  const fn = ts.findAncestor(parent, ts.isFunctionLikeDeclaration);
+  // A generator hands its caller an iterator.
+  return fn?.asteriskToken ? undefined : fn;
 }
 
 /** True when a value, or a part taken from it, is kept nowhere: it is only tested, or goes into a built call. */
@@ -283,12 +364,13 @@ function wholeAccess(start: ts.Expression): ts.Expression {
 }
 
 /** True when a write that `writesTo` follows starts at this mention: `list` in `list[0] = tx` or `list.push(tx)`. */
-function startsWrite(mention: ts.Expression, { assignments, calls }: Found): boolean {
+function startsWrite(mention: ts.Expression, found: Found): boolean {
   const startsHere = (target: ts.Expression): boolean => rootOf(target) === mention;
-  if (assignments.some(({ target }) => matchesTarget(target, startsHere))) return true;
-  return calls.some((call) => {
-    const callee = unwrap(call.expression);
-    return isAdd(callee) && startsHere(callee.expression);
+  if (found.assignments.some(({ target }) => matchesTarget(target, startsHere))) return true;
+  return found.calls.some((call) => {
+    const addition = additionOf(call, found);
+    // What the call gives back holds the list, or parts of it, so it must go nowhere.
+    return addition !== undefined && startsHere(addition.target) && (!addition.givesBack || isOnlyRead(call, found));
   });
 }
 
@@ -442,26 +524,66 @@ function rootOf(target: ts.Expression): ts.Expression {
   return root;
 }
 
-/** `list.push` and `list.unshift`: the calls that add to a list which the trace follows. */
-function isAdd(callee: ts.Expression): callee is ts.PropertyAccessExpression {
-  return ts.isPropertyAccessExpression(callee) && ["push", "unshift"].includes(callee.name.text);
+/** A call that adds to a list or object: `list.push(tx)`, `list.splice(0, 0, tx)` or `Object.assign(options, more)`. */
+interface Addition {
+  /** What it adds to: `list`. */
+  target: ts.Expression;
+  values: readonly ts.Expression[];
+  /** `push` and `unshift` give back a number. The others give back the list, or what they took out of it. */
+  givesBack: boolean;
+}
+
+/** The addition a call makes, going by the name of the method. */
+function additionOf(call: ts.CallExpression, found: Found): Addition | undefined {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return undefined;
+  const { arguments: values } = call;
+  const [first] = values;
+
+  switch (callee.name.text) {
+    case "push":
+    case "unshift":
+      return { target: callee.expression, values, givesBack: false };
+    case "fill": {
+      // Leading spreads can be empty. Only they and the first non-spread argument can supply the fill value.
+      const firstFixed = values.findIndex((value) => !ts.isSpreadElement(value));
+      const candidates = firstFixed < 0 ? values : values.slice(0, firstFixed + 1);
+      return { target: callee.expression, values: candidates, givesBack: true };
+    }
+    case "splice": {
+      // The values come after the start and the count, unless a spread shifts them.
+      const shifted = values.slice(0, 2).some(ts.isSpreadElement);
+      return { target: callee.expression, values: shifted ? values : values.slice(2), givesBack: true };
+    }
+    case "assign":
+      if (!first || ts.isSpreadElement(first) || !isGlobal(callee.expression, "Object", found)) return undefined;
+      return { target: first, values: values.slice(1), givesBack: true };
+    default:
+      return undefined;
+  }
+}
+
+/** True for a name the file does not declare itself, as `Object` in `Object.assign`. */
+function isGlobal(expression: ts.Expression, name: string, { checker }: Found): boolean {
+  const value = unwrap(expression);
+  return ts.isIdentifier(value) && value.text === name && declarationsOf(checker.getSymbolAtLocation(value)).length === 0;
 }
 
 /** Find values assigned to a variable or added to its contents, as in `list[0] = tx` and `list.push(tx)`. */
-function writesTo(symbol: Symbol, { checker, assignments, calls }: Found): ts.Expression[] {
+function writesTo(symbol: Symbol, found: Found): ts.Expression[] {
   /** Match the variable itself or one of its properties, such as `list[0]`. */
   function isVariableOrMember(target: ts.Expression): boolean {
     const root = rootOf(target);
-    return ts.isIdentifier(root) && variableSymbol(root, checker) === symbol;
+    return ts.isIdentifier(root) && variableSymbol(root, found.checker) === symbol;
   }
 
   const values: ts.Expression[] = [];
-  for (const { target, source } of assignments) {
+  for (const { target, source } of found.assignments) {
     if (matchesTarget(target, isVariableOrMember)) values.push(source);
   }
-  for (const call of calls) {
-    const callee = unwrap(call.expression);
-    if (isAdd(callee) && isVariableOrMember(callee.expression)) values.push(...call.arguments);
+  for (const call of found.calls) {
+    const addition = additionOf(call, found);
+    if (addition && isVariableOrMember(addition.target)) values.push(...addition.values);
   }
   return values;
 }
@@ -482,7 +604,8 @@ function traceArguments(parameter: ts.ParameterDeclaration, found: Found, follow
   if (!ts.isFunctionLikeDeclaration(fn)) return UNKNOWN;
   const callers = callersOf(fn, found);
   if (callers.length === 0) return UNKNOWN;
-  const index = fn.parameters.indexOf(parameter);
+  const index = runtimeParameters(fn).indexOf(parameter);
+  if (index < 0) return UNKNOWN;
   const sources: ts.Expression[] = [];
   for (const { arguments: args } of callers) {
     // A spread can shift the position of every argument after it.
@@ -595,7 +718,8 @@ function localFunction(name: ts.Identifier, found: Found): ts.FunctionLikeDeclar
   const symbol = found.checker.getSymbolAtLocation(name);
   const fn = singleDeclaration(symbol);
   if (!symbol || !fn || writesTo(symbol, found).length > 0) return undefined;
-  if (ts.isFunctionDeclaration(fn)) return fn;
+  // A `declare function` signature cannot tell us how the helper uses its arguments.
+  if (ts.isFunctionDeclaration(fn) && fn.body) return fn;
   if (ts.isVariableDeclaration(fn) && fn.initializer && isFunctionLiteral(fn.initializer)) return fn.initializer;
   return undefined;
 }

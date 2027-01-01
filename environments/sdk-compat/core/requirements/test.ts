@@ -104,6 +104,20 @@ describe("buildRequirements", () => {
       });
     });
 
+    it("goes to every chain of a list of calls, also a call that a helper in the file adds", async () => {
+      // Coinage is only on People and TransactionStorage only on Bulletin, so the batch is checked on both.
+      const batch = `function addAuthorization(api, list) { list.push(${AUTHORIZE}.decodedCall); }
+        const calls = [];
+        if (onPeople) calls.push(api.tx.Coinage.transfer(x).decodedCall);
+        else addAuthorization(api, calls);
+        api.tx.Utility.batch_all({ calls });`;
+      assert.deepEqual(placement(buildRequirements(await paseo(), accessesOf(batch))), {
+        individuality: ["tx:Coinage.transfer pallet", "tx:Utility.batch_all wrapped"],
+        assetHub: [],
+        bulletin: ["tx:TransactionStorage.authorize_account pallet", "tx:Utility.batch_all wrapped"],
+      });
+    });
+
     it("keeps the chain its code names", async () => {
       const set = buildRequirements(await paseo(), accessesOf(`chain.assetHub.tx.Sudo.sudo({ call: api.tx.Coinage.transfer(x).decodedCall });`));
       assert.deepEqual(placement(set).assetHub, ["tx:Sudo.sudo chain"]);
